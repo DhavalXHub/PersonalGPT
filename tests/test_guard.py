@@ -1,0 +1,135 @@
+from dataclasses import dataclass, field
+
+from forge.guard import Action, Reading, TrainingGuard
+
+
+@dataclass
+class FakeWorld:
+    """Simulated laptop: a clock, a battery and a GPU thermometer."""
+
+    now: float = 0.0
+    on_ac: bool = True
+    temp: float = 60.0
+    free_gb: float = 80.0
+    log: list[str] = field(default_factory=list)
+
+    def read(self) -> Reading:
+        return Reading(self.on_ac, self.temp, 90.0, 2100.0, self.free_gb)
+
+    def clock(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+        self.log.append(f"sleep {seconds}")
+
+
+def run_dummy_job(guard: TrainingGuard, world: FakeWorld, steps: int, events: dict[int, object]) -> list[str]:
+    """A stand-in training loop: one step per simulated 5 s, checkpoint before every pause."""
+    trace: list[str] = []
+    for step in range(steps):
+        event = events.get(step)
+        if callable(event):
+            event()
+        decision = guard.check()
+        if decision.action is not Action.RUN:
+            trace.append(f"checkpoint@{step}:{decision.reason}")
+            if decision.action is Action.STOP:
+                trace.append("stopped")
+                return trace
+            decision = guard.hold(sleep=world.sleep, poll_s=15)
+            trace.append(f"resumed@{step}" if decision.action is Action.RUN else "stopped")
+            if decision.action is Action.STOP:
+                return trace
+        world.now += 5
+        trace.append(f"step{step}")
+    return trace
+
+
+def test_guard_pauses_on_battery_and_resumes_on_ac() -> None:
+    world = FakeWorld()
+    guard = TrainingGuard(world, clock=world.clock)
+
+    def unplug() -> None:
+        world.on_ac = False
+
+    def replug_later() -> None:
+        world.on_ac = True
+
+    original_sleep = world.sleep
+    calls = {"n": 0}
+
+    def sleep_then_replug(seconds: float) -> None:
+        original_sleep(seconds)
+        calls["n"] += 1
+        if calls["n"] == 3:
+            replug_later()
+
+    world.sleep = sleep_then_replug  # type: ignore[method-assign]
+    trace = run_dummy_job(guard, world, 6, {2: unplug})
+    assert "checkpoint@2:on battery: training waits for AC power" in trace
+    assert "resumed@2" in trace
+    assert trace[-1] == "step5"
+    assert calls["n"] == 3
+
+
+def test_guard_pauses_after_a_minute_at_87c_and_resumes_below_80c() -> None:
+    world = FakeWorld()
+    guard = TrainingGuard(world, clock=world.clock)
+
+    def heat() -> None:
+        world.temp = 88.0
+
+    cooled = {"n": 0}
+
+    def cooling_sleep(seconds: float) -> None:
+        world.now += seconds
+        cooled["n"] += 1
+        world.temp = {1: 86.0, 2: 82.0, 3: 79.0}.get(cooled["n"], 79.0)
+
+    world.sleep = cooling_sleep  # type: ignore[method-assign]
+    trace = run_dummy_job(guard, world, 30, {3: heat})
+    pause = next(t for t in trace if t.startswith("checkpoint@"))
+    pause_step = int(pause.split("@")[1].split(":")[0])
+    # Hot from step 3; one reading every 5 s; must stay hot for 60 s before pausing.
+    assert pause_step == 3 + 12
+    assert "below 80.0" in pause
+    assert cooled["n"] == 3  # still paused at 86 and 82, resumed once it read 79
+    assert f"resumed@{pause_step}" in trace
+
+
+def test_short_heat_spike_does_not_pause() -> None:
+    world = FakeWorld()
+    guard = TrainingGuard(world, clock=world.clock)
+
+    def spike() -> None:
+        world.temp = 90.0
+
+    def calm() -> None:
+        world.temp = 70.0
+
+    trace = run_dummy_job(guard, world, 20, {2: spike, 8: calm})
+    assert not any(t.startswith("checkpoint@") for t in trace)
+
+
+def test_low_disk_stops_the_job() -> None:
+    world = FakeWorld()
+    guard = TrainingGuard(world, clock=world.clock)
+
+    def fill_disk() -> None:
+        world.free_gb = 24.0
+
+    trace = run_dummy_job(guard, world, 10, {4: fill_disk})
+    assert trace[-2].startswith("checkpoint@4:D: has 24.0 GB free")
+    assert trace[-1] == "stopped"
+
+
+def test_unknown_power_state_pauses() -> None:
+    world = FakeWorld()
+
+    class Unknown:
+        def read(self) -> Reading:
+            return Reading(None, 50.0, None, None, 80.0)
+
+    guard = TrainingGuard(Unknown(), clock=world.clock)
+    assert guard.check().action is Action.PAUSE

@@ -7,6 +7,6 @@ $py = Join-Path $script:Root '.venv\Scripts\python.exe'
 
 Invoke-Checked gitleaks @('git', '--redact', '--no-banner', '.')
 Invoke-Checked $py @('scripts\repo_check.py')
-Invoke-Checked $py @('scripts\privacy_scan.py')
+Invoke-Checked $py @('scripts\privacy_scan.py', '--unpushed')
 $branch = (git rev-parse --abbrev-ref HEAD).Trim()
 Invoke-Checked git @('push', '-u', $Remote, $branch)

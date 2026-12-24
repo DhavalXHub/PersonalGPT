@@ -29,8 +29,10 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 - Run style tuning on your own writing in `personal\writing\`.
 - HellaSwag's GitHub home was removed by a wikiHow DMCA notice (September 2026). The F5 HellaSwag score uses the authors' Hugging Face copy for local evaluation only. Decide whether HellaSwag numbers may stay in the public README (decision 13).
 - Local git hooks were not installed because auto mode blocked writing `.pre-commit-config.yaml` (decision 15). If you want hooks, add the file yourself; `scripts\push.ps1` and CI run the same checks meanwhile.
+- Commit `2b4d78f` on `main` (the GitHub squash merge of PR #1) has your real name and email as its author, because GitHub's web merges use your account's commit email. Rules forbid me to rewrite `main` or force push, so it stays until you choose: (a) approve a one-time rewrite of that single commit to your no-reply address with one force push of `main` and `checkpoint-1` before the repository goes public, or (b) keep the repository private. Either way, turn on GitHub → Settings → Emails → "Keep my email addresses private" and "Block command line pushes that expose my email". Until then `scripts\check.ps1` reports this one history hit and Phase 12 will not make the repository public.
 
 ### Known problems
+- Full-history privacy scan fails on commit `2b4d78f` (see Needs you).
 - Hindi and Gujarati speech output is not offered (decision 4).
 - No shell or code-execution tool (decision 9).
 

@@ -133,3 +133,29 @@ def test_unknown_power_state_pauses() -> None:
 
     guard = TrainingGuard(Unknown(), clock=world.clock)
     assert guard.check().action is Action.PAUSE
+
+
+class SystemDrive:
+    def __init__(self, free: float) -> None:
+        self.free = free
+
+    def read(self) -> Reading:
+        return Reading(True, 50.0, None, None, 80.0, self.free)
+
+
+def test_guard_stops_when_system_drive_is_low_or_shrinking() -> None:
+    world = SystemDrive(15.0)
+    guard = TrainingGuard(world, min_system_free_gb=12.0, max_system_drop_gb=3.0)
+    assert guard.check(force=True).action is Action.RUN
+    world.free = 12.5  # 2.5 GB lost: still within the allowed drop
+    assert guard.check(force=True).action is Action.RUN
+    world.free = 11.9
+    decision = guard.check(force=True)
+    assert decision.action is Action.STOP and "C:" in decision.reason
+
+    roomy = SystemDrive(60.0)
+    guard = TrainingGuard(roomy, min_system_free_gb=12.0, max_system_drop_gb=3.0)
+    assert guard.check(force=True).action is Action.RUN
+    roomy.free = 56.5
+    decision = guard.check(force=True)
+    assert decision.action is Action.STOP and "lost 3.5 GB" in decision.reason

@@ -1,0 +1,46 @@
+"""Start the backend: `python -m assistant` (scripts\\start.ps1 does this).
+
+Binds to 127.0.0.1 only, installs the socket guard before anything else runs, and keeps no
+access log (URLs can carry search words).
+"""
+
+import asyncio
+import contextlib
+import logging
+from collections.abc import AsyncGenerator
+from typing import Any
+
+import uvicorn
+
+from assistant import netguard
+from assistant.app import build_services, create_app
+from assistant.config import Settings
+
+HOST = "127.0.0.1"
+
+
+def main() -> None:
+    netguard.install()
+    settings = Settings.from_env()
+    services = build_services(settings)
+    app = create_app(services)
+    inner: Any = app.app
+
+    original = inner.router.lifespan_context
+
+    @contextlib.asynccontextmanager
+    async def lifespan(a: Any) -> AsyncGenerator[None]:
+        watcher = asyncio.create_task(services.models.watch())
+        async with original(a):
+            yield
+        watcher.cancel()
+
+    inner.router.lifespan_context = lifespan
+    logging.getLogger("uvicorn.access").disabled = True
+    uvicorn.run(
+        app, host=HOST, port=settings.port, access_log=False, log_level="warning", server_header=False
+    )
+
+
+if __name__ == "__main__":
+    main()

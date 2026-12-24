@@ -17,6 +17,7 @@ dependencies = [
   "pyarrow>=27",
   "gguf>=0.19",
   "regex>=2026.1",
+  "tzdata>=2025.2",
 ]
 
 [dependency-groups]

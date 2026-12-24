@@ -1,0 +1,351 @@
+"""The PersonalGPT backend: a FastAPI app served only on 127.0.0.1.
+
+`create_app()` takes its collaborators as arguments so tests run it with a mock engine and a
+temporary database. `assistant.__main__` builds the real one.
+"""
+
+import contextlib
+import shutil
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Annotated, Any
+
+import psutil
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response, StreamingResponse
+from pydantic import BaseModel, Field
+
+from assistant.chat import ChatService, Extension, TurnOptions, sse
+from assistant.config import Settings
+from assistant.conversations import Conversations, Personas
+from assistant.db import Database
+from assistant.models import ModelManager
+from assistant.security import LocalOnly
+from assistant.tools import ToolBox
+from assistant.uploads import UploadError, Uploads
+
+PLACEHOLDER = """<!doctype html><html lang="en"><head><meta charset="utf-8"><title>PersonalGPT</title></head>
+<body><main><h1>PersonalGPT</h1>
+<p>The interface has not been built yet. Run <code>scripts\\setup.ps1</code>.</p>
+</main></body></html>"""
+
+
+@dataclass
+class Services:
+    settings: Settings
+    db: Database
+    conversations: Conversations
+    personas: Personas
+    models: ModelManager
+    tools: ToolBox
+    chat: ChatService
+    uploads: Uploads
+    extra: dict[str, Any] = field(default_factory=dict[str, Any])
+
+
+def build_services(
+    settings: Settings,
+    models: ModelManager | None = None,
+    extensions: Callable[[Services], Sequence[Extension]] | None = None,
+) -> Services:
+    db = Database(settings.db_path)
+    conversations, personas = Conversations(db), Personas(db)
+    manager = models or ModelManager(settings)
+    tools = ToolBox(db)
+    chat = ChatService(conversations, personas, manager, [tools])
+    services = Services(
+        settings, db, conversations, personas, manager, tools, chat, Uploads(settings.personal / "uploads")
+    )
+    if extensions is not None:
+        chat.extensions = [*extensions(services), tools]
+    return services
+
+
+# -- request bodies --------------------------------------------------------------------------------
+class NewConversation(BaseModel):
+    title: str = Field("New conversation", max_length=200)
+    persona_id: str | None = Field(None, max_length=64)
+    system_prompt: str = Field("", max_length=8000)
+    model_id: str | None = Field(None, max_length=120)
+    mode: str = Field("chat", pattern="^(chat|files)$")
+
+
+class ConversationPatch(BaseModel):
+    title: str | None = Field(None, max_length=200)
+    pinned: bool | None = None
+    system_prompt: str | None = Field(None, max_length=8000)
+    persona_id: str | None = Field(None, max_length=64)
+    model_id: str | None = Field(None, max_length=120)
+    mode: str | None = Field(None, pattern="^(chat|files)$")
+
+
+class SendBody(BaseModel):
+    text: str = Field(..., min_length=1, max_length=200_000)
+    thinking: bool = False
+    model_id: str | None = Field(None, max_length=120)
+    image_ids: list[str] = Field(default_factory=list[str], max_length=4)
+    max_tokens: int = Field(1024, ge=16, le=8192)
+
+
+class TurnBody(BaseModel):
+    thinking: bool = False
+    model_id: str | None = Field(None, max_length=120)
+    max_tokens: int = Field(1024, ge=16, le=8192)
+
+
+class PersonaBody(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100)
+    system_prompt: str = Field(..., max_length=8000)
+
+
+class Decision(BaseModel):
+    approve: bool
+
+
+class SettingsBody(BaseModel):
+    values: dict[str, Any]
+
+
+ALLOWED_SETTINGS = {
+    "theme",
+    "default_model",
+    "thinking",
+    "speech_rate",
+    "voice",
+    "send_on_enter",
+    "font_scale",
+}
+
+
+def create_app(services: Services, token: str | None = None) -> Any:
+    s = services
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
+        yield
+        await s.models.close()
+        s.db.close()
+
+    app = FastAPI(title="PersonalGPT", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    app.state.services = s
+
+    def conversation_or_404(cid: str) -> dict[str, Any]:
+        conv = s.conversations.get(cid)
+        if conv is None:
+            raise HTTPException(404, "No such conversation.")
+        return conv
+
+    def stream(events: AsyncIterator[dict[str, Any]]) -> StreamingResponse:
+        async def body() -> AsyncIterator[bytes]:
+            async for event in events:
+                yield sse(event)
+
+        return StreamingResponse(body(), media_type="text/event-stream", headers={"x-accel-buffering": "no"})
+
+    # -- health and resources ----------------------------------------------------------------------
+    @app.get("/api/health")
+    async def health() -> dict[str, Any]:
+        return {"ok": True}
+
+    @app.get("/api/resources")
+    async def resources() -> dict[str, Any]:
+        from forge.gpustat import query_gpu
+
+        gpu = query_gpu()
+        me = psutil.Process()
+        procs = [me, *me.children(recursive=True)]
+        rss = 0
+        for p in procs:
+            try:
+                rss += p.memory_info().rss
+            except psutil.Error:
+                continue
+        drives = {}
+        for name, path in (("project", s.settings.root), ("system", Path(Path.cwd().anchor))):
+            usage = shutil.disk_usage(path)
+            drives[name] = {"free_gb": round(usage.free / 1e9, 1), "total_gb": round(usage.total / 1e9, 1)}
+        return {
+            "gpu": None
+            if gpu is None
+            else {
+                "used_mib": gpu.mem_used_mib,
+                "total_mib": gpu.mem_total_mib,
+                "temp_c": gpu.temp_c,
+                "util_pct": gpu.util_pct,
+            },
+            "gpu_busy_with": s.models.gpu_holder(),
+            "loaded": s.models.loaded(),
+            "ram": {
+                "app_gb": round(rss / 1e9, 2),
+                "free_gb": round(psutil.virtual_memory().available / 1e9, 1),
+            },
+            "drives": drives,
+        }
+
+    @app.get("/api/models")
+    async def models() -> dict[str, Any]:
+        return {
+            "models": s.models.list_models(),
+            "loaded": s.models.loaded(),
+            "gpu_busy_with": s.models.gpu_holder(),
+        }
+
+    # -- conversations -----------------------------------------------------------------------------
+    @app.get("/api/conversations")
+    async def list_conversations(q: Annotated[str, Query(max_length=200)] = "") -> list[dict[str, Any]]:
+        return s.conversations.search(q)
+
+    @app.post("/api/conversations", status_code=201)
+    async def create_conversation(body: NewConversation) -> dict[str, Any]:
+        return s.conversations.create(**body.model_dump())
+
+    @app.get("/api/conversations/{cid}")
+    async def get_conversation(cid: str) -> dict[str, Any]:
+        conv = conversation_or_404(cid)
+        messages = [m.__dict__ for m in s.conversations.messages(cid)]
+        return {**conv, "messages": messages, "pending_actions": s.tools.pending(cid)}
+
+    @app.patch("/api/conversations/{cid}")
+    async def patch_conversation(cid: str, body: ConversationPatch) -> dict[str, Any]:
+        conversation_or_404(cid)
+        updated = s.conversations.update(cid, **body.model_dump(exclude_unset=True))
+        assert updated is not None
+        return updated
+
+    @app.delete("/api/conversations/{cid}", status_code=204)
+    async def delete_conversation(cid: str) -> Response:
+        if not s.conversations.delete(cid):
+            raise HTTPException(404, "No such conversation.")
+        return Response(status_code=204)
+
+    @app.get("/api/conversations/{cid}/export.md")
+    async def export_conversation(cid: str) -> PlainTextResponse:
+        conversation_or_404(cid)
+        text = s.conversations.to_markdown(cid)
+        headers = {"content-disposition": 'attachment; filename="conversation.md"'}
+        return PlainTextResponse(text, media_type="text/markdown; charset=utf-8", headers=headers)
+
+    # -- chat --------------------------------------------------------------------------------------
+    @app.post("/api/conversations/{cid}/messages")
+    async def send(cid: str, body: SendBody) -> StreamingResponse:
+        conversation_or_404(cid)
+        try:
+            images = tuple(s.uploads.read_image(i) for i in body.image_ids)
+        except UploadError as exc:
+            raise HTTPException(400, str(exc)) from None
+        opts = TurnOptions(
+            thinking=body.thinking, model_id=body.model_id, images=images, max_tokens=body.max_tokens
+        )
+        return stream(s.chat.send(cid, body.text, opts))
+
+    @app.post("/api/conversations/{cid}/regenerate")
+    async def regenerate(cid: str, body: TurnBody) -> StreamingResponse:
+        conversation_or_404(cid)
+        opts = TurnOptions(thinking=body.thinking, model_id=body.model_id, max_tokens=body.max_tokens)
+        return stream(s.chat.regenerate(cid, opts))
+
+    @app.post("/api/conversations/{cid}/messages/{mid}/edit")
+    async def edit(cid: str, mid: str, body: SendBody) -> StreamingResponse:
+        conversation_or_404(cid)
+        opts = TurnOptions(thinking=body.thinking, model_id=body.model_id, max_tokens=body.max_tokens)
+        return stream(s.chat.edit(cid, mid, body.text, opts))
+
+    @app.post("/api/conversations/{cid}/stop")
+    async def stop(cid: str) -> dict[str, bool]:
+        return {"stopped": s.chat.stop(cid)}
+
+    # -- approvals ---------------------------------------------------------------------------------
+    @app.get("/api/actions")
+    async def actions() -> list[dict[str, Any]]:
+        return s.tools.pending()
+
+    @app.post("/api/actions/{aid}")
+    async def decide(aid: str, body: Decision) -> dict[str, Any]:
+        try:
+            return s.tools.decide(aid, body.approve)
+        except KeyError:
+            raise HTTPException(404, "This action was already decided or does not exist.") from None
+
+    # -- notes and to-dos (the user's own edits need no approval: they are the user's action) ------
+    @app.get("/api/notes")
+    async def notes() -> dict[str, Any]:
+        return {
+            "notes": s.db.all("SELECT * FROM notes ORDER BY updated DESC"),
+            "todos": [
+                {**t, "done": bool(t["done"])} for t in s.db.all("SELECT * FROM todos ORDER BY created")
+            ],
+        }
+
+    @app.delete("/api/notes/{nid}", status_code=204)
+    async def delete_note(nid: str) -> Response:
+        s.db.execute("DELETE FROM notes WHERE id = ?", (nid,))
+        return Response(status_code=204)
+
+    @app.delete("/api/todos/{tid}", status_code=204)
+    async def delete_todo(tid: str) -> Response:
+        s.db.execute("DELETE FROM todos WHERE id = ?", (tid,))
+        return Response(status_code=204)
+
+    # -- personas ----------------------------------------------------------------------------------
+    @app.get("/api/personas")
+    async def personas() -> list[dict[str, Any]]:
+        return s.personas.all()
+
+    @app.post("/api/personas", status_code=201)
+    async def create_persona(body: PersonaBody) -> dict[str, Any]:
+        return s.personas.create(body.name, body.system_prompt)
+
+    @app.put("/api/personas/{pid}")
+    async def update_persona(pid: str, body: PersonaBody) -> dict[str, Any]:
+        persona = s.personas.update(pid, body.name, body.system_prompt)
+        if persona is None:
+            raise HTTPException(404, "No such persona.")
+        return persona
+
+    @app.delete("/api/personas/{pid}", status_code=204)
+    async def delete_persona(pid: str) -> Response:
+        if not s.personas.delete(pid):
+            raise HTTPException(404, "No such persona.")
+        return Response(status_code=204)
+
+    # -- settings ----------------------------------------------------------------------------------
+    @app.get("/api/settings")
+    async def get_settings() -> dict[str, Any]:
+        return {k: s.db.get_setting(k) for k in sorted(ALLOWED_SETTINGS)}
+
+    @app.put("/api/settings")
+    async def put_settings(body: SettingsBody) -> dict[str, Any]:
+        unknown = set(body.values) - ALLOWED_SETTINGS
+        if unknown:
+            raise HTTPException(400, f"Unknown setting(s): {', '.join(sorted(unknown))}")
+        for key, value in body.values.items():
+            s.db.set_setting(key, value)
+        return await get_settings()
+
+    # -- uploads -----------------------------------------------------------------------------------
+    from fastapi import UploadFile
+
+    @app.post("/api/images", status_code=201)
+    async def upload_image(file: UploadFile) -> dict[str, Any]:
+        data = await file.read()
+        try:
+            return s.uploads.save_image(data)
+        except UploadError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    # -- the web interface -------------------------------------------------------------------------
+    dist = s.settings.web_dist
+
+    @app.get("/{path:path}", include_in_schema=False)
+    async def web(path: str) -> Response:
+        if path.startswith("api/"):
+            raise HTTPException(404, "No such endpoint.")
+        if not (dist / "index.html").exists():
+            return HTMLResponse(PLACEHOLDER)
+        candidate = (dist / path).resolve()
+        if path and candidate.is_file() and candidate.is_relative_to(dist.resolve()):
+            return FileResponse(candidate)
+        return FileResponse(dist / "index.html", headers={"cache-control": "no-cache"})
+
+    return LocalOnly(app, s.settings, token)  # type: ignore[arg-type]

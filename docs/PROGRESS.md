@@ -23,6 +23,7 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 - Nothing.
 
 ### Needs you
+- **C: is below the 20 GB floor (15 GB free on 2026-12-25).** This project keeps no files on C: (decision 21), but its memory use helped grow `C:\pagefile.sys` to 24.7 GB. To free space: restart Windows once (a system-managed page file usually shrinks back), and clear old files you no longer need on C:, for example temporary folders left by other Claude sessions under `%TEMP%\claude\s\` (about 8 GB). The training guard stops GPU jobs if C: drops below 12 GB.
 - Run `scripts\check-offline.ps1` once with Wi-Fi off (written in Phase 9).
 - Check the `ai_drafted` evaluation labels.
 - Add your own folders in the app.
@@ -32,6 +33,7 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 - Commit `2b4d78f` on `main` (the GitHub squash merge of PR #1) has your real name and email as its author, because GitHub's web merges use your account's commit email. Rules forbid me to rewrite `main` or force push, so it stays until you choose: (a) approve a one-time rewrite of that single commit to your no-reply address with one force push of `main` and `checkpoint-1` before the repository goes public, or (b) keep the repository private. Either way, turn on GitHub → Settings → Emails → "Keep my email addresses private" and "Block command line pushes that expose my email". Until then `scripts\check.ps1` reports this one history hit and Phase 12 will not make the repository public.
 
 ### Known problems
+- C: has less than the planned 20 GB free (see Needs you, decision 21).
 - Full-history privacy scan fails on commit `2b4d78f` (see Needs you).
 - Hindi and Gujarati speech output is not offered (decision 4).
 - No shell or code-execution tool (decision 9).

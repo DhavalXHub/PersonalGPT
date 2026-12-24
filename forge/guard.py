@@ -1,9 +1,12 @@
 """Machine-safety guard for every training job (master prompt, section 7).
 
 Pause on battery or after a minute at or above 87 degrees C (resume below 80); stop when D: falls
-below the free-space floor. Never touches power limits, fans or clocks: it only reads sensors.
+below the free-space floor, or when the system drive C: falls below its own floor or loses more
+than a few GB while the job runs (memory pressure can grow the page file there; decision 21).
+Never touches power limits, fans or clocks: it only reads sensors.
 """
 
+import os
 import shutil
 import time
 from collections.abc import Callable
@@ -24,6 +27,17 @@ class Reading:
     gpu_power_w: float | None
     gpu_clock_mhz: float | None
     disk_free_gb: float
+    system_free_gb: float | None = None  # the Windows system drive (C:)
+
+
+def _system_drive_free_gb() -> float | None:
+    drive = os.environ.get("SYSTEMDRIVE")
+    if not drive:
+        return None
+    try:
+        return shutil.disk_usage(drive + "\\").free / 1e9
+    except OSError:
+        return None
 
 
 class Sensors(Protocol):
@@ -41,6 +55,7 @@ class SystemSensors:
             gpu_power_w=gpu.power_w if gpu else None,
             gpu_clock_mhz=gpu.sm_clock_mhz if gpu else None,
             disk_free_gb=shutil.disk_usage(ROOT).free / 1e9,
+            system_free_gb=_system_drive_free_gb(),
         )
 
 
@@ -66,12 +81,16 @@ class TrainingGuard:
         cool_c: float = 80.0,
         hot_for_s: float = 60.0,
         min_free_gb: float = 25.0,
+        min_system_free_gb: float = 12.0,
+        max_system_drop_gb: float = 3.0,
         interval_s: float = 5.0,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.sensors = sensors or SystemSensors()
         self.hot_c, self.cool_c, self.hot_for_s = hot_c, cool_c, hot_for_s
         self.min_free_gb, self.interval_s, self.clock = min_free_gb, interval_s, clock
+        self.min_system_free_gb, self.max_system_drop_gb = min_system_free_gb, max_system_drop_gb
+        self._system_start: float | None = None
         self._hot_since: float | None = None
         self._cooling = False
         self._last: Decision | None = None
@@ -94,6 +113,15 @@ class TrainingGuard:
             return Decision(
                 Action.STOP, f"D: has {r.disk_free_gb:.1f} GB free, below {self.min_free_gb} GB", r
             )
+        if r.system_free_gb is not None:
+            if self._system_start is None:
+                self._system_start = r.system_free_gb
+            if r.system_free_gb < self.min_system_free_gb:
+                floor = self.min_system_free_gb
+                return Decision(Action.STOP, f"C: has {r.system_free_gb:.1f} GB free, below {floor} GB", r)
+            drop = self._system_start - r.system_free_gb
+            if drop > self.max_system_drop_gb:
+                return Decision(Action.STOP, f"C: lost {drop:.1f} GB while this job ran", r)
         temp = r.gpu_temp_c
         if temp is not None and temp >= self.hot_c:
             self._hot_since = now if self._hot_since is None else self._hot_since

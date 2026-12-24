@@ -1,0 +1,96 @@
+"""Built-in tools: exact arithmetic without eval, unit conversion and strict argument checks."""
+
+import datetime as dt
+import math
+from pathlib import Path
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from assistant.db import Database
+from assistant.tools import ToolBox, ToolInputError, calculate, check_args, convert
+
+
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [("2 + 3 * 4", 14), ("(2 + 3) * 4", 20), ("2^10", 1024), ("7 // 2", 3), ("-3 + 1", -2), ("sqrt(16)", 4.0)],
+)
+def test_calculator_arithmetic(expression: str, expected: float) -> None:
+    assert calculate(expression) == expected
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "__import__('os').system('dir')",
+        "open('x').read()",
+        "(1).__class__",
+        "[x for x in range(9)]",
+        "lambda: 1",
+        "a = 1",
+        "9 ** 99999",
+        "'text' * 3",
+        "x" * 300,
+    ],
+)
+def test_calculator_refuses_anything_but_arithmetic(expression: str) -> None:
+    with pytest.raises(ToolInputError):
+        calculate(expression)
+
+
+def test_calculator_reports_division_by_zero() -> None:
+    with pytest.raises(ToolInputError):
+        calculate("1 / 0")
+
+
+@given(st.integers(-10**6, 10**6), st.integers(-10**6, 10**6))
+def test_calculator_matches_python_for_integers(a: int, b: int) -> None:
+    assert calculate(f"{a} + {b} * 3") == a + b * 3
+
+
+def test_unit_conversion() -> None:
+    assert convert(1, "mi", "km") == pytest.approx(1.609344)
+    assert convert(100, "c", "f") == pytest.approx(212)
+    assert convert(32, "F", "C") == pytest.approx(0)
+    assert convert(1, "gib", "mb") == pytest.approx(1073.741824)
+    with pytest.raises(ToolInputError, match="cannot convert"):
+        convert(1, "kg", "km")
+    with pytest.raises(ToolInputError, match="unknown unit"):
+        convert(1, "furlong", "m")
+
+
+@given(st.floats(-1e6, 1e6, allow_nan=False), st.sampled_from(["m", "ft", "km", "in", "mi"]))
+def test_conversion_round_trips(value: float, unit: str) -> None:
+    assert math.isclose(convert(convert(value, unit, "cm"), "cm", unit), value, rel_tol=1e-9, abs_tol=1e-9)
+
+
+def test_strict_arguments() -> None:
+    schema = {
+        "type": "object",
+        "properties": {"text": {"type": "string", "maxLength": 5}, "n": {"type": "integer"}},
+        "required": ["text"],
+    }
+    assert check_args(schema, '{"text": "hi", "n": 2}') == {"text": "hi", "n": 2}
+    for bad in ['{"n": 2}', '{"text": 3}', '{"text": "toolong"}', '{"text": "a", "extra": 1}', "[1]", "{bad json",
+                '{"text": "a", "n": true}']:  # fmt: skip
+        with pytest.raises(ToolInputError):
+            check_args(schema, bad)
+
+
+def test_date_time_uses_the_clock_and_time_zones(tmp_path: Path) -> None:
+    fixed = dt.datetime(2026, 3, 1, 9, 30, tzinfo=dt.UTC)
+    box = ToolBox(Database(tmp_path / "t.db"), clock=lambda: fixed)
+    run = box.tools["date_time"].run
+    assert run({}).startswith("Sunday 01 March 2026, 09:30")
+    assert "15:00" in run({"timezone": "Asia/Kolkata"})
+    with pytest.raises(ToolInputError):
+        run({"timezone": "Mars/Olympus"})
+
+
+def test_every_side_effect_tool_describes_its_action(tmp_path: Path) -> None:
+    box = ToolBox(Database(tmp_path / "t.db"))
+    for tool in box.tools.values():
+        assert tool.spec.parameters["additionalProperties"] is False
+        if tool.side_effect:
+            assert tool.describe is not None

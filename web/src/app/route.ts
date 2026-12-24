@@ -2,16 +2,18 @@ import { useEffect, useState } from "react";
 
 export type Route =
   | { screen: "ask"; conversationId: string | null }
+  | { screen: "files" }
+  | { screen: "memory" }
   | { screen: "settings" };
 
 export function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("/");
-  if (parts[0] === "settings") return { screen: "settings" };
+  if (parts[0] === "settings" || parts[0] === "files" || parts[0] === "memory") return { screen: parts[0] };
   return { screen: "ask", conversationId: parts[0] === "ask" && parts[1] ? parts[1] : null };
 }
 
 export function routeHash(route: Route): string {
-  if (route.screen === "settings") return "#/settings";
+  if (route.screen !== "ask") return `#/${route.screen}`;
   return route.conversationId ? `#/ask/${route.conversationId}` : "#/ask";
 }
 

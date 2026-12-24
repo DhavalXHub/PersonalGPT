@@ -14,7 +14,7 @@ export interface Conversation {
 
 export interface Source {
   n: number;
-  chunk_id: string;
+  chunk_id: number;
   path: string;
   label: string;
   page: number | null;
@@ -42,11 +42,12 @@ export interface MessageMeta {
   summarised?: number;
   tools?: SavedToolRun[];
   not_in_files?: boolean;
+  memory_saved?: Memory;
 }
 
 export interface SavedToolRun {
   name: string;
-  status: "ok" | "error" | "unknown" | "approval";
+  status: "ok" | "error" | "unknown" | "approval" | "refused";
   result?: string;
   error?: string;
   summary?: string;
@@ -56,6 +57,50 @@ export interface SavedToolRun {
 export interface MemoryUsed {
   id: string;
   text: string;
+}
+
+export interface Memory extends MemoryUsed {
+  origin: "user" | "approved";
+  created: number;
+  updated: number;
+}
+
+export interface Folder {
+  id: string;
+  path: string;
+  demo: boolean;
+  added: number;
+  scanned: number | null;
+  state: "new" | "indexing" | "ready" | "error";
+  message: string | null;
+  indexed_files: number;
+  error_files: number;
+  skipped_files: number;
+  passages: number;
+}
+
+export interface FolderProblem {
+  path: string;
+  state: "error" | "skipped";
+  reason: string | null;
+}
+
+export interface Passage {
+  chunk_id: number;
+  path: string;
+  label: string;
+  folder: string;
+  page: number | null;
+  heading: string | null;
+  section_text: string;
+  start: number;
+  end: number;
+}
+
+export interface SearchResponse {
+  found: boolean;
+  best: number | null;
+  hits: Source[];
 }
 
 export interface StoredMessage {
@@ -120,10 +165,11 @@ export type ChatEvent =
   | { type: "summarised"; upto: number; messages: number }
   | { type: "thinking"; text: string }
   | { type: "text"; text: string }
-  | { type: "tool"; name: string; status: "ok" | "error" | "unknown"; arguments?: unknown; result?: string; error?: string }
+  | { type: "tool"; name: string; status: "ok" | "error" | "unknown" | "refused"; arguments?: unknown; result?: string; error?: string }
   | { type: "approval"; action: PendingAction }
   | { type: "sources"; sources: Source[] }
   | { type: "memories"; memories: MemoryUsed[] }
+  | { type: "memory_saved"; memory: Memory }
   | { type: "title"; title: string }
   | { type: "done"; stopped: boolean; meta: MessageMeta; message_id: string | null }
   | { type: "error"; message: string };

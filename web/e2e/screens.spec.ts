@@ -29,6 +29,11 @@ test("seed one answered question and one approval", async ({ page }) => {
   await page.goto("/");
   await ask(page, "Add a to-do: buy twine for the bean canes.");
   await expect(page.getByRole("region", { name: "Action waiting for your approval" })).toBeVisible();
+  for (const text of ["my plot is number 7 at Elmbrook garden", "Pepper the cat is allergic to chicken", "I take the 7.40 train on weekdays"]) {
+    await page.evaluate(async (t) => {
+      await fetch("/api/memories", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: t }) });
+    }, text);
+  }
 });
 
 for (const theme of ["light", "dark"] as const) {
@@ -56,6 +61,14 @@ for (const theme of ["light", "dark"] as const) {
       await page.goto("/#/settings");
       await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
       await shoot(page, "5-settings", theme, width);
+
+      await page.goto("/#/files");
+      await expect(page.getByText(/214 files/)).toBeVisible({ timeout: 20_000 });
+      await shoot(page, "6-files", theme, width);
+
+      await page.goto("/#/memory");
+      await expect(page.getByRole("heading", { name: /saved memor/ })).toBeVisible();
+      await shoot(page, "7-memory", theme, width);
     });
   }
 }

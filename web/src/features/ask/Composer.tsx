@@ -1,4 +1,4 @@
-import { ArrowUp, Brain, ImagePlus, Square, X } from "lucide-react";
+import { ArrowUp, Brain, FolderSearch, ImagePlus, Square, X } from "lucide-react";
 import { useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { uploadImage } from "../../api/client";
@@ -18,6 +18,8 @@ interface ComposerProps {
   onModelChange: (id: string) => void;
   thinking: boolean;
   onThinkingChange: (on: boolean) => void;
+  filesMode: boolean;
+  onFilesModeChange: (on: boolean) => void;
   onSend: (draft: Draft) => void;
   onStop: () => void;
   onError: (message: string) => void;
@@ -89,7 +91,7 @@ export function Composer(props: ComposerProps) {
         ref={field}
         value={text}
         rows={Math.min(8, Math.max(2, text.split("\n").length))}
-        placeholder="Ask anything, or about your files"
+        placeholder={props.filesMode ? "Ask about your files" : "Ask anything"}
         onChange={(event) => {
           setText(event.target.value);
         }}
@@ -98,6 +100,18 @@ export function Composer(props: ComposerProps) {
       />
       <div className="flex items-center gap-1 px-2 pb-2">
         <ModelPicker models={models} value={model?.id ?? null} onChange={props.onModelChange} />
+        <button
+          type="button"
+          aria-pressed={props.filesMode}
+          title="Answer only from the folders you added, with sources"
+          onClick={() => {
+            props.onFilesModeChange(!props.filesMode);
+          }}
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-control px-3 text-ui text-muted hover:bg-surface hover:text-ink aria-pressed:bg-accent-wash aria-pressed:text-ink"
+        >
+          <FolderSearch aria-hidden className="size-4" strokeWidth={1.75} />
+          My files {props.filesMode ? "on" : "off"}
+        </button>
         {model?.thinking && (
           <button
             type="button"

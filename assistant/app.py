@@ -333,7 +333,9 @@ def create_app(services: Services, token: str | None = None) -> Any:
 
     @app.get("/api/folders")
     async def folders() -> dict[str, Any]:
-        return {"folders": s.files.folders(), "types": s.files.supported()}
+        demo = str(s.settings.demo_files.resolve())
+        listed = [{**f, "demo": f["path"] == demo} for f in s.files.folders()]
+        return {"folders": listed, "types": s.files.supported()}
 
     @app.post("/api/folders", status_code=201)
     async def add_folder(body: FolderBody) -> dict[str, Any]:

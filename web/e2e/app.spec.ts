@@ -74,6 +74,64 @@ test("the theme can be chosen and is remembered", async ({ page }) => {
   await page.getByRole("radio", { name: "Match Windows" }).click();
 });
 
+test("the invented demo folder is read, searched and opened at the passage", async ({ page }) => {
+  await page.goto("/#/files");
+  await expect(page.getByRole("heading", { name: "My files", level: 1 })).toBeVisible();
+  const demo = page.getByRole("listitem").filter({ hasText: "Invented demo files" });
+  await expect(demo).toContainText(/214 files, [\d,]+ passages/, { timeout: 20_000 });
+  await page.getByLabel("Add a folder").fill("notes");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByText("Use the full path, starting with the drive letter.")).toBeVisible();
+  await page.getByRole("searchbox", { name: "Search your files" }).fill("What is the yearly plot fee?");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await page.getByRole("button", { name: /handbook\.pdf/ }).first().click();
+  const sheet = page.getByRole("dialog", { name: "Source 1" });
+  await expect(sheet.locator("mark")).toContainText("Elmbrook Community Garden handbook");
+  await expect(sheet).toContainText("page 1");
+});
+
+test("My files answers cite the passage and say when nothing matches", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "My files off" }).click();
+  await ask(page, "What is the yearly plot fee?");
+  await expect(page.getByText("Your files say:", { exact: false })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Answer finished." })).toBeAttached();
+  await page.getByRole("button", { name: "Source 1: handbook.pdf" }).click();
+  await expect(page.getByRole("dialog", { name: "Source 1" }).locator("mark")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "My files on" })).toBeVisible();
+  await ask(page, "Which submarine did Captain Nemo command?");
+  await expect(page.getByText("Not in your files.", { exact: false })).toBeVisible();
+});
+
+test("remember stores a memory with Undo, and the Memory page edits and deletes", async ({ page }) => {
+  const memories = async () =>
+    page.evaluate(async () => {
+      const r = await fetch("/api/memories");
+      return ((await r.json()) as { text: string }[]).map((m) => m.text);
+    });
+  await page.goto("/");
+  await ask(page, "Remember that my plot is number 7");
+  await expect(page.getByText("Saved to memory", { exact: false }).first()).toBeVisible();
+  await expect.poll(memories).toEqual(["my plot is number 7"]);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByText("Removed from memory.")).toBeVisible();
+  await expect.poll(memories).toEqual([]);
+
+  await page.goto("/#/memory");
+  await page.getByLabel("New memory").fill("Pepper the cat is allergic to chicken");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByText("Pepper the cat is allergic to chicken")).toBeVisible();
+  await page.getByRole("button", { name: "Edit “Pepper the cat is allergic to chicken”" }).click();
+  await page.getByLabel("Edit memory").fill("Pepper the cat is allergic to chicken and fish");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect.poll(memories).toEqual(["Pepper the cat is allergic to chicken and fish"]);
+  await page.getByRole("button", { name: /^Delete/ }).click();
+  await expect.poll(memories).toEqual([]);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(memories).toEqual(["Pepper the cat is allergic to chicken and fish"]);
+});
+
 for (const theme of ["light", "dark"] as const) {
   test(`no accessibility violations in the ${theme} theme`, async ({ page }) => {
     await useTheme(page, theme);
@@ -84,6 +142,12 @@ for (const theme of ["light", "dark"] as const) {
     await expectAccessible(page);
     await page.goto("/#/settings");
     await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
+    await expectAccessible(page);
+    await page.goto("/#/files");
+    await expect(page.getByText(/214 files/)).toBeVisible();
+    await expectAccessible(page);
+    await page.goto("/#/memory");
+    await expect(page.getByRole("heading", { name: /saved memor/ })).toBeVisible();
     await expectAccessible(page);
     await page.keyboard.press("Control+k");
     await expect(page.getByLabel("Type a command")).toBeFocused();

@@ -12,7 +12,7 @@ from assistant.files import extract as extract_module
 from assistant.files.chunk import MAX_WORDS, chunk_sections
 from assistant.files.extract import ExtractError, Section, decode, extract
 from assistant.files.paths import FolderError, check_folder, inside, walk
-from assistant.files.worker import extract_isolated
+from assistant.files.worker import IsolatedReader, extract_isolated
 from assistant.winjob import KillOnCloseJob
 from evals.docgen import make_docx, make_pdf
 
@@ -96,6 +96,24 @@ def test_isolated_reader_returns_sections_errors_and_timeouts(tmp_path: Path) ->
     assert bad.error == "not a valid .docx file" and bad.sections == []
     slow = extract_isolated(tmp_path / "a.md", timeout_s=0.001)
     assert slow.error is not None and "longer than" in slow.error
+
+
+def test_one_reader_serves_many_files_and_recovers(tmp_path: Path) -> None:
+    good = [write(tmp_path / f"n{i}.md", f"# Note {i}\nBeans {i}.") for i in range(5)]
+    with IsolatedReader(timeout_s=20, recycle_after=3) as reader:
+        assert [reader.read(p).sections[0].heading for p in good] == [f"Note {i}" for i in range(5)]
+        assert reader.read(write(tmp_path / "bad.docx", b"PK broken")).error == "not a valid .docx file"
+        first = reader._proc
+        assert first is not None
+        first.kill()  # a crash between files: the next read starts a fresh worker
+        first.wait()
+        assert reader.read(good[0]).error is None and reader._proc is not first
+        reader.timeout_s = 0.001
+        big = write(tmp_path / "big.txt", "Runner beans climb canes. " * 200_000)  # 5 MB: well over 1 ms
+        assert "longer than" in (reader.read(big).error or "")
+        reader.timeout_s = 20
+        assert reader.read(good[2]).sections[0].heading == "Note 2"
+    assert reader._proc is None
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="job objects are Windows-only")

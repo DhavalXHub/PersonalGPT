@@ -24,7 +24,7 @@ from assistant.engines.base import Embedder, Reranker
 from assistant.files.chunk import chunk_sections
 from assistant.files.extract import SUPPORTED
 from assistant.files.paths import check_folder, inside, walk
-from assistant.files.worker import Extracted, extract_isolated
+from assistant.files.worker import Extracted, IsolatedReader
 
 EMBED_BATCH = 16
 RRF_K = 60
@@ -93,10 +93,12 @@ class FileIndex:
         app_root: Path,
         embedder: EmbedderSource,
         reranker: RerankerSource,
-        extractor: Extractor = extract_isolated,
+        extractor: Extractor | None = None,
     ) -> None:
         self.db, self.app_root = db, app_root
-        self._embedder, self._reranker, self._extract = embedder, reranker, extractor
+        self._reader = IsolatedReader()
+        self._embedder, self._reranker = embedder, reranker
+        self._extract: Extractor = extractor or self._reader.read
         self._scan_lock = asyncio.Lock()
         self.candidates, self.found_score = CANDIDATES, FOUND_SCORE  # tuned on the tuning split
         self._matrix: tuple[np.ndarray[Any, Any], list[int]] | None = None
@@ -139,57 +141,61 @@ class FileIndex:
     async def scan(self, folder_id: str) -> dict[str, int]:
         """Index new and changed files, drop vanished ones. Only one scan runs at a time."""
         async with self._scan_lock:
-            folder = self.db.one("SELECT * FROM folders WHERE id = ?", (folder_id,))
-            if folder is None:
-                return {}
-            root = Path(folder["path"])
-            if not root.is_dir():
-                self._set_state(folder_id, "error", "The folder is no longer there.")
-                return {}
-            known = {
-                r["path"]: r for r in self.db.all("SELECT * FROM files WHERE folder_id = ?", (folder_id,))
-            }
-            found = await asyncio.to_thread(lambda: list(walk(root)))
-            seen: set[str] = set()
-            counts = {"indexed": 0, "unchanged": 0, "skipped": 0, "errors": 0, "removed": 0}
-            todo: list[tuple[Path, os.stat_result]] = []
-            for path, reason in found:
-                key = str(path)
-                seen.add(key)
-                try:
-                    stat = path.stat()
-                except OSError:
-                    continue
-                row = known.get(key)
-                if reason is not None:
-                    self._record(folder_id, row, path, stat, "skipped", reason)
-                    counts["skipped"] += 1
-                elif (
-                    row
-                    and row["size"] == stat.st_size
-                    and row["mtime"] == stat.st_mtime
-                    and row["state"] != "error"
-                ):
-                    counts["unchanged"] += 1
-                else:
-                    todo.append((path, stat))
-            for i, (path, stat) in enumerate(todo, 1):
-                if not self._exists(folder_id):
-                    return counts  # removed while scanning
-                self._set_state(folder_id, "indexing", f"Reading {i} of {len(todo)}: {path.name}")
-                try:
-                    ok = await self._index_file(folder_id, root, known.get(str(path)), path, stat)
-                except sqlite3.IntegrityError:
-                    return counts  # the folder was removed while this file was read
-                counts["indexed" if ok else "errors"] += 1
-            for key, row in known.items():
-                if key not in seen:
-                    self.db.execute("DELETE FROM files WHERE id = ?", (row["id"],))
-                    counts["removed"] += 1
-            self._matrix = None
-            self.db.execute("UPDATE folders SET scanned = ? WHERE id = ?", (now(), folder_id))
-            self._set_state(folder_id, "ready", None)
-            return counts
+            try:
+                return await self._scan(folder_id)
+            finally:
+                await asyncio.to_thread(self._reader.close)  # no reader process waits between scans
+
+    async def _scan(self, folder_id: str) -> dict[str, int]:
+        folder = self.db.one("SELECT * FROM folders WHERE id = ?", (folder_id,))
+        if folder is None:
+            return {}
+        root = Path(folder["path"])
+        if not root.is_dir():
+            self._set_state(folder_id, "error", "The folder is no longer there.")
+            return {}
+        known = {r["path"]: r for r in self.db.all("SELECT * FROM files WHERE folder_id = ?", (folder_id,))}
+        found = await asyncio.to_thread(lambda: list(walk(root)))
+        seen: set[str] = set()
+        counts = {"indexed": 0, "unchanged": 0, "skipped": 0, "errors": 0, "removed": 0}
+        todo: list[tuple[Path, os.stat_result]] = []
+        for path, reason in found:
+            key = str(path)
+            seen.add(key)
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            row = known.get(key)
+            if reason is not None:
+                self._record(folder_id, row, path, stat, "skipped", reason)
+                counts["skipped"] += 1
+            elif (
+                row
+                and row["size"] == stat.st_size
+                and row["mtime"] == stat.st_mtime
+                and row["state"] != "error"
+            ):
+                counts["unchanged"] += 1
+            else:
+                todo.append((path, stat))
+        for i, (path, stat) in enumerate(todo, 1):
+            if not self._exists(folder_id):
+                return counts  # removed while scanning
+            self._set_state(folder_id, "indexing", f"Reading {i} of {len(todo)}: {path.name}")
+            try:
+                ok = await self._index_file(folder_id, root, known.get(str(path)), path, stat)
+            except sqlite3.IntegrityError:
+                return counts  # the folder was removed while this file was read
+            counts["indexed" if ok else "errors"] += 1
+        for key, row in known.items():
+            if key not in seen:
+                self.db.execute("DELETE FROM files WHERE id = ?", (row["id"],))
+                counts["removed"] += 1
+        self._matrix = None
+        self.db.execute("UPDATE folders SET scanned = ? WHERE id = ?", (now(), folder_id))
+        self._set_state(folder_id, "ready", None)
+        return counts
 
     def _exists(self, folder_id: str) -> bool:
         return self.db.one("SELECT 1 AS x FROM folders WHERE id = ?", (folder_id,)) is not None

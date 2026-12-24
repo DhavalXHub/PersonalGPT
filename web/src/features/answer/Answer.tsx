@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, use, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentPropsWithoutRef, ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
@@ -18,6 +18,53 @@ const NOTE_GAP = 12;
 function numbers(value: unknown): number[] {
   return typeof value === "string" ? value.split(" ").map(Number) : [];
 }
+
+interface Citing {
+  active: number[];
+  setActive: (ns: number[]) => void;
+  bySource: Map<number, Source>;
+  onOpen: (source: Source) => void;
+}
+
+// The Markdown components below must keep their identity between renders: if they changed whenever
+// the highlight changed, React would remount a marker between mouse-down and mouse-up and the click
+// would be lost. So they read the highlight from this context instead of closing over it.
+const CitingContext = createContext<Citing | null>(null);
+
+function CitedSpan({ className, children, ...rest }: ComponentPropsWithoutRef<"span"> & { "data-sources"?: string }) {
+  const citing = use(CitingContext);
+  if (className !== "cited" || !citing) return <span className={className} {...rest}>{children}</span>;
+  const ns = numbers(rest["data-sources"]);
+  return (
+    <span
+      className="cited"
+      data-active={ns.some((n) => citing.active.includes(n))}
+      onMouseEnter={() => {
+        citing.setActive(ns);
+      }}
+      onMouseLeave={() => {
+        citing.setActive([]);
+      }}
+    >
+      {children}
+    </span>
+  );
+}
+
+function CiteSup({ className, children, ...rest }: ComponentPropsWithoutRef<"sup"> & { "data-n"?: string }) {
+  const citing = use(CitingContext);
+  if (className !== "cite-marker" || !citing) return <sup {...rest}>{children}</sup>;
+  const ns = numbers(rest["data-n"]);
+  return (
+    <sup data-n={rest["data-n"]} className="ml-0.5 align-super text-[0.72em] leading-none">
+      {ns.map((n, i) => (
+        <Marker key={n} n={n} source={citing.bySource.get(n)} onActivate={citing.setActive} onOpen={citing.onOpen} separator={i > 0} />
+      ))}
+    </sup>
+  );
+}
+
+const COMPONENTS = { span: CitedSpan, sup: CiteSup };
 
 /**
  * An answer set as prose, with each cited sentence linked to its passage in the margin.
@@ -60,46 +107,13 @@ export function Answer({ text, sources, onOpenSource }: AnswerProps) {
     };
   }, [layout, text]);
 
-  const highlight = useMemo(
-    () => ({
-      span: ({ className, children, ...rest }: ComponentPropsWithoutRef<"span"> & { "data-sources"?: string }) => {
-        if (className !== "cited") return <span className={className} {...rest}>{children}</span>;
-        const ns = numbers(rest["data-sources"]);
-        const on = ns.some((n) => active.includes(n));
-        return (
-          <span
-            className="cited"
-            data-active={on}
-            onMouseEnter={() => {
-              setActive(ns);
-            }}
-            onMouseLeave={() => {
-              setActive([]);
-            }}
-          >
-            {children}
-          </span>
-        );
-      },
-      sup: ({ className, children, ...rest }: ComponentPropsWithoutRef<"sup"> & { "data-n"?: string }) => {
-        if (className !== "cite-marker") return <sup {...rest}>{children}</sup>;
-        const ns = numbers(rest["data-n"]);
-        return (
-          <sup data-n={rest["data-n"]} className="ml-0.5 align-super text-[0.72em] leading-none">
-            {ns.map((n, i) => (
-              <Marker key={n} n={n} source={bySource.get(n)} onActivate={setActive} onOpen={onOpenSource} separator={i > 0} />
-            ))}
-          </sup>
-        );
-      },
-    }),
-    [active, bySource, onOpenSource],
-  );
+  const citing = useMemo(() => ({ active, setActive, bySource, onOpen: onOpenSource }), [active, bySource, onOpenSource]);
 
   return (
+    <CitingContext value={citing}>
     <div className="answer-grid">
       <div ref={body} className="prose-answer min-w-0">
-        <ReactMarkdown remarkPlugins={[remarkGfm, [remarkCitations, { count: sources.length }]]} rehypePlugins={[rehypeHighlight]} components={highlight} skipHtml>
+        <ReactMarkdown remarkPlugins={[remarkGfm, [remarkCitations, { count: sources.length }]]} rehypePlugins={[rehypeHighlight]} components={COMPONENTS} skipHtml>
           {text}
         </ReactMarkdown>
       </div>
@@ -126,6 +140,7 @@ export function Answer({ text, sources, onOpenSource }: AnswerProps) {
         </aside>
       )}
     </div>
+    </CitingContext>
   );
 }
 

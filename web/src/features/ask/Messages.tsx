@@ -1,6 +1,7 @@
 import { Check, ChevronRight, Copy, Pencil, RotateCcw, Wrench } from "lucide-react";
 import { useState } from "react";
-import type { MessageMeta, Source, StoredMessage } from "../../api/types";
+import { remove } from "../../api/client";
+import type { Memory, MessageMeta, Source, StoredMessage } from "../../api/types";
 import { Button, IconButton } from "../../components/Button";
 import { Notice } from "../../components/Notice";
 import { Answer } from "../answer/Answer";
@@ -74,6 +75,7 @@ export function AssistantMessage({ text, thinking, meta, streaming, onOpenSource
       {thinking && <Thinking text={thinking} streaming={streaming && !text} />}
       {meta.tools?.map((tool, i) => <ToolLine key={i} name={tool.name} status={tool.status} detail={tool.result ?? tool.error ?? tool.summary} />)}
       {text && <Answer text={text} sources={meta.sources ?? []} onOpenSource={onOpenSource} />}
+      {meta.memory_saved && !streaming && <SavedMemory memory={meta.memory_saved} />}
       {meta.memories && meta.memories.length > 0 && (
         <details className="text-ui text-muted">
           <summary className="cursor-pointer">Used {meta.memories.length === 1 ? "1 memory" : `${meta.memories.length} memories`}</summary>
@@ -84,6 +86,33 @@ export function AssistantMessage({ text, thinking, meta, streaming, onOpenSource
       )}
       {!streaming && <MessageFooter text={text} meta={meta} onRegenerate={onRegenerate} />}
     </div>
+  );
+}
+
+/** Undo for a fact stored because the message began with "remember". */
+function SavedMemory({ memory }: { memory: Memory }) {
+  const [state, setState] = useState<"saved" | "undone" | "failed">("saved");
+  if (state === "undone") return <p className="text-ui text-muted">Removed from memory.</p>;
+  return (
+    <p className="flex flex-wrap items-center gap-x-2 text-ui text-muted">
+      {state === "failed" ? "It could not be removed here. Delete it on the Memory page." : "Saved to memory."}
+      <button
+        type="button"
+        className="min-h-11 font-medium text-ink underline"
+        onClick={() => {
+          remove(`/api/memories/${memory.id}`).then(() => {
+            setState("undone");
+          }, () => {
+            setState("failed");
+          });
+        }}
+      >
+        Undo
+      </button>
+      <a href="#/memory" className="inline-flex min-h-11 items-center underline">
+        Open Memory
+      </a>
+    </p>
   );
 }
 
@@ -100,7 +129,7 @@ function Thinking({ text, streaming }: { text: string; streaming: boolean }) {
 }
 
 function ToolLine({ name, status, detail }: { name: string; status: string; detail: string | undefined }) {
-  const word = status === "ok" ? "Used" : status === "approval" ? "Asked to use" : "Could not use";
+  const word = status === "ok" ? "Used" : status === "approval" ? "Asked to use" : status === "refused" ? "Refused" : "Could not use";
   return (
     <p className="flex items-start gap-2 text-ui text-muted">
       <Wrench aria-hidden className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} />

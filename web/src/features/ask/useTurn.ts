@@ -4,7 +4,7 @@ import type { ChatEvent, MemoryUsed, MessageMeta, PendingAction, Source } from "
 
 export interface ToolRun {
   name: string;
-  status: "ok" | "error" | "unknown";
+  status: "ok" | "error" | "unknown" | "refused";
   result?: string;
   error?: string;
 }
@@ -80,6 +80,8 @@ function fold(turn: LiveTurn, event: ChatEvent): LiveTurn {
       return { ...turn, sources: event.sources };
     case "memories":
       return { ...turn, memories: event.memories };
+    case "memory_saved":
+      return turn; // the saved memory arrives again in the final meta
     case "error":
       return { ...turn, error: event.message };
     case "done":

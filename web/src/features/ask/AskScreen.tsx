@@ -33,6 +33,7 @@ export function AskScreen({ conversationId, thinkingDefault }: AskScreenProps) {
   const [source, setSource] = useState<Source | null>(null);
   const [modelId, setModelId] = useState<string | null>(null);
   const [thinking, setThinking] = useState(thinkingDefault);
+  const [newMode, setNewMode] = useState<"chat" | "files">("chat");
   const onError = useCallback((message: string) => {
     setError(message);
   }, []);
@@ -53,6 +54,7 @@ export function AskScreen({ conversationId, thinkingDefault }: AskScreenProps) {
   const models = useModels();
   const { personas } = usePersonas();
   const chosenModel = modelId ?? detail?.model_id ?? null;
+  const mode = conversationId ? (detail?.mode ?? "chat") : newMode;
 
   const turnBody = { thinking, model_id: chosenModel, max_tokens: 1024 };
 
@@ -61,7 +63,7 @@ export function AskScreen({ conversationId, thinkingDefault }: AskScreenProps) {
     try {
       let cid = conversationId;
       if (!cid) {
-        cid = (await list.create({ model_id: chosenModel })).id;
+        cid = (await list.create({ model_id: chosenModel, mode })).id;
         navigate({ screen: "ask", conversationId: cid });
       }
       await run(cid, "messages", { ...turnBody, text: draft.text, image_ids: draft.imageIds }, draft.text);
@@ -182,6 +184,17 @@ export function AskScreen({ conversationId, thinkingDefault }: AskScreenProps) {
             }}
             thinking={thinking}
             onThinkingChange={setThinking}
+            filesMode={mode === "files"}
+            onFilesModeChange={(on) => {
+              const next = on ? "files" : "chat";
+              if (!conversationId) {
+                setNewMode(next);
+                return;
+              }
+              void list.update(conversationId, { mode: next }).then(() => reload(), (e: unknown) => {
+                onError(e instanceof Error ? e.message : "The change could not be saved.");
+              });
+            }}
             onSend={(draft) => void send(draft)}
             onStop={() => {
               if (conversationId) void stop(conversationId).catch(() => undefined);

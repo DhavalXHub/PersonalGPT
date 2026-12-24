@@ -1,16 +1,19 @@
-"""Read one file in a separate process, with a time limit and a memory cap.
+"""Read files in a separate process, with a time limit per file and a memory cap.
 
-The backend calls `extract_isolated`, which starts `python -m assistant.files.worker`, sends the
-path on stdin and reads JSON from stdout. A file that crashes the parser, loops, or tries to use a
-lot of memory costs only this short-lived process.
+The backend keeps one worker (`python -m assistant.files.worker`) for a scan and sends it one path per
+line; the worker answers each with one line of JSON. A file that crashes the parser, loops or tries
+to use a lot of memory costs only that process: it is killed and a fresh one reads the next file.
+The worker is also replaced after every 100 files, so memory left behind by one file cannot add up.
 """
 
 import json
+import queue
 import subprocess
 import sys
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from assistant.files.extract import MAX_CHARS, ExtractError, Section, extract
 from assistant.winjob import KillOnCloseJob
@@ -18,6 +21,8 @@ from assistant.winjob import KillOnCloseJob
 ROOT = Path(__file__).resolve().parents[2]
 TIMEOUT_S = 60.0
 MEMORY_LIMIT = 768 * 1024 * 1024
+RECYCLE_AFTER = 100
+CRASHED = "the reader stopped unexpectedly (the file may be damaged or too large)"
 
 
 @dataclass
@@ -27,10 +32,65 @@ class Extracted:
     error: str | None = None
 
 
-def extract_isolated(path: Path, timeout_s: float = TIMEOUT_S, max_chars: int = MAX_CHARS) -> Extracted:
-    request = json.dumps({"path": str(path), "max_chars": max_chars})
-    job = KillOnCloseJob(memory_limit_bytes=MEMORY_LIMIT)
-    try:
+def _pump(stream: IO[bytes], lines: "queue.Queue[bytes]") -> None:
+    for line in iter(stream.readline, b""):
+        lines.put(line)
+    lines.put(b"")  # end of output: the worker has stopped
+
+
+class IsolatedReader:
+    """One worker process reused for many files. Thread-safe; reads one file at a time."""
+
+    def __init__(
+        self, timeout_s: float = TIMEOUT_S, max_chars: int = MAX_CHARS, recycle_after: int = RECYCLE_AFTER
+    ) -> None:
+        self.timeout_s, self.max_chars, self.recycle_after = timeout_s, max_chars, recycle_after
+        self._lock = threading.Lock()
+        self._proc: subprocess.Popen[bytes] | None = None
+        self._job: KillOnCloseJob | None = None
+        self._lines: queue.Queue[bytes] = queue.Queue()
+        self._served = 0
+
+    def read(self, path: Path) -> Extracted:
+        request = json.dumps({"path": str(path), "max_chars": self.max_chars}).encode() + b"\n"
+        with self._lock:
+            if self._proc is None or self._proc.poll() is not None or self._served >= self.recycle_after:
+                self._start()
+            assert self._proc is not None and self._proc.stdin is not None
+            try:
+                self._proc.stdin.write(request)
+                self._proc.stdin.flush()
+                line = self._lines.get(timeout=self.timeout_s)
+            except queue.Empty:
+                self._stop()
+                return Extracted(error=f"reading took longer than {self.timeout_s:.0f} s")
+            except OSError:
+                line = b""
+            if not line:
+                self._stop()
+                return Extracted(error=CRASHED)
+            self._served += 1
+        data: dict[str, Any] = json.loads(line)
+        if data.get("error"):
+            return Extracted(error=str(data["error"]))
+        return Extracted(
+            sections=[Section(s["text"], s.get("page"), s.get("heading")) for s in data["sections"]],
+            warnings=list(data.get("warnings", [])),
+        )
+
+    def close(self) -> None:
+        with self._lock:
+            self._stop()
+
+    def __enter__(self) -> "IsolatedReader":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def _start(self) -> None:
+        self._stop()
+        job = KillOnCloseJob(memory_limit_bytes=MEMORY_LIMIT)
         proc = subprocess.Popen(
             [sys.executable, "-m", "assistant.files.worker"],
             cwd=ROOT,
@@ -40,35 +100,46 @@ def extract_isolated(path: Path, timeout_s: float = TIMEOUT_S, max_chars: int = 
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         job.assign(proc)
-        try:
-            out, _ = proc.communicate(request.encode(), timeout=timeout_s)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.communicate()
-            return Extracted(error=f"reading took longer than {timeout_s:.0f} s")
-    finally:
-        job.close()
-    if proc.returncode != 0 or not out:
-        return Extracted(error="the reader stopped unexpectedly (the file may be damaged or too large)")
-    data: dict[str, Any] = json.loads(out)
-    if data.get("error"):
-        return Extracted(error=str(data["error"]))
-    return Extracted(
-        sections=[Section(s["text"], s.get("page"), s.get("heading")) for s in data["sections"]],
-        warnings=list(data.get("warnings", [])),
-    )
+        assert proc.stdout is not None
+        self._lines = queue.Queue()
+        threading.Thread(target=_pump, args=(proc.stdout, self._lines), daemon=True).start()
+        self._proc, self._job, self._served = proc, job, 0
+
+    def _stop(self) -> None:
+        proc, job = self._proc, self._job
+        self._proc = self._job = None
+        if proc is not None:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+            for stream in (proc.stdin, proc.stdout):
+                if stream is not None:
+                    stream.close()
+        if job is not None:
+            job.close()
+
+
+def extract_isolated(path: Path, timeout_s: float = TIMEOUT_S, max_chars: int = MAX_CHARS) -> Extracted:
+    """Read a single file in its own worker."""
+    with IsolatedReader(timeout_s, max_chars) as reader:
+        return reader.read(path)
+
+
+def _read(request: dict[str, Any]) -> dict[str, Any]:
+    try:
+        sections, warnings = extract(Path(request["path"]), int(request.get("max_chars", MAX_CHARS)))
+        return {"sections": [s.to_json() for s in sections], "warnings": warnings}
+    except ExtractError as exc:
+        return {"error": str(exc)}
+    except Exception as exc:  # noqa: BLE001  (a broken file must not stop the files after it)
+        return {"error": f"the file could not be read ({type(exc).__name__})"}
 
 
 def main() -> None:
-    request = json.loads(sys.stdin.read())
-    try:
-        sections, warnings = extract(Path(request["path"]), int(request.get("max_chars", MAX_CHARS)))
-        reply: dict[str, Any] = {"sections": [s.to_json() for s in sections], "warnings": warnings}
-    except ExtractError as exc:
-        reply = {"error": str(exc)}
-    except (OSError, MemoryError, RecursionError) as exc:
-        reply = {"error": f"the file could not be read ({type(exc).__name__})"}
-    sys.stdout.write(json.dumps(reply))
+    for raw in sys.stdin.buffer:
+        if raw.strip():
+            sys.stdout.write(json.dumps(_read(json.loads(raw))) + "\n")
+            sys.stdout.flush()
 
 
 if __name__ == "__main__":

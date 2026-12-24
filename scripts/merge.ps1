@@ -3,13 +3,14 @@
 # GitHub's web merges (squash, rebase, merge commit) write commits under the account's own name and
 # email; a fast-forward keeps the no-reply identity of every commit. Nothing is rewritten and nothing
 # is forced: git refuses the push unless main is an ancestor of this branch.
-param([string]$Remote = 'origin')
+# -Branch names the pull request's branch when it differs from the local one (see push.ps1).
+param([string]$Remote = 'origin', [string]$Branch = '')
 
 . "$PSScriptRoot\env.ps1" -Online
 Set-Location $script:Root
 $py = Join-Path $script:Root '.venv\Scripts\python.exe'
 
-$branch = (git rev-parse --abbrev-ref HEAD).Trim()
+$branch = if ($Branch) { $Branch } else { (git rev-parse --abbrev-ref HEAD).Trim() }
 if ($branch -eq 'main') { throw 'Run this from the pull request branch, not main.' }
 $pr = gh pr view $branch --json 'number,state,headRefOid' | ConvertFrom-Json
 if ($pr.state -ne 'OPEN') { throw "No open pull request for $branch." }

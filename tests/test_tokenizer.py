@@ -1,3 +1,4 @@
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -86,3 +87,31 @@ def test_char_tokenizer(tmp_path: Path) -> None:
     assert tok.decode(tok.encode("a cab")) == "a cab"
     tok.save(tmp_path / "c.json")
     assert isinstance(load_tokenizer(tmp_path / "c.json"), CharTokenizer)
+
+
+@settings(max_examples=300, deadline=None)
+@given(st.text(alphabet="ab ac\u00e9\u4e2d", min_size=0, max_size=400))
+def test_long_chunk_merge_equals_simple_merge(text: str) -> None:
+    tok = _shared_tokenizer()
+    data = text.encode("utf-8")
+    if data:
+        assert tok._merge_long(data) == tok._merge_short(list(data))  # pyright: ignore[reportPrivateUsage]
+
+
+def test_very_long_chunk_encodes_quickly() -> None:
+    tok = _shared_tokenizer()
+    text = "ab" * 100_000 + "=" * 50_000  # two chunks of 200,000 and 50,000 bytes
+    started = time.perf_counter()
+    ids = tok.encode_ordinary(text)
+    assert time.perf_counter() - started < 10
+    assert tok.decode(ids) == text
+
+
+_TOKENIZER: list[Tokenizer] = []
+
+
+def _shared_tokenizer() -> Tokenizer:
+    if not _TOKENIZER:
+        corpus = "abab acac aaa bbb ab ac \u00e9\u00e9 \u4e2d\u4e2d " * 50 + "==== ---- " * 20
+        _TOKENIZER.append(Tokenizer.train(count_chunks([corpus]), vocab_size=300))
+    return _TOKENIZER[0]

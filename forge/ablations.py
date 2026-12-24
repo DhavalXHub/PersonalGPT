@@ -18,6 +18,7 @@ from typing import Any
 
 from forge.model import GPT, ModelConfig
 from forge.paths import ROOT, RUNS
+from forge.runs import final_metrics, train_config, write_config
 
 CONFIG_DIR = ROOT / "forge" / "configs" / "f3"
 SEEDS = (1337, 1338, 1339)
@@ -75,64 +76,19 @@ def run_id(name: str, seed: int) -> str:
 
 
 def write_configs() -> list[Path]:
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     paths = []
     for name, label, cfg in variants():
         for seed in SEEDS:
-            config = {
-                "run_id": run_id(name, seed),
-                "stage": "F3",
-                "notes": f"Ablation step '{label}', seed {seed}.",
-                "train_tokens": "datasets/tokens/tinystories/train.bin",
-                "val_tokens": "datasets/tokens/tinystories/val.bin",
-                "tokenizer": "datasets/tokens/tinystories/tokenizer.json",
-                "model": cfg.to_dict(),
-                "batch_size": BATCH,
-                "grad_accum": 1,
-                "max_steps": STEPS,
-                "lr": 1e-3,
-                "min_lr": 1e-4,
-                "warmup_steps": 200,
-                "weight_decay": 0.1,
-                "beta1": 0.9,
-                "beta2": 0.95,
-                "grad_clip": 1.0,
-                "eval_interval": 600,
-                "eval_batches": 50,
-                "log_interval": 50,
-                "checkpoint_minutes": 15,
-                "seed": seed,
-                "dtype": "bfloat16",
-                "device": "cuda",
-            }
-            path = CONFIG_DIR / f"{run_id(name, seed)}.json"
-            path.write_text(json.dumps(config, indent=1) + "\n")
-            paths.append(path)
+            notes = f"Ablation step '{label}', seed {seed}."
+            config = train_config(run_id(name, seed), "F3", notes, cfg, STEPS, seed, batch_size=BATCH)
+            paths.append(write_config(CONFIG_DIR / f"{run_id(name, seed)}.json", config))
     return paths
-
-
-def _final_metrics(run_dir: Path) -> dict[str, float] | None:
-    summary = run_dir / "summary.json"
-    if not summary.exists():
-        return None
-    data = json.loads(summary.read_text())
-    train = [json.loads(line) for line in (run_dir / "train.jsonl").read_text().splitlines()]
-    speeds = [r["tokens_per_s"] for r in train[1:]]  # the first window includes start-up
-    final = data["final"]
-    return {
-        "val_bpb": final["val_bpb"],
-        "val_loss": final["val_loss"],
-        "tokens_per_s": statistics.median(speeds),
-        "gpu_hours": data["gpu_hours"],
-        "params_non_embedding": data["params_non_embedding"],
-        "tokens": data["tokens"],
-    }
 
 
 def table() -> dict[str, Any]:
     rows = []
     for name, label, cfg in variants():
-        found = {seed: _final_metrics(RUNS / run_id(name, seed)) for seed in SEEDS}
+        found = {seed: final_metrics(RUNS / run_id(name, seed)) for seed in SEEDS}
         done = {s: m for s, m in found.items() if m is not None}
         row: dict[str, Any] = {"name": name, "label": label, "seeds_done": sorted(done)}
         row["params_non_embedding"] = non_embedding(cfg)

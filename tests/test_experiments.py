@@ -1,0 +1,63 @@
+"""Experiment scripts: the scaling fit recovers a known law, plots are valid SVG, ablations are matched."""
+
+import xml.etree.ElementTree as ET
+
+import numpy as np
+import pytest
+
+from forge.ablations import LADDER, variants
+from forge.ablations import non_embedding as ablation_params
+from forge.scaling import fit_power_law
+from forge.svgplot import Plot, Series, render
+
+
+def test_fit_recovers_a_known_power_law() -> None:
+    n = np.array([3e5, 1.5e6, 3.4e6, 6.5e6, 1.26e7])
+    loss = 0.6 + 12.0 * n**-0.25
+    f = fit_power_law(n, loss)
+    assert f["E"] == pytest.approx(0.6, abs=2e-3)
+    assert f["alpha"] == pytest.approx(0.25, rel=0.02)
+    assert f["A"] == pytest.approx(12.0, rel=0.1)
+    assert f["max_abs_residual"] < 1e-4
+
+
+def test_fit_reports_residuals_of_noisy_points() -> None:
+    n = np.array([3e5, 1.5e6, 3.4e6, 6.5e6, 1.26e7])
+    noise = np.array([0.01, -0.01, 0.005, -0.004, 0.002])
+    loss = 0.6 + 12.0 * n**-0.25 + noise
+    f = fit_power_law(n, loss)
+    assert len(f["residuals"]) == 5
+    assert f["max_abs_residual"] == pytest.approx(max(abs(r) for r in f["residuals"]))
+    assert 0 < f["rmse"] < 0.02
+
+
+def test_plot_is_valid_svg_with_every_series() -> None:
+    plot = Plot(
+        "Title & more",
+        "x",
+        "y",
+        x_log=True,
+        y_log=True,
+        series=[
+            Series("points", [1e5, 1e6, 1e7], [1.2, 0.9, 0.7]),
+            Series("line", [1e5, 1e7], [1.25, 0.68], points=False, line=True, dashed=True),
+        ],
+        notes=["a note"],
+    )
+    svg = render(plot)
+    root = ET.fromstring(svg)
+    ns = "{http://www.w3.org/2000/svg}"
+    assert len(root.findall(f"{ns}circle")) == 3 + 1  # three points and one legend marker
+    assert len(root.findall(f"{ns}polyline")) == 1
+    texts = [t.text for t in root.iter(f"{ns}text")]
+    assert "Title & more" in texts and "a note" in texts
+
+
+def test_ablation_rows_change_one_part_and_keep_parameters_matched() -> None:
+    rows = variants()
+    assert [name for name, _, _ in rows] == [name for name, _, _ in LADDER]
+    base = ablation_params(rows[0][2])
+    for (_, _, before), (_, _, after), (_, _, change) in zip(rows[:-1], rows[1:], LADDER[1:], strict=True):
+        for key, value in change.items():
+            assert getattr(after, key) == value and getattr(before, key) != value
+        assert abs(ablation_params(after) - base) / base < 0.01

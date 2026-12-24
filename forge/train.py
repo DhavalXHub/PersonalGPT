@@ -260,7 +260,14 @@ def train(
     max_steps: int | None = None,
     on_step: Callable[[int, float], None] | None = None,
 ) -> dict[str, Any]:
-    run = Run(cfg, run_dir or RUNS / cfg.run_id)
+    if lock is not None:
+        lock.wait_to_resume(cfg.run_id)  # before touching the GPU, so a queued run holds no VRAM
+    try:
+        run = Run(cfg, run_dir or RUNS / cfg.run_id)
+    except BaseException:
+        if lock is not None:
+            lock.release()
+        raise
     ckpt = run.latest_checkpoint()
     if ckpt is not None:
         run.restore(ckpt)
@@ -270,8 +277,6 @@ def train(
     block = run.model_cfg.block_size
     flops_per_token = run.model.flops_per_token(block)
     tokens_per_step = cfg.tokens_per_step(block)
-    if lock is not None:
-        lock.wait_to_resume(cfg.run_id)
     last_ckpt = time.monotonic()
     window_start, window_tokens = time.perf_counter(), 0
     run.model.train()

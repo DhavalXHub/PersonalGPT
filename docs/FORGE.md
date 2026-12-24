@@ -148,3 +148,12 @@ Honest record of what went wrong, newest last.
    nothing; turning flash attention off brought the difference to 2 × 10⁻⁶, so the error came from
    the F16 arithmetic in llama.cpp's CPU flash-attention path. The check now runs without it, and
    the tolerance was tightened from 10⁻³ to 10⁻⁴.
+5. **FineWeb-Edu encode ran out of memory.** After training the 32,768-token tokenizer on 400 MB
+   (859,502 unique chunks, 110 s), a worker raised `MemoryError` while encoding. The trainer's
+   chunk counts were still alive in the main process while F2 was committing 6.9 GB, and only
+   about 9 GB of commit was left on the laptop. Fixes: the tokenizer is trained in its own function
+   (its memory is freed before encoding), encoding can reuse the saved tokenizer
+   (`--skip-tokenizer`), and runs use 6 workers. While investigating, the chunk encoder got an
+   O(n log n) merge for chunks over 64 bytes. The old loop was quadratic, and a long run of
+   letters or symbols could stall a worker. A property test shows both paths give identical
+   tokens; so did all 35 long chunks in 20 FineWeb row groups.

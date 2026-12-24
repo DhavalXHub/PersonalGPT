@@ -19,6 +19,7 @@ SPLIT_PATTERN = (
     r"| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+"
 )
 ENDOFTEXT = "<|endoftext|>"
+LONG_CHUNK = 64  # bytes; longer chunks use the O(n log n) merge
 CHAT_TOKENS = ("<|system|>", "<|user|>", "<|assistant|>", "<|end|>")
 DEFAULT_SPECIALS = (ENDOFTEXT, *CHAT_TOKENS)
 
@@ -110,16 +111,52 @@ class Tokenizer:
         cached = self._cache.get(chunk)
         if cached is not None:
             return cached
-        ids = list(chunk.encode("utf-8"))
+        data = chunk.encode("utf-8")
+        ids = self._merge_long(data) if len(data) > LONG_CHUNK else self._merge_short(list(data))
+        if len(self._cache) > 1_000_000:
+            self._cache.clear()
+        self._cache[chunk] = ids
+        return ids
+
+    def _merge_short(self, ids: list[int]) -> list[int]:
+        """Apply the lowest-ranked merge everywhere, repeat. Quadratic, fastest for short chunks."""
         while len(ids) >= 2:
             best = min(itertools.pairwise(ids), key=lambda p: self.merges.get(p, 1 << 30))
             if best not in self.merges:
                 break
             ids = _merge(ids, best, self.merges[best])
-        if len(self._cache) > 1_000_000:
-            self._cache.clear()
-        self._cache[chunk] = ids
         return ids
+
+    def _merge_long(self, data: bytes) -> list[int]:
+        """The same result as `_merge_short` in O(n log n): a heap of (rank, position) over a linked
+        list. Equal ranks pop left to right, like one pass of `_merge`, and a merge can only create
+        pairs of higher rank (they contain the new token), so the order of merges is identical."""
+        ids = list(data)
+        n = len(ids)
+        nxt = [*range(1, n), -1]
+        prev = list(range(-1, n - 1))
+        alive = [True] * n
+        merges = self.merges
+        heap = [(r, i, ids[i], ids[i + 1]) for i in range(n - 1) if (r := merges.get((ids[i], ids[i + 1])))]
+        heapq.heapify(heap)
+        while heap:
+            rank, i, a, b = heapq.heappop(heap)
+            j = nxt[i]
+            if not alive[i] or j < 0 or ids[i] != a or ids[j] != b:
+                continue  # stale: one side was merged since this entry was pushed
+            ids[i], alive[j] = rank, False
+            nxt[i] = nxt[j]
+            if nxt[j] >= 0:
+                prev[nxt[j]] = i
+            if (p := prev[i]) >= 0 and (r := merges.get((ids[p], ids[i]))):
+                heapq.heappush(heap, (r, p, ids[p], ids[i]))
+            if (q := nxt[i]) >= 0 and (r := merges.get((ids[i], ids[q]))):
+                heapq.heappush(heap, (r, i, ids[i], ids[q]))
+        out, i = [], 0
+        while i >= 0:
+            out.append(ids[i])
+            i = nxt[i]
+        return out
 
     def encode_ordinary(self, text: str) -> list[int]:
         """Encode treating special-token strings as plain text."""

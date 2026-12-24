@@ -157,6 +157,9 @@ def test_chat_streams_saves_and_titles(client: TestClient) -> None:
     assert [m["role"] for m in conv["messages"]] == ["user", "assistant"]
     assert conv["messages"][1]["content"] == text
     assert conv["messages"][1]["meta"]["model"] == "mock"
+    done = next(e for e in evs if e["type"] == "done")
+    assert evs[0]["user_message_id"] == conv["messages"][0]["id"]
+    assert done["message_id"] == conv["messages"][1]["id"]
 
 
 def test_regenerate_and_edit_replace_the_answer(client: TestClient, world: World) -> None:

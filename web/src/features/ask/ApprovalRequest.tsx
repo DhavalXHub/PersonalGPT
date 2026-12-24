@@ -25,7 +25,7 @@ export function ApprovalRequest({ action, onDecided, onError }: ApprovalRequestP
     }
   };
   return (
-    <section aria-label="Action waiting for your approval" className="rounded-control border border-accent/50 bg-accent-wash px-4 py-3">
+    <section aria-label="Action waiting for your approval" className="lane rounded-control border border-accent/60 bg-surface px-4 py-3">
       <p className="flex items-center gap-2 text-ui font-medium">
         <ShieldQuestion aria-hidden className="size-4 text-accent" strokeWidth={1.75} />
         Waiting for your approval

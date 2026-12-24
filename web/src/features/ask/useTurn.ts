@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { sendJson, streamEvents } from "../../api/client";
 import type { ChatEvent, MemoryUsed, MessageMeta, PendingAction, Source } from "../../api/types";
 
@@ -27,6 +27,8 @@ export interface LiveTurn {
   meta: MessageMeta | null;
   startedAt: number;
   firstTokenAt: number | null;
+  /** Ids of the messages the server saved for this turn: once they are loaded, the live copy goes. */
+  savedIds: string[];
 }
 
 type Action = { type: "begin"; cid: string; userText: string | null } | { type: "event"; event: ChatEvent } | { type: "fail"; message: string } | { type: "clear" };
@@ -50,13 +52,18 @@ function fresh(cid: string, userText: string | null): LiveTurn {
     meta: null,
     startedAt: performance.now(),
     firstTokenAt: null,
+    savedIds: [],
   };
 }
 
 function fold(turn: LiveTurn, event: ChatEvent): LiveTurn {
   switch (event.type) {
     case "start":
-      return { ...turn, model: { id: event.model, label: event.label, device: event.device } };
+      return {
+        ...turn,
+        model: { id: event.model, label: event.label, device: event.device },
+        savedIds: event.user_message_id ? [...turn.savedIds, event.user_message_id] : turn.savedIds,
+      };
     case "notice":
       return { ...turn, notices: [...turn.notices, event.message] };
     case "summarised":
@@ -76,7 +83,13 @@ function fold(turn: LiveTurn, event: ChatEvent): LiveTurn {
     case "error":
       return { ...turn, error: event.message };
     case "done":
-      return { ...turn, finished: true, stopped: event.stopped, meta: event.meta };
+      return {
+        ...turn,
+        finished: true,
+        stopped: event.stopped,
+        meta: event.meta,
+        savedIds: event.message_id ? [...turn.savedIds, event.message_id] : turn.savedIds,
+      };
     case "title":
       return turn;
   }
@@ -103,6 +116,8 @@ interface TurnCallbacks {
 /** One streamed answer at a time for the open conversation. */
 export function useTurn(conversationId: string | null, callbacks: TurnCallbacks) {
   const [turn, dispatch] = useReducer(reducer, null);
+  // Read out by a live region that stays mounted, so it is announced even after the turn is cleared.
+  const [announcement, setAnnouncement] = useState("");
   const abort = useRef<AbortController | null>(null);
   const running = useRef<string | null>(null);
   const latest = useRef(callbacks);
@@ -132,11 +147,13 @@ export function useTurn(conversationId: string | null, callbacks: TurnCallbacks)
     abort.current = controller;
     running.current = cid;
     dispatch({ type: "begin", cid, userText });
+    setAnnouncement("");
     let failed = false;
     try {
       for await (const event of streamEvents(`/api/conversations/${cid}/${path}`, body, controller.signal)) {
         if (event.type === "title") latest.current.onTitle(event.title);
         if (event.type === "error") failed = true;
+        if (event.type === "done" && !failed) setAnnouncement(event.stopped ? "Answer stopped." : "Answer finished.");
         dispatch({ type: "event", event });
       }
       await latest.current.onFinished();
@@ -160,5 +177,5 @@ export function useTurn(conversationId: string | null, callbacks: TurnCallbacks)
     dispatch({ type: "clear" });
   }, []);
 
-  return { turn, streaming: turn !== null && !turn.finished, run, stop, dismiss };
+  return { turn, streaming: turn !== null && !turn.finished, announcement, run, stop, dismiss };
 }

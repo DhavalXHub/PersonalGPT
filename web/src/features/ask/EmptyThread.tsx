@@ -8,7 +8,8 @@ interface EmptyThreadProps {
 /** What a new conversation shows before the first message. */
 export function EmptyThread({ gpuBusyWith, hasModels }: EmptyThreadProps) {
   return (
-    <div className="mx-auto flex max-w-[60ch] flex-col gap-4 px-6 py-16">
+    <div className="frame py-16">
+      <div className="lane flex flex-col gap-4">
       <h2 className="text-h2 font-semibold">What would you like to know?</h2>
       <p className="text-body text-muted">
         Everything stays on this laptop. Answers that use your files show where each sentence came from.
@@ -23,6 +24,7 @@ export function EmptyThread({ gpuBusyWith, hasModels }: EmptyThreadProps) {
           The GPU is busy with {gpuBusyWith}. A small model will answer on the CPU, more slowly, until it finishes.
         </Notice>
       )}
+      </div>
     </div>
   );
 }

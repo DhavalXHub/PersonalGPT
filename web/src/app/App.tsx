@@ -14,6 +14,7 @@ import { navigate, useRoute } from "./route";
 import type { Route } from "./route";
 import { useTheme } from "./theme";
 import type { ThemeChoice } from "./theme";
+import { railItem } from "./rail";
 
 const NAV: { screen: Route["screen"]; label: string; icon: LucideIcon }[] = [
   { screen: "ask", label: "Ask", icon: MessageSquare },
@@ -70,9 +71,8 @@ export function App() {
       <a href="#main" className="sr-only z-50 rounded-control bg-ink px-4 py-2 text-on-ink focus:not-sr-only focus:fixed focus:top-2 focus:left-2">
         Skip to content
       </a>
-      <nav aria-label="Main" className="flex w-16 shrink-0 flex-col gap-1 border-r border-line bg-paper p-2 lg:w-48">
-        <p className="mb-3 hidden px-3 pt-2 text-ui font-semibold lg:block">PersonalGPT</p>
-        <img src="/favicon.svg" alt="PersonalGPT" className="mx-auto mt-1 mb-3 size-8 lg:hidden" />
+      <nav aria-label="Main" className="flex w-20 shrink-0 flex-col gap-1 border-r border-line bg-paper p-2">
+        <img src="/favicon.svg" alt="PersonalGPT" className="mx-auto mt-1 mb-4 size-8" />
         {NAV.map((item) => {
           const Icon = item.icon;
           const current = route.screen === item.screen;
@@ -81,11 +81,10 @@ export function App() {
               key={item.screen}
               href={item.screen === "ask" ? "#/ask" : `#/${item.screen}`}
               aria-current={current ? "page" : undefined}
-              aria-label={item.label}
-              className="flex min-h-11 items-center gap-3 rounded-control px-3 text-ui text-muted hover:bg-surface hover:text-ink aria-[current=page]:bg-surface aria-[current=page]:font-medium aria-[current=page]:text-ink"
+              className={`${railItem} aria-[current=page]:bg-surface aria-[current=page]:font-medium aria-[current=page]:text-ink`}
             >
               <Icon aria-hidden className="size-5 shrink-0" strokeWidth={1.75} />
-              <span className="hidden lg:inline">{item.label}</span>
+              {item.label}
             </a>
           );
         })}
@@ -96,11 +95,10 @@ export function App() {
             onClick={() => {
               setShortcutsOpen(true);
             }}
-            className="inline-flex min-h-11 items-center gap-3 rounded-control px-3 text-ui text-muted hover:bg-surface hover:text-ink"
+            className={railItem}
           >
             <Keyboard aria-hidden className="size-5 shrink-0" strokeWidth={1.75} />
-            <span className="hidden lg:inline">Shortcuts</span>
-            <span className="sr-only lg:hidden">Keyboard shortcuts</span>
+            Shortcuts
           </button>
         </div>
       </nav>

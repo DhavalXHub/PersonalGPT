@@ -12,6 +12,7 @@ interface ThreadProps {
   hideFrom: number | null;
   turn: LiveTurn | null;
   streaming: boolean;
+  announcement: string;
   onEdit: (message: StoredMessage, text: string) => void;
   onRegenerate: () => void;
   onOpenSource: (source: Source) => void;
@@ -34,19 +35,21 @@ function liveMeta(turn: LiveTurn): MessageMeta {
   };
 }
 
-export function Thread({ detail, hideFrom, turn, streaming, onEdit, onRegenerate, onOpenSource, onDecided, onError, onDismissTurn }: ThreadProps) {
+export function Thread({ detail, hideFrom, turn, streaming, announcement, onEdit, onRegenerate, onOpenSource, onDecided, onError, onDismissTurn }: ThreadProps) {
   const end = useRef<HTMLDivElement>(null);
   const messages = (detail?.messages ?? []).filter(
     (m) => (m.role === "user" || m.role === "assistant") && (hideFrom === null || m.position < hideFrom),
   );
   const lastAssistant = messages.findLast((m) => m.role === "assistant");
+  // Once the reloaded conversation holds what this turn saved, the stored copy replaces the live one.
+  const settled = turn !== null && turn.finished && !turn.error && turn.savedIds.some((id) => messages.some((m) => m.id === id));
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
   }, [messages.length, turn?.userText]);
 
   return (
-    <div className="mx-auto flex w-full max-w-[calc(68ch+20rem)] flex-col gap-8 px-6 py-8 xl:px-10">
+    <div className="frame flex flex-col gap-8 py-8">
       {messages.map((m) =>
         m.role === "user" ? (
           <UserMessage
@@ -70,7 +73,10 @@ export function Thread({ detail, hideFrom, turn, streaming, onEdit, onRegenerate
         ),
       )}
       {detail?.pending_actions.map((action) => <ApprovalRequest key={action.id} action={action} onDecided={onDecided} onError={onError} />)}
-      {turn && <LiveAnswer turn={turn} onOpenSource={onOpenSource} onDismiss={onDismissTurn} />}
+      {turn && !settled && <LiveAnswer turn={turn} onOpenSource={onOpenSource} onDismiss={onDismissTurn} />}
+      <p className="sr-only" role="status">
+        {announcement}
+      </p>
       <div ref={end} />
     </div>
   );
@@ -81,25 +87,26 @@ function LiveAnswer({ turn, onOpenSource, onDismiss }: { turn: LiveTurn; onOpenS
   const elapsed = useElapsed(waiting ? turn.startedAt : null);
   return (
     <>
-      {turn.userText && <p className="ml-auto max-w-[60ch] rounded-sheet bg-surface px-4 py-2.5 text-body whitespace-pre-wrap">{turn.userText}</p>}
+      {turn.userText && (
+        <div className="lane flex justify-end">
+          <p className="max-w-[85%] rounded-sheet bg-surface px-4 py-2.5 text-body whitespace-pre-wrap">{turn.userText}</p>
+        </div>
+      )}
       <div aria-live="off">
         <AssistantMessage text={turn.text} thinking={turn.thinking} meta={liveMeta(turn)} streaming={!turn.finished} onOpenSource={onOpenSource} />
       </div>
       {waiting && (
-        <p className="text-ui text-muted num" role="status">
+        <p className="lane text-ui text-muted num" role="status">
           {turn.model ? `${turn.model.label} is reading the conversation` : "Loading the model"}
           {elapsed >= SLOW_AFTER_MS ? ` · ${Math.round(elapsed / 1000)} s` : ""}
         </p>
       )}
-      {turn.finished && !turn.error && (
-        <p className="sr-only" role="status">
-          Answer finished.
-        </p>
-      )}
       {turn.error && (
-        <Notice tone="error" action={<Button variant="quiet" onClick={onDismiss}>Dismiss</Button>}>
-          {turn.error}
-        </Notice>
+        <div className="lane">
+          <Notice tone="error" action={<Button variant="quiet" onClick={onDismiss}>Dismiss</Button>}>
+            {turn.error}
+          </Notice>
+        </div>
       )}
     </>
   );

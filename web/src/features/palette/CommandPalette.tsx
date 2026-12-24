@@ -13,7 +13,7 @@ interface CommandPaletteProps {
 export function CommandPalette({ open, onClose, commands }: CommandPaletteProps) {
   return (
     <Dialog open={open} onClose={onClose} className="relative z-50">
-      <div className="fixed inset-0 bg-ink/25" aria-hidden />
+      <div className="fixed inset-0 bg-scrim" aria-hidden />
       <div className="fixed inset-0 flex items-start justify-center p-4 pt-[14vh]">
         <DialogPanel className="w-full max-w-lg overflow-hidden rounded-sheet border border-line bg-paper shadow-xl">
           <DialogTitle className="sr-only">Command palette</DialogTitle>
@@ -27,7 +27,8 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
 function PaletteBody({ commands, onClose }: { commands: Command[]; onClose: () => void }) {
   const [query, setQuery] = useState("");
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = commands.filter((c) => words.every((w) => c.label.toLowerCase().includes(w)));
+  // The palette does not list itself.
+  const shown = commands.filter((c) => c.id !== "palette" && words.every((w) => c.label.toLowerCase().includes(w)));
   return (
     <Combobox
       onChange={(command: Command | null) => {
@@ -51,7 +52,7 @@ function PaletteBody({ commands, onClose }: { commands: Command[]; onClose: () =
       <ComboboxOptions static className="max-h-80 overflow-y-auto p-1">
         {shown.length === 0 && <p className="px-3 py-3 text-ui text-muted">No command matches “{query}”.</p>}
         {shown.map((command) => (
-          <ComboboxOption key={command.id} value={command} className="flex min-h-11 cursor-default items-center justify-between gap-3 rounded-control px-3 text-ui data-focus:bg-surface">
+          <ComboboxOption key={command.id} value={command} className="flex min-h-11 cursor-default items-center justify-between gap-3 rounded-control px-3 text-ui data-focus:bg-line/70">
             {command.label}
             {command.keys && <Kbd>{command.keys}</Kbd>}
           </ComboboxOption>

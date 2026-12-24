@@ -48,11 +48,11 @@ export function UserMessage({ message, onEdit, disabled }: { message: StoredMess
     );
   }
   return (
-    <div className="group flex justify-end gap-1">
+    <div className="lane group flex justify-end gap-1">
       <IconButton label="Edit and resend" disabled={disabled} className="opacity-0 group-focus-within:opacity-100 group-hover:opacity-100" onClick={() => { setEditing(true); }}>
         <Pencil className="size-4" strokeWidth={1.75} />
       </IconButton>
-      <p className="max-w-[60ch] rounded-sheet bg-surface px-4 py-2.5 text-body whitespace-pre-wrap">{message.content}</p>
+      <p className="max-w-[85%] rounded-sheet bg-surface px-4 py-2.5 text-body whitespace-pre-wrap">{message.content}</p>
     </div>
   );
 }
@@ -68,7 +68,7 @@ interface AssistantProps {
 
 export function AssistantMessage({ text, thinking, meta, streaming, onOpenSource, onRegenerate }: AssistantProps) {
   return (
-    <div className="flex flex-col gap-3">
+    <div className="message flex flex-col gap-3">
       {meta.notices?.map((notice) => <Notice key={notice}>{notice}</Notice>)}
       {meta.summarised ? <Notice>Older messages were summarised to fit the model's context. The summary is used instead of {meta.summarised} earlier messages.</Notice> : null}
       {thinking && <Thinking text={thinking} streaming={streaming && !text} />}

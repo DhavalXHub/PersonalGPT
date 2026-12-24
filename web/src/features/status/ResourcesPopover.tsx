@@ -3,6 +3,7 @@ import { Gauge } from "lucide-react";
 import { useEffect, useState } from "react";
 import { getJson } from "../../api/client";
 import type { Resources } from "../../api/types";
+import { railItem } from "../../app/rail";
 
 const POLL_MS = 5000;
 
@@ -10,9 +11,9 @@ const POLL_MS = 5000;
 export function ResourcesPopover() {
   return (
     <Popover className="relative">
-      <PopoverButton className="inline-flex min-h-11 w-full items-center gap-3 rounded-control px-3 text-ui text-muted hover:bg-surface hover:text-ink data-open:text-ink">
+      <PopoverButton className={`${railItem} data-open:bg-surface data-open:text-ink`}>
         <Gauge aria-hidden className="size-5 shrink-0" strokeWidth={1.75} />
-        <span className="hidden lg:inline">Resources</span>
+        Resources
       </PopoverButton>
       <PopoverPanel anchor="right end" className="z-50 w-80 rounded-sheet border border-line bg-raised p-4 shadow-lg [--anchor-gap:8px] focus:outline-none">
         <ResourcesBody />

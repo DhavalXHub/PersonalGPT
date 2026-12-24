@@ -28,7 +28,9 @@ if (-not $SkipWeb -and (Test-Path web\package.json)) {
         Step 'web lint and types' { npm.cmd run --silent check }
         Step 'web unit tests' { npm.cmd run --silent test }
         Step 'web build' { npm.cmd run --silent build }
+        Step 'browser and accessibility tests' { npx.cmd playwright test }
     } finally { Pop-Location }
+    Step 'design lint' { & $py scripts\design_lint.py }
 }
 
 if ($Online) {

@@ -15,6 +15,8 @@ import { Thread } from "./Thread";
 import { useConversation, useConversationList, useModels, usePersonas } from "./useAskData";
 import { useTurn } from "./useTurn";
 
+const WIDE = "(min-width: 64rem)";
+
 interface AskScreenProps {
   conversationId: string | null;
   thinkingDefault: boolean;
@@ -22,7 +24,11 @@ interface AskScreenProps {
 
 export function AskScreen({ conversationId, thinkingDefault }: AskScreenProps) {
   const [error, setError] = useState<string | null>(null);
-  const [listOpen, setListOpen] = useState(true);
+  // Wide windows show the list beside the thread; narrower ones open it over the thread.
+  const [listOpen, setListOpen] = useState(() => window.matchMedia(WIDE).matches);
+  const closeListIfNarrow = () => {
+    if (!window.matchMedia(WIDE).matches) setListOpen(false);
+  };
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [source, setSource] = useState<Source | null>(null);
   const [modelId, setModelId] = useState<string | null>(null);
@@ -33,7 +39,7 @@ export function AskScreen({ conversationId, thinkingDefault }: AskScreenProps) {
   const [hideFrom, setHideFrom] = useState<number | null>(null);
   const list = useConversationList(onError);
   const reloadRef = useRef<() => Promise<void>>(() => Promise.resolve());
-  const { turn, streaming, run, stop, dismiss } = useTurn(conversationId, {
+  const { turn, streaming, announcement, run, stop, dismiss } = useTurn(conversationId, {
     onTitle: () => void list.refresh(),
     onFinished: async () => {
       await Promise.all([reloadRef.current(), list.refresh()]);
@@ -78,18 +84,30 @@ export function AskScreen({ conversationId, thinkingDefault }: AskScreenProps) {
   };
 
   return (
-    <div className="flex h-full min-h-0">
+    <div className="relative flex h-full min-h-0">
       {listOpen && (
-        <aside className="hidden w-72 shrink-0 border-r border-line bg-surface md:block">
+        <button
+          type="button"
+          aria-label="Hide conversations"
+          className="absolute inset-0 z-20 hidden bg-scrim md:block lg:hidden"
+          onClick={() => {
+            setListOpen(false);
+          }}
+        />
+      )}
+      {listOpen && (
+        <aside className="hidden w-72 shrink-0 border-r border-line bg-surface md:block max-lg:absolute max-lg:inset-y-0 max-lg:left-0 max-lg:z-30 max-lg:shadow-lg">
           <ConversationList
             conversations={list.conversations}
             activeId={conversationId}
             query={list.query}
             onQuery={list.setQuery}
             onNew={() => {
+              closeListIfNarrow();
               navigate({ screen: "ask", conversationId: null });
             }}
             onOpen={(id) => {
+              closeListIfNarrow();
               navigate({ screen: "ask", conversationId: id });
             }}
             onRename={(id, title) => void list.update(id, { title }).catch((e: unknown) => { onError(String(e)); })}
@@ -102,7 +120,7 @@ export function AskScreen({ conversationId, thinkingDefault }: AskScreenProps) {
           />
         </aside>
       )}
-      <section aria-label="Conversation" className="flex min-w-0 flex-1 flex-col">
+      <section aria-label="Conversation" className="conversation flex min-w-0 flex-1 flex-col">
         <header className="flex min-h-14 items-center gap-1 border-b border-line px-2">
           <IconButton
             label={listOpen ? "Hide conversations" : "Show conversations"}
@@ -135,6 +153,7 @@ export function AskScreen({ conversationId, thinkingDefault }: AskScreenProps) {
               hideFrom={turn ? hideFrom : null}
               turn={turn}
               streaming={streaming}
+              announcement={announcement}
               onEdit={edit}
               onRegenerate={regenerate}
               onOpenSource={setSource}
@@ -144,7 +163,8 @@ export function AskScreen({ conversationId, thinkingDefault }: AskScreenProps) {
             />
           )}
         </div>
-        <div className="mx-auto w-full max-w-[calc(68ch+3rem)] px-6 pb-5">
+        <div className="frame pb-5">
+          <div className="lane">
           {error && (
             <div className="mb-3">
               <Notice tone="error" action={<button type="button" className="min-h-11 px-2 text-ui underline" onClick={() => { setError(null); }}>Dismiss</button>}>
@@ -168,6 +188,7 @@ export function AskScreen({ conversationId, thinkingDefault }: AskScreenProps) {
             }}
             onError={onError}
           />
+          </div>
         </div>
       </section>
       {detail && (

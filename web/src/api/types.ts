@@ -115,7 +115,7 @@ export interface Resources {
 }
 
 export type ChatEvent =
-  | { type: "start"; model: string; label: string; device: "gpu" | "cpu" }
+  | { type: "start"; model: string; label: string; device: "gpu" | "cpu"; user_message_id: string | null }
   | { type: "notice"; message: string }
   | { type: "summarised"; upto: number; messages: number }
   | { type: "thinking"; text: string }
@@ -125,7 +125,7 @@ export type ChatEvent =
   | { type: "sources"; sources: Source[] }
   | { type: "memories"; memories: MemoryUsed[] }
   | { type: "title"; title: string }
-  | { type: "done"; stopped: boolean; meta: MessageMeta }
+  | { type: "done"; stopped: boolean; meta: MessageMeta; message_id: string | null }
   | { type: "error"; message: string };
 
 export interface Settings {

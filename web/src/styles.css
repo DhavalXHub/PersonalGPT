@@ -30,6 +30,7 @@
   --color-on-ink: var(--on-ink);
   --color-accent: var(--accent);
   --color-accent-wash: var(--accent-wash);
+  --color-scrim: var(--scrim);
   --color-danger: var(--danger);
   --color-danger-wash: var(--danger-wash);
 
@@ -39,6 +40,10 @@
 }
 
 :root {
+  /* The reading column, the source margin beside it, and the gap between them. */
+  --lane: 35rem; /* about 70 characters of answer text, inside the 45 to 75 range */
+  --margin: 18rem;
+  --gutter: 2.5rem;
   --paper: oklch(0.985 0.004 85);
   --surface: oklch(0.97 0.006 85);
   --raised: oklch(1 0 0);
@@ -50,6 +55,7 @@
   --accent-wash: oklch(0.94 0.06 90);
   --danger: oklch(0.5 0.17 28);
   --danger-wash: oklch(0.96 0.03 28);
+  --scrim: oklch(0.2 0.01 80 / 0.3);
   color-scheme: light;
 }
 
@@ -65,6 +71,7 @@
   --accent-wash: oklch(0.33 0.06 80);
   --danger: oklch(0.72 0.15 28);
   --danger-wash: oklch(0.28 0.05 28);
+  --scrim: oklch(0 0 0 / 0.55);
   color-scheme: dark;
 }
 
@@ -120,7 +127,49 @@
   .prose-answer {
     font-size: var(--text-answer);
     line-height: var(--text-answer--line-height);
-    max-width: 68ch;
+  }
+
+  /* One column for everything in a conversation. The source margin appears only when the
+     conversation area itself has room for it, whatever the window width. */
+  .conversation {
+    container: conversation / inline-size;
+  }
+
+  .frame {
+    margin-inline: auto;
+    width: 100%;
+    max-width: calc(var(--lane) + 3rem);
+    padding-inline: 1.5rem;
+  }
+
+  .lane,
+  .message > :not(.answer-grid) {
+    width: 100%;
+    max-width: var(--lane);
+  }
+
+  .answer-grid {
+    position: relative;
+  }
+
+  .answer-margin {
+    display: none;
+  }
+
+  @container conversation (min-width: 59rem) {
+    .frame {
+      max-width: calc(var(--lane) + var(--gutter) + var(--margin) + 3rem);
+    }
+
+    .answer-grid {
+      display: grid;
+      grid-template-columns: minmax(0, var(--lane)) var(--margin);
+      column-gap: var(--gutter);
+    }
+
+    .answer-margin {
+      display: block;
+    }
   }
 
   .prose-answer > * + * {

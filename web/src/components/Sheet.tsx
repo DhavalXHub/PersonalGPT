@@ -15,7 +15,7 @@ interface SheetProps {
 export function Sheet({ open, onClose, title, children, width = "max-w-xl" }: SheetProps) {
   return (
     <Dialog open={open} onClose={onClose} className="relative z-40">
-      <div className="fixed inset-0 bg-ink/20" aria-hidden />
+      <div className="fixed inset-0 bg-scrim" aria-hidden />
       <div className="fixed inset-y-0 right-0 flex w-full justify-end">
         <DialogPanel
           transition

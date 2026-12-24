@@ -97,14 +97,14 @@ export function Answer({ text, sources, onOpenSource }: AnswerProps) {
   );
 
   return (
-    <div className="relative xl:grid xl:grid-cols-[minmax(0,68ch)_18rem] xl:gap-10">
+    <div className="answer-grid">
       <div ref={body} className="prose-answer min-w-0">
         <ReactMarkdown remarkPlugins={[remarkGfm, [remarkCitations, { count: sources.length }]]} rehypePlugins={[rehypeHighlight]} components={highlight} skipHtml>
           {text}
         </ReactMarkdown>
       </div>
       {cited.length > 0 && (
-        <aside aria-label="Sources for this answer" style={{ minHeight: marginHeight }} className="relative hidden xl:block">
+        <aside aria-label="Sources for this answer" style={{ minHeight: marginHeight }} className="answer-margin relative">
           {cited.map((n) => {
             const source = bySource.get(n);
             if (!source) return null;

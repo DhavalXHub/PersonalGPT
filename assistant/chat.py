@@ -112,10 +112,10 @@ class ChatService:
 
     # -- entry points ------------------------------------------------------------------------------
     async def send(self, cid: str, text: str, opts: TurnOptions) -> AsyncIterator[dict[str, Any]]:
-        self.conversations.add_message(
+        saved = self.conversations.add_message(
             cid, "user", text, meta={"images": len(opts.images)} if opts.images else None
         )
-        async for event in self._turn(cid, text, opts):
+        async for event in self._turn(cid, text, opts, user_message_id=saved.id):
             yield event
 
     async def regenerate(self, cid: str, opts: TurnOptions) -> AsyncIterator[dict[str, Any]]:
@@ -140,7 +140,11 @@ class ChatService:
             yield event
 
     # -- the turn ----------------------------------------------------------------------------------
-    async def _turn(self, cid: str, text: str, opts: TurnOptions) -> AsyncIterator[dict[str, Any]]:
+    async def _turn(
+        self, cid: str, text: str, opts: TurnOptions, user_message_id: str | None = None
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Stream one answer. `start` and `done` carry the ids of the messages saved for it, so the
+        interface can swap its live copy for the stored one without showing both."""
         conv = self.conversations.get(cid)
         if conv is None:
             yield {"type": "error", "message": "This conversation no longer exists."}
@@ -159,6 +163,7 @@ class ChatService:
             "model": engine.info.id,
             "label": engine.info.label,
             "device": engine.info.device,
+            "user_message_id": user_message_id,
         }
         ctx = TurnContext(conv, text, opts)
         notices = [n for n in (choice.notice, *engine.info.notes) if n]
@@ -172,15 +177,16 @@ class ChatService:
         for event in ctx.events:
             yield event
         if ctx.answer_override is not None:
-            self.conversations.add_message(cid, "assistant", ctx.answer_override, meta=ctx.meta)
+            saved = self.conversations.add_message(cid, "assistant", ctx.answer_override, meta=ctx.meta)
             yield {"type": "text", "text": ctx.answer_override}
-            yield {"type": "done", "stopped": False, "meta": ctx.meta}
+            yield {"type": "done", "stopped": False, "meta": ctx.meta, "message_id": saved.id}
             self._stops.pop(cid, None)
             return
 
         tools = ctx.tools if engine.info.supports_tools else []
         state = _TurnState()
         meta: dict[str, Any] = {}
+        message_id: str | None = None
         try:
             async for event in self._fit_context(cid, engine, ctx):
                 ctx.meta["summarised"] = ctx.meta.get("summarised", 0) + event["messages"]
@@ -224,10 +230,10 @@ class ChatService:
             }
             meta |= {"stats": state.stats, "stopped": state.stopped}
             if state.answer or state.thinking or state.stopped:
-                self.conversations.add_message(
+                message_id = self.conversations.add_message(
                     cid, "assistant", state.answer, thinking=state.thinking, meta=meta
-                )
-        yield {"type": "done", "stopped": state.stopped, "meta": meta}
+                ).id
+        yield {"type": "done", "stopped": state.stopped, "meta": meta, "message_id": message_id}
         if conv["title"] == "New conversation":
             title = await self._title(text)
             if title:

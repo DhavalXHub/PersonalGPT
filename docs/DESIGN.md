@@ -42,7 +42,9 @@ a quiet left column; the composer is a plain field under the thread.
 
 - Type: IBM Plex Sans for everything readable, IBM Plex Mono for code only.
 - Colour: warm paper neutrals, ink text, one ochre accent that reads as a highlighter.
-- Below 1280 px the margin folds away; a marker opens its passage in the side sheet.
+- When the conversation area is narrower than 59rem (a container query, so it follows the space
+  actually left beside the lists, not the window width), the margin folds away and a marker opens
+  its passage in the side sheet.
 - Risk: margin notes need careful collision handling when several sentences cite sources.
 
 ### B. Workbench
@@ -84,7 +86,8 @@ opens the full file at the passage, and the visible model and device line under 
   code. Both SIL OFL 1.1, bundled from `@fontsource`. Numbers use `font-variant-numeric:
   tabular-nums` wherever they line up (tables, Forge panels, resource figures).
 - **Scale** (rem, 16 px base, ratio about 1.2): 0.8125 caption · 0.875 small/UI · 1 body ·
-  1.0625 answer · 1.25 h3 · 1.5 h2 · 1.875 h1. Answer text 17 px / 1.65 at a 68ch measure.
+  1.0625 answer · 1.25 h3 · 1.5 h2 · 1.875 h1. Answer text 17 px / 1.65 in a 35rem lane, about
+  70 characters a line (measured in round 3 of the critique).
 - Headings use `text-wrap: balance`; prose uses `pretty`. Tracking never below -0.02em.
 
 ### Colour (OKLCH)
@@ -99,6 +102,7 @@ opens the full file at the passage, and the visible model and device line under 
 | `accent` | 0.52 0.12 70 | 0.80 0.12 85 | Markers, links, focus ring |
 | `accent-wash` | 0.94 0.06 90 | 0.33 0.06 80 | The sentence and passage highlight |
 | `danger` | 0.50 0.17 28 | 0.72 0.15 28 | Errors and delete actions only |
+| `scrim` | 0.20 0.01 80 / 30% | 0 0 0 / 55% | Behind dialogs and sheets; always darkens |
 
 Neutrals are tinted towards the accent's hue so the page reads as paper, not grey. Status always
 pairs an icon and a word with any colour.
@@ -137,6 +141,65 @@ checks the built CSS and the source for gradients, `backdrop-filter`, banned wor
 | Privacy | Export everything | measured network status, delete everything (typed confirmation) |
 | Settings | Change a setting | saved |
 
+### Layout
+
+Everything in a conversation shares one lane (`--lane`, 35rem): the question, the answer, notices,
+approval cards, the empty state and the composer, so the eye never changes axis. The source margin
+(`--margin`, 18rem) sits to the right of the lane, so a conversation without sources sits left of
+centre on very wide screens; that is deliberate, the margin stays where the notes will appear. The
+rail is 80 px with a caption under each icon. The conversation list sits beside the thread from
+1024 px and opens over it, with a scrim, below that.
+
 ## Critique log
 
-Rounds are recorded here with screenshots under `docs/screenshots/`.
+Screenshots come from `web/e2e/screens.spec.ts` (`SCREENS=<round> npx playwright test
+e2e/screens.spec.ts`): five screens (empty, answer, approval, palette, settings) at 768, 1280,
+1440 and 1920 px in light and dark, against the mock engine and invented data. They are written
+to `.cache/screens/<round>/`, outside git. Scores use Nielsen's ten heuristics, 0 (absent) to 4
+(no problem found), as Impeccable's critique step does; only heuristics that moved are listed
+after round 1.
+
+### Round 1 (2026-12-25)
+
+| Heuristic | Score | Evidence |
+|---|---|---|
+| Visibility of system status | 3 | Model and device under each answer; elapsed time while waiting; no stats from the mock |
+| Match with the real world | 4 | Plain words throughout ("Waiting for your approval", "Nothing happens until you choose") |
+| User control and freedom | 3 | Stop, edit, answer again; the list cannot be dismissed at 768 px |
+| Consistency and standards | 2 | Three horizontal axes on the answer screen; approval card wider than the answer |
+| Error prevention | 4 | Side effects wait for approval; delete asks first |
+| Recognition rather than recall | 3 | Rail labels vanish below 1024 px, leaving bare icons |
+| Flexibility and efficiency | 3 | Palette and shortcuts; the palette lists itself |
+| Aesthetic and minimalist design | 2 | 480 px of chrome at 1440 px; filled "New conversation" outshouts the composer; muddy dark approval wash |
+| Help users recover from errors | 3 | Errors say what to do; not exercised in screenshots |
+| Help and documentation | 3 | `?` shows shortcuts; no first-run help yet (comes with Files) |
+
+Cognitive load: two competing primary-looking actions on the Ask screen (fails "one main action"),
+and at 768 px the reading column is 416 px wide beside a list the person did not ask for.
+
+Fixes: one shared lane for every element; the margin decided by a container query instead of a
+1280 px breakpoint (at 1280 px the space beside both lists is only about 800 px); an 80 px rail with
+captions at every width (this also gives the Resources button an accessible name at narrow widths,
+which it lacked); the list closed by default below 1024 px and opened over the thread; "New
+conversation" as a quiet outline button; the approval card on `surface` with an accent border.
+
+### Round 2
+
+- Consistency 2 → 4: question, answer, approval card and composer share one left edge at every width.
+- Aesthetic 2 → 3: navigation down to 368 px at 1440 px; one filled control per screen (Send).
+- Measured: an answer line at 1440 px held about 80 characters, over the 75 limit.
+- Found: in dark, dialog backdrops used `ink` at 25%, which is near-white there, so the page
+  turned grey instead of dimming. The palette showed no focused option in dark (`surface` is darker
+  than the panel) and listed "Open the command palette" inside itself.
+
+Fixes: lane 38rem → 35rem; a `scrim` token that darkens in both themes; palette focus on `line`;
+the palette no longer lists itself.
+
+### Round 3
+
+- Aesthetic 3 → 4 for the screens that exist: lines about 70 characters; dialogs dim the page in
+  both themes.
+- Flexibility 3 → 4: focused option visible in both themes.
+- Still open: the empty state is bare on a 1920 px screen until Files gives it a first action ("Add a
+  folder"); the source margin cannot be judged until answers carry sources (Phase 5); the palette
+  has no focused option until something is typed.

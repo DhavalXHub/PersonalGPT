@@ -27,7 +27,7 @@ export function ConversationList(props: ConversationListProps) {
   return (
     <nav aria-label="Conversations" className="flex h-full min-h-0 flex-col">
       <div className="flex flex-col gap-2 p-3">
-        <Button variant="primary" icon={<Plus aria-hidden className="size-4" strokeWidth={2} />} onClick={props.onNew}>
+        <Button icon={<Plus aria-hidden className="size-4" strokeWidth={2} />} onClick={props.onNew}>
           New conversation
         </Button>
         <label className="relative block">

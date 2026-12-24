@@ -1,0 +1,61 @@
+import { expect, test, type Page } from "@playwright/test";
+
+import { ask, useTheme } from "./helpers";
+
+// Design screenshots for the critique rounds in docs/DESIGN.md. Run with SCREENS=<round name>;
+// files go to .cache/screens/<round>/ (invented data only, never committed by default).
+const ROUND = process.env.SCREENS;
+const WIDTHS = [768, 1280, 1440, 1920] as const;
+const HEIGHT = 900;
+
+test.skip(!ROUND, "set SCREENS=<round> to take design screenshots");
+test.describe.configure({ mode: "serial" });
+
+/** Narrow windows keep the list closed, so open it first when needed. */
+async function openConversation(page: Page, title: string): Promise<void> {
+  const list = page.getByRole("navigation", { name: "Conversations" });
+  if (!(await list.isVisible())) await page.getByRole("button", { name: "Show conversations" }).click();
+  await list.getByText(title).click();
+}
+
+async function shoot(page: Page, name: string, theme: string, width: number): Promise<void> {
+  await page.screenshot({ path: `../.cache/screens/${ROUND ?? "latest"}/${name}-${theme}-${String(width)}.png` });
+}
+
+test("seed one answered question and one approval", async ({ page }) => {
+  await page.goto("/");
+  await ask(page, "Why do runner beans need a support to climb?");
+  await expect(page.getByRole("status").filter({ hasText: "Answer finished." })).toBeAttached();
+  await page.goto("/");
+  await ask(page, "Add a to-do: buy twine for the bean canes.");
+  await expect(page.getByRole("region", { name: "Action waiting for your approval" })).toBeVisible();
+});
+
+for (const theme of ["light", "dark"] as const) {
+  for (const width of WIDTHS) {
+    test(`screens ${theme} ${String(width)}`, async ({ page }) => {
+      await useTheme(page, theme);
+      await page.setViewportSize({ width, height: HEIGHT });
+      await page.goto("/");
+      await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
+      await shoot(page, "1-empty", theme, width);
+
+      await openConversation(page, "Why do runner beans");
+      await expect(page.getByText("their stems", { exact: false })).toBeVisible();
+      await shoot(page, "2-answer", theme, width);
+
+      await openConversation(page, "Add a to");
+      await expect(page.getByRole("region", { name: "Action waiting for your approval" })).toBeVisible();
+      await shoot(page, "3-approval", theme, width);
+
+      await page.keyboard.press("Control+k");
+      await expect(page.getByLabel("Type a command")).toBeFocused();
+      await shoot(page, "4-palette", theme, width);
+      await page.keyboard.press("Escape");
+
+      await page.goto("/#/settings");
+      await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
+      await shoot(page, "5-settings", theme, width);
+    });
+  }
+}

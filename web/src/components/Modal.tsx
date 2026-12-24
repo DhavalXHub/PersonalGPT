@@ -13,7 +13,7 @@ interface ModalProps {
 export function Modal({ open, onClose, title, children, width = "max-w-md" }: ModalProps) {
   return (
     <Dialog open={open} onClose={onClose} className="relative z-50">
-      <div className="fixed inset-0 bg-ink/25" aria-hidden />
+      <div className="fixed inset-0 bg-scrim" aria-hidden />
       <div className="fixed inset-0 flex items-start justify-center p-4 pt-[12vh]">
         <DialogPanel
           transition

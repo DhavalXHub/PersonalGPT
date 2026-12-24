@@ -160,12 +160,13 @@ class ChatService:
             "label": engine.info.label,
             "device": engine.info.device,
         }
-        if choice.notice:
-            yield {"type": "notice", "message": choice.notice}
-        for note in engine.info.notes:
+        ctx = TurnContext(conv, text, opts)
+        notices = [n for n in (choice.notice, *engine.info.notes) if n]
+        if notices:
+            ctx.meta["notices"] = notices
+        for note in notices:
             yield {"type": "notice", "message": note}
 
-        ctx = TurnContext(conv, text, opts)
         for ext in self.extensions:
             await ext.prepare(ctx)
         for event in ctx.events:
@@ -182,6 +183,7 @@ class ChatService:
         meta: dict[str, Any] = {}
         try:
             async for event in self._fit_context(cid, engine, ctx):
+                ctx.meta["summarised"] = ctx.meta.get("summarised", 0) + event["messages"]
                 yield event
             history = self._history(cid, ctx)
             think = opts.thinking and engine.info.supports_thinking
@@ -202,6 +204,7 @@ class ChatService:
                 halt = False
                 for call in calls:
                     outcome = await self._run_tool(call, ctx)
+                    ctx.meta.setdefault("tools", []).append(_tool_record(outcome.event))
                     yield outcome.event
                     result = wrap_data("tool_result", outcome.content, name=call.name)
                     history.append(Message("tool", result, tool_call_id=call.id))
@@ -213,7 +216,12 @@ class ChatService:
             yield {"type": "error", "message": str(exc)}
         finally:
             self._stops.pop(cid, None)
-            meta = {**ctx.meta, "model": engine.info.id, "device": engine.info.device}
+            meta = {
+                **ctx.meta,
+                "model": engine.info.id,
+                "model_label": engine.info.label,
+                "device": engine.info.device,
+            }
             meta |= {"stats": state.stats, "stopped": state.stopped}
             if state.answer or state.thinking or state.stopped:
                 self.conversations.add_message(
@@ -317,7 +325,20 @@ class ChatService:
         except Exception:  # noqa: BLE001  (a missing title is not worth failing the turn)
             return ""
         title = text.strip().strip('"').splitlines()[0] if text.strip() else ""
-        return title[:80]
+        return title.strip().rstrip(".!").strip('"')[:80]
+
+
+def _tool_record(event: dict[str, Any]) -> dict[str, Any]:
+    """What is kept with the answer about a tool run: enough to show it again, nothing more."""
+    if event["type"] == "approval":
+        action = event["action"]
+        return {
+            "name": action["kind"],
+            "status": "approval",
+            "action_id": action["id"],
+            "summary": action["summary"],
+        }
+    return {k: event[k] for k in ("name", "status", "result", "error") if k in event}
 
 
 @dataclass

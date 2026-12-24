@@ -1,0 +1,149 @@
+import { Check, ChevronRight, Copy, Pencil, RotateCcw, Wrench } from "lucide-react";
+import { useState } from "react";
+import type { MessageMeta, Source, StoredMessage } from "../../api/types";
+import { Button, IconButton } from "../../components/Button";
+import { Notice } from "../../components/Notice";
+import { Answer } from "../answer/Answer";
+
+export function UserMessage({ message, onEdit, disabled }: { message: StoredMessage; onEdit: (text: string) => void; disabled: boolean }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(message.content);
+  if (editing) {
+    return (
+      <form
+        className="ml-auto flex max-w-[68ch] flex-col gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setEditing(false);
+          onEdit(draft);
+        }}
+      >
+        <label className="sr-only" htmlFor={`edit-${message.id}`}>
+          Edit your message
+        </label>
+        <textarea
+          id={`edit-${message.id}`}
+          value={draft}
+          rows={Math.min(10, draft.split("\n").length + 1)}
+          onChange={(event) => {
+            setDraft(event.target.value);
+          }}
+          className="w-full resize-y rounded-control border border-line bg-raised px-3 py-2 text-body"
+        />
+        <div className="flex justify-end gap-2">
+          <Button
+            variant="quiet"
+            onClick={() => {
+              setEditing(false);
+              setDraft(message.content);
+            }}
+          >
+            Cancel
+          </Button>
+          <Button variant="primary" type="submit" disabled={!draft.trim()}>
+            Send edited
+          </Button>
+        </div>
+      </form>
+    );
+  }
+  return (
+    <div className="group flex justify-end gap-1">
+      <IconButton label="Edit and resend" disabled={disabled} className="opacity-0 group-focus-within:opacity-100 group-hover:opacity-100" onClick={() => { setEditing(true); }}>
+        <Pencil className="size-4" strokeWidth={1.75} />
+      </IconButton>
+      <p className="max-w-[60ch] rounded-sheet bg-surface px-4 py-2.5 text-body whitespace-pre-wrap">{message.content}</p>
+    </div>
+  );
+}
+
+interface AssistantProps {
+  text: string;
+  thinking: string;
+  meta: MessageMeta;
+  streaming: boolean;
+  onOpenSource: (source: Source) => void;
+  onRegenerate?: (() => void) | undefined;
+}
+
+export function AssistantMessage({ text, thinking, meta, streaming, onOpenSource, onRegenerate }: AssistantProps) {
+  return (
+    <div className="flex flex-col gap-3">
+      {meta.notices?.map((notice) => <Notice key={notice}>{notice}</Notice>)}
+      {meta.summarised ? <Notice>Older messages were summarised to fit the model's context. The summary is used instead of {meta.summarised} earlier messages.</Notice> : null}
+      {thinking && <Thinking text={thinking} streaming={streaming && !text} />}
+      {meta.tools?.map((tool, i) => <ToolLine key={i} name={tool.name} status={tool.status} detail={tool.result ?? tool.error ?? tool.summary} />)}
+      {text && <Answer text={text} sources={meta.sources ?? []} onOpenSource={onOpenSource} />}
+      {meta.memories && meta.memories.length > 0 && (
+        <details className="text-ui text-muted">
+          <summary className="cursor-pointer">Used {meta.memories.length === 1 ? "1 memory" : `${meta.memories.length} memories`}</summary>
+          <ul className="mt-1 list-disc pl-5">
+            {meta.memories.map((m) => <li key={m.id}>{m.text}</li>)}
+          </ul>
+        </details>
+      )}
+      {!streaming && <MessageFooter text={text} meta={meta} onRegenerate={onRegenerate} />}
+    </div>
+  );
+}
+
+function Thinking({ text, streaming }: { text: string; streaming: boolean }) {
+  return (
+    <details className="group rounded-control border border-line text-ui" open={streaming}>
+      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-3 text-muted">
+        <ChevronRight aria-hidden className="size-4 transition-transform group-open:rotate-90" strokeWidth={1.75} />
+        {streaming ? "Thinking…" : "Reasoning"}
+      </summary>
+      <p className="border-t border-line px-3 py-2 whitespace-pre-wrap text-muted">{text}</p>
+    </details>
+  );
+}
+
+function ToolLine({ name, status, detail }: { name: string; status: string; detail: string | undefined }) {
+  const word = status === "ok" ? "Used" : status === "approval" ? "Asked to use" : "Could not use";
+  return (
+    <p className="flex items-start gap-2 text-ui text-muted">
+      <Wrench aria-hidden className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} />
+      <span>
+        {word} <span className="font-medium text-ink">{name.replaceAll("_", " ")}</span>
+        {detail ? <>: {detail}</> : null}
+      </span>
+    </p>
+  );
+}
+
+function MessageFooter({ text, meta, onRegenerate }: { text: string; meta: MessageMeta; onRegenerate?: (() => void) | undefined }) {
+  const [copied, setCopied] = useState(false);
+  const stats = meta.stats;
+  const parts = [
+    meta.model ? `${meta.model_label ?? meta.model} on the ${meta.device === "gpu" ? "GPU" : "CPU"}` : null,
+    stats?.tokens_per_s ? `${stats.tokens_per_s.toFixed(1)} tokens/s` : null,
+    stats?.ttft_s ? `first word after ${stats.ttft_s.toFixed(2)} s` : null,
+    meta.stopped ? "stopped" : stats?.finish === "length" ? "cut off at the length limit" : null,
+  ].filter(Boolean);
+  return (
+    <div className="-ml-3 flex flex-wrap items-center gap-x-1 text-caption text-muted">
+      {text && (
+        <IconButton
+          label={copied ? "Copied" : "Copy answer"}
+          onClick={() => {
+            void navigator.clipboard.writeText(text).then(() => {
+              setCopied(true);
+              window.setTimeout(() => {
+                setCopied(false);
+              }, 1500);
+            });
+          }}
+        >
+          {copied ? <Check className="size-4" strokeWidth={1.75} /> : <Copy className="size-4" strokeWidth={1.75} />}
+        </IconButton>
+      )}
+      {onRegenerate && (
+        <IconButton label="Answer again" onClick={onRegenerate}>
+          <RotateCcw className="size-4" strokeWidth={1.75} />
+        </IconButton>
+      )}
+      <span className="num">{parts.join(" · ")}</span>
+    </div>
+  );
+}

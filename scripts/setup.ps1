@@ -27,8 +27,8 @@ if (Test-Path web\package.json) {
     Write-Host '== Web interface' -ForegroundColor Cyan
     Push-Location web
     try {
-        Invoke-Checked npm @('ci', '--no-audit')
-        Invoke-Checked npm @('run', 'build')
+        Invoke-Checked npm.cmd @('ci', '--no-audit')
+        Invoke-Checked npm.cmd @('run', 'build')
         if ($Dev) { Invoke-Checked npx @('playwright', 'install', 'chromium', 'firefox', 'webkit') }
     } finally { Pop-Location }
 }

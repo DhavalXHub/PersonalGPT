@@ -1,0 +1,130 @@
+import { Keyboard, MessageSquare, Settings } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { getJson, sendJson } from "../api/client";
+import type { Settings as SavedSettings } from "../api/types";
+import { AskScreen } from "../features/ask/AskScreen";
+import { CommandPalette } from "../features/palette/CommandPalette";
+import { ShortcutsDialog } from "../features/palette/ShortcutsDialog";
+import { SettingsScreen } from "../features/settings/SettingsScreen";
+import { ResourcesPopover } from "../features/status/ResourcesPopover";
+import type { Command } from "./commands";
+import { useShortcuts } from "./commands";
+import { navigate, useRoute } from "./route";
+import type { Route } from "./route";
+import { useTheme } from "./theme";
+import type { ThemeChoice } from "./theme";
+
+const NAV: { screen: Route["screen"]; label: string; icon: LucideIcon }[] = [
+  { screen: "ask", label: "Ask", icon: MessageSquare },
+  { screen: "settings", label: "Settings", icon: Settings },
+];
+
+const TITLES: Record<Route["screen"], string> = { ask: "Ask", settings: "Settings" };
+
+export function App() {
+  const route = useRoute();
+  const [theme, setTheme] = useState<ThemeChoice>("system");
+  const [thinking, setThinking] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  useTheme(theme);
+
+  useEffect(() => {
+    getJson<SavedSettings>("/api/settings").then(
+      (saved) => {
+        if (saved.theme) setTheme(saved.theme);
+        if (saved.thinking !== null) setThinking(saved.thinking);
+      },
+      () => undefined,
+    );
+  }, []);
+
+  useEffect(() => {
+    document.title = `${TITLES[route.screen]} · PersonalGPT`;
+  }, [route.screen]);
+
+  const chooseTheme = useCallback((next: ThemeChoice) => {
+    setTheme(next);
+    void sendJson("PUT", "/api/settings", { values: { theme: next } }).catch(() => undefined);
+  }, []);
+
+  const commands = useMemo<Command[]>(
+    () => [
+      { id: "palette", label: "Open the command palette", keys: "Ctrl+K", run: () => { setPaletteOpen(true); } },
+      { id: "new", label: "New conversation", keys: "Ctrl+Shift+O", run: () => { navigate({ screen: "ask", conversationId: null }); } },
+      { id: "focus", label: "Write a message", keys: "/", run: () => { document.getElementById("composer")?.focus(); } },
+      { id: "ask", label: "Go to Ask", run: () => { navigate({ screen: "ask", conversationId: null }); } },
+      { id: "settings", label: "Go to Settings", run: () => { navigate({ screen: "settings" }); } },
+      { id: "light", label: "Use the light theme", run: () => { chooseTheme("light"); } },
+      { id: "dark", label: "Use the dark theme", run: () => { chooseTheme("dark"); } },
+      { id: "system", label: "Match the Windows theme", run: () => { chooseTheme("system"); } },
+      { id: "shortcuts", label: "Show keyboard shortcuts", keys: "?", run: () => { setShortcutsOpen(true); } },
+    ],
+    [chooseTheme],
+  );
+  useShortcuts(commands);
+
+  return (
+    <div className="flex h-dvh min-h-0 bg-paper text-ink">
+      <a href="#main" className="sr-only z-50 rounded-control bg-ink px-4 py-2 text-on-ink focus:not-sr-only focus:fixed focus:top-2 focus:left-2">
+        Skip to content
+      </a>
+      <nav aria-label="Main" className="flex w-16 shrink-0 flex-col gap-1 border-r border-line bg-paper p-2 lg:w-48">
+        <p className="mb-3 hidden px-3 pt-2 text-ui font-semibold lg:block">PersonalGPT</p>
+        <img src="/favicon.svg" alt="PersonalGPT" className="mx-auto mt-1 mb-3 size-8 lg:hidden" />
+        {NAV.map((item) => {
+          const Icon = item.icon;
+          const current = route.screen === item.screen;
+          return (
+            <a
+              key={item.screen}
+              href={item.screen === "ask" ? "#/ask" : `#/${item.screen}`}
+              aria-current={current ? "page" : undefined}
+              aria-label={item.label}
+              className="flex min-h-11 items-center gap-3 rounded-control px-3 text-ui text-muted hover:bg-surface hover:text-ink aria-[current=page]:bg-surface aria-[current=page]:font-medium aria-[current=page]:text-ink"
+            >
+              <Icon aria-hidden className="size-5 shrink-0" strokeWidth={1.75} />
+              <span className="hidden lg:inline">{item.label}</span>
+            </a>
+          );
+        })}
+        <div className="mt-auto flex flex-col gap-1">
+          <ResourcesPopover />
+          <button
+            type="button"
+            onClick={() => {
+              setShortcutsOpen(true);
+            }}
+            className="inline-flex min-h-11 items-center gap-3 rounded-control px-3 text-ui text-muted hover:bg-surface hover:text-ink"
+          >
+            <Keyboard aria-hidden className="size-5 shrink-0" strokeWidth={1.75} />
+            <span className="hidden lg:inline">Shortcuts</span>
+            <span className="sr-only lg:hidden">Keyboard shortcuts</span>
+          </button>
+        </div>
+      </nav>
+      <main id="main" className="min-w-0 flex-1">
+        {route.screen === "ask" ? (
+          <AskScreen key="ask" conversationId={route.conversationId} thinkingDefault={thinking} />
+        ) : (
+          <SettingsScreen theme={theme} onTheme={chooseTheme} />
+        )}
+      </main>
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => {
+          setPaletteOpen(false);
+        }}
+        commands={commands}
+      />
+      <ShortcutsDialog
+        open={shortcutsOpen}
+        onClose={() => {
+          setShortcutsOpen(false);
+        }}
+        commands={commands}
+      />
+    </div>
+  );
+}

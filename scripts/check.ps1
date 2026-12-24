@@ -25,16 +25,16 @@ Step 'privacy scan' { & $py scripts\privacy_scan.py }
 if (-not $SkipWeb -and (Test-Path web\package.json)) {
     Push-Location web
     try {
-        Step 'web lint and types' { npm run --silent check }
-        Step 'web unit tests' { npm run --silent test }
-        Step 'web build' { npm run --silent build }
+        Step 'web lint and types' { npm.cmd run --silent check }
+        Step 'web unit tests' { npm.cmd run --silent test }
+        Step 'web build' { npm.cmd run --silent build }
     } finally { Pop-Location }
 }
 
 if ($Online) {
     . "$PSScriptRoot\env.ps1" -Online
     Step 'pip-audit' { & $py -m pip_audit --strict --progress-spinner off }
-    if (Test-Path web\package.json) { Push-Location web; try { Step 'npm audit' { npm audit --audit-level=moderate } } finally { Pop-Location } }
+    if (Test-Path web\package.json) { Push-Location web; try { Step 'npm audit' { npm.cmd audit --audit-level=moderate } } finally { Pop-Location } }
 }
 
 Step 'disk' { & $py scripts\disk_report.py }

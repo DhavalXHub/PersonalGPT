@@ -1,0 +1,34 @@
+import { useEffect, useState } from "react";
+
+export type Route =
+  | { screen: "ask"; conversationId: string | null }
+  | { screen: "settings" };
+
+export function parseRoute(hash: string): Route {
+  const parts = hash.replace(/^#\/?/, "").split("/");
+  if (parts[0] === "settings") return { screen: "settings" };
+  return { screen: "ask", conversationId: parts[0] === "ask" && parts[1] ? parts[1] : null };
+}
+
+export function routeHash(route: Route): string {
+  if (route.screen === "settings") return "#/settings";
+  return route.conversationId ? `#/ask/${route.conversationId}` : "#/ask";
+}
+
+export function navigate(route: Route): void {
+  window.location.hash = routeHash(route);
+}
+
+export function useRoute(): Route {
+  const [route, setRoute] = useState(() => parseRoute(window.location.hash));
+  useEffect(() => {
+    const onChange = () => {
+      setRoute(parseRoute(window.location.hash));
+    };
+    window.addEventListener("hashchange", onChange);
+    return () => {
+      window.removeEventListener("hashchange", onChange);
+    };
+  }, []);
+  return route;
+}

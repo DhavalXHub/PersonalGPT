@@ -1,0 +1,195 @@
+import { PanelLeft, SlidersHorizontal } from "lucide-react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { sendJson } from "../../api/client";
+import type { Source, StoredMessage } from "../../api/types";
+import { IconButton } from "../../components/Button";
+import { Notice } from "../../components/Notice";
+import { navigate } from "../../app/route";
+import { SourceSheet } from "../answer/SourceSheet";
+import { Composer } from "./Composer";
+import type { Draft } from "./Composer";
+import { ConversationList } from "./ConversationList";
+import { ConversationSettings } from "./ConversationSettings";
+import { EmptyThread } from "./EmptyThread";
+import { Thread } from "./Thread";
+import { useConversation, useConversationList, useModels, usePersonas } from "./useAskData";
+import { useTurn } from "./useTurn";
+
+interface AskScreenProps {
+  conversationId: string | null;
+  thinkingDefault: boolean;
+}
+
+export function AskScreen({ conversationId, thinkingDefault }: AskScreenProps) {
+  const [error, setError] = useState<string | null>(null);
+  const [listOpen, setListOpen] = useState(true);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [source, setSource] = useState<Source | null>(null);
+  const [modelId, setModelId] = useState<string | null>(null);
+  const [thinking, setThinking] = useState(thinkingDefault);
+  const onError = useCallback((message: string) => {
+    setError(message);
+  }, []);
+  const [hideFrom, setHideFrom] = useState<number | null>(null);
+  const list = useConversationList(onError);
+  const reloadRef = useRef<() => Promise<void>>(() => Promise.resolve());
+  const { turn, streaming, run, stop, dismiss } = useTurn(conversationId, {
+    onTitle: () => void list.refresh(),
+    onFinished: async () => {
+      await Promise.all([reloadRef.current(), list.refresh()]);
+      setHideFrom(null);
+    },
+  });
+  const { detail, reload } = useConversation(conversationId, onError, streaming && turn?.cid === conversationId);
+  useLayoutEffect(() => {
+    reloadRef.current = reload;
+  }, [reload]);
+  const models = useModels();
+  const { personas } = usePersonas();
+  const chosenModel = modelId ?? detail?.model_id ?? null;
+
+  const turnBody = { thinking, model_id: chosenModel, max_tokens: 1024 };
+
+  const send = async (draft: Draft) => {
+    setError(null);
+    try {
+      let cid = conversationId;
+      if (!cid) {
+        cid = (await list.create({ model_id: chosenModel })).id;
+        navigate({ screen: "ask", conversationId: cid });
+      }
+      await run(cid, "messages", { ...turnBody, text: draft.text, image_ids: draft.imageIds }, draft.text);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "The message could not be sent.");
+    }
+  };
+
+  const edit = (message: StoredMessage, text: string) => {
+    if (!conversationId) return;
+    setHideFrom(message.position);
+    void run(conversationId, `messages/${message.id}/edit`, { ...turnBody, text }, text);
+  };
+
+  const regenerate = () => {
+    const last = detail?.messages.findLast((m) => m.role === "assistant");
+    if (!conversationId || !last) return;
+    setHideFrom(last.position);
+    void run(conversationId, "regenerate", turnBody, null);
+  };
+
+  return (
+    <div className="flex h-full min-h-0">
+      {listOpen && (
+        <aside className="hidden w-72 shrink-0 border-r border-line bg-surface md:block">
+          <ConversationList
+            conversations={list.conversations}
+            activeId={conversationId}
+            query={list.query}
+            onQuery={list.setQuery}
+            onNew={() => {
+              navigate({ screen: "ask", conversationId: null });
+            }}
+            onOpen={(id) => {
+              navigate({ screen: "ask", conversationId: id });
+            }}
+            onRename={(id, title) => void list.update(id, { title }).catch((e: unknown) => { onError(String(e)); })}
+            onPin={(id, pinned) => void list.update(id, { pinned }).catch((e: unknown) => { onError(String(e)); })}
+            onDelete={(id) =>
+              void list.destroy(id).then(() => {
+                if (id === conversationId) navigate({ screen: "ask", conversationId: null });
+              }, (e: unknown) => { onError(String(e)); })
+            }
+          />
+        </aside>
+      )}
+      <section aria-label="Conversation" className="flex min-w-0 flex-1 flex-col">
+        <header className="flex min-h-14 items-center gap-1 border-b border-line px-2">
+          <IconButton
+            label={listOpen ? "Hide conversations" : "Show conversations"}
+            aria-expanded={listOpen}
+            className="hidden md:inline-flex"
+            onClick={() => {
+              setListOpen((open) => !open);
+            }}
+          >
+            <PanelLeft className="size-5" strokeWidth={1.75} />
+          </IconButton>
+          <h1 className="min-w-0 flex-1 truncate px-2 text-body font-medium">{detail?.title ?? "New conversation"}</h1>
+          {detail && (
+            <IconButton
+              label="Conversation settings"
+              onClick={() => {
+                setSettingsOpen(true);
+              }}
+            >
+              <SlidersHorizontal className="size-5" strokeWidth={1.75} />
+            </IconButton>
+          )}
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {!detail && !turn ? (
+            <EmptyThread gpuBusyWith={models.gpu_busy_with} hasModels={models.models.some((m) => m.available)} />
+          ) : (
+            <Thread
+              detail={detail}
+              hideFrom={turn ? hideFrom : null}
+              turn={turn}
+              streaming={streaming}
+              onEdit={edit}
+              onRegenerate={regenerate}
+              onOpenSource={setSource}
+              onDecided={() => void reload()}
+              onError={onError}
+              onDismissTurn={dismiss}
+            />
+          )}
+        </div>
+        <div className="mx-auto w-full max-w-[calc(68ch+3rem)] px-6 pb-5">
+          {error && (
+            <div className="mb-3">
+              <Notice tone="error" action={<button type="button" className="min-h-11 px-2 text-ui underline" onClick={() => { setError(null); }}>Dismiss</button>}>
+                {error}
+              </Notice>
+            </div>
+          )}
+          <Composer
+            streaming={streaming}
+            models={models.models}
+            modelId={chosenModel}
+            onModelChange={(id) => {
+              setModelId(id);
+              if (conversationId) void list.update(conversationId, { model_id: id });
+            }}
+            thinking={thinking}
+            onThinkingChange={setThinking}
+            onSend={(draft) => void send(draft)}
+            onStop={() => {
+              if (conversationId) void stop(conversationId).catch(() => undefined);
+            }}
+            onError={onError}
+          />
+        </div>
+      </section>
+      {detail && (
+        <ConversationSettings
+          open={settingsOpen}
+          conversation={detail}
+          personas={personas}
+          onClose={() => {
+            setSettingsOpen(false);
+          }}
+          onSave={(changes) => {
+            setSettingsOpen(false);
+            void sendJson("PATCH", `/api/conversations/${detail.id}`, changes).then(() => reload(), (e: unknown) => { onError(String(e)); });
+          }}
+        />
+      )}
+      <SourceSheet
+        source={source}
+        onClose={() => {
+          setSource(null);
+        }}
+      />
+    </div>
+  );
+}

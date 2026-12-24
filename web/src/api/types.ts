@@ -1,0 +1,139 @@
+export interface Conversation {
+  id: string;
+  title: string;
+  persona_id: string | null;
+  system_prompt: string;
+  model_id: string | null;
+  mode: "chat" | "files";
+  pinned: boolean;
+  summary: string;
+  summary_upto: number;
+  created: number;
+  updated: number;
+}
+
+export interface Source {
+  n: number;
+  chunk_id: string;
+  path: string;
+  label: string;
+  page: number | null;
+  heading: string | null;
+  text: string;
+}
+
+export interface TurnStats {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  ttft_s?: number | null;
+  tokens_per_s?: number | null;
+  finish?: string;
+}
+
+export interface MessageMeta {
+  model?: string;
+  model_label?: string;
+  device?: "gpu" | "cpu";
+  stats?: TurnStats;
+  stopped?: boolean;
+  sources?: Source[];
+  memories?: MemoryUsed[];
+  notices?: string[];
+  summarised?: number;
+  tools?: SavedToolRun[];
+  not_in_files?: boolean;
+}
+
+export interface SavedToolRun {
+  name: string;
+  status: "ok" | "error" | "unknown" | "approval";
+  result?: string;
+  error?: string;
+  summary?: string;
+  action_id?: string;
+}
+
+export interface MemoryUsed {
+  id: string;
+  text: string;
+}
+
+export interface StoredMessage {
+  id: string;
+  position: number;
+  role: "user" | "assistant" | "tool" | "system";
+  content: string;
+  thinking: string;
+  meta: MessageMeta;
+  created: number;
+}
+
+export interface PendingAction {
+  id: string;
+  kind: string;
+  arguments: Record<string, unknown>;
+  summary: string;
+  status: "pending" | "approved" | "declined";
+  conversation_id: string | null;
+  result?: string | null;
+}
+
+export interface ConversationDetail extends Conversation {
+  messages: StoredMessage[];
+  pending_actions: PendingAction[];
+}
+
+export interface ModelInfo {
+  id: string;
+  label: string;
+  kind: "llama.cpp" | "forge";
+  role: "chat" | "small";
+  available: boolean;
+  thinking: boolean;
+  vision: boolean;
+  tools: boolean;
+}
+
+export interface ModelsResponse {
+  models: ModelInfo[];
+  loaded: { id: string; device: string }[];
+  gpu_busy_with: string | null;
+}
+
+export interface Persona {
+  id: string;
+  name: string;
+  system_prompt: string;
+}
+
+export interface Resources {
+  gpu: { used_mib: number; total_mib: number; temp_c: number; util_pct: number | null } | null;
+  gpu_busy_with: string | null;
+  loaded: { id: string; device: string }[];
+  ram: { app_gb: number; free_gb: number };
+  drives: Record<string, { free_gb: number; total_gb: number }>;
+}
+
+export type ChatEvent =
+  | { type: "start"; model: string; label: string; device: "gpu" | "cpu" }
+  | { type: "notice"; message: string }
+  | { type: "summarised"; upto: number; messages: number }
+  | { type: "thinking"; text: string }
+  | { type: "text"; text: string }
+  | { type: "tool"; name: string; status: "ok" | "error" | "unknown"; arguments?: unknown; result?: string; error?: string }
+  | { type: "approval"; action: PendingAction }
+  | { type: "sources"; sources: Source[] }
+  | { type: "memories"; memories: MemoryUsed[] }
+  | { type: "title"; title: string }
+  | { type: "done"; stopped: boolean; meta: MessageMeta }
+  | { type: "error"; message: string };
+
+export interface Settings {
+  theme: "system" | "light" | "dark" | null;
+  default_model: string | null;
+  thinking: boolean | null;
+  send_on_enter: boolean | null;
+  speech_rate: number | null;
+  voice: string | null;
+  font_scale: number | null;
+}

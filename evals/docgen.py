@@ -99,13 +99,16 @@ def make_docx(paragraphs: Sequence[tuple[str | None, str]], doctype: str = "") -
         f'<w:document xmlns:w="{W_NS}"><w:body>{body}</w:body></w:document>'
     )
     out = io.BytesIO()
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+    # The same bytes on every platform: a fixed date, stored (not deflated, whose output depends on the
+    # zlib version) and the creating system pinned (zipfile records 0 on Windows and 3 elsewhere).
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as archive:
         for name, data in (
             ("[Content_Types].xml", CONTENT_TYPES),
             ("_rels/.rels", RELS),
             ("word/document.xml", document),
         ):
-            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))  # fixed, so output is reproducible
-            info.compress_type = zipfile.ZIP_DEFLATED
+            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_STORED
+            info.create_system = 0
             archive.writestr(info, data)
     return out.getvalue()

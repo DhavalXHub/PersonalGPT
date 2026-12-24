@@ -65,8 +65,8 @@ class ModelManager:
         self.lock = lock or GpuLock(settings.runs)
         self._engines: dict[tuple[str, Device], Engine] = {}
         self._loading = asyncio.Lock()
-        # Retrieval models run on the CPU, so they never compete with chat or training for VRAM.
-        self._retrieval: dict[str, Any] = {}
+        # Retrieval models sit on the GPU beside the chat model, or on the CPU while training holds it.
+        self._retrieval: dict[tuple[str, Device], Any] = {}
         self._retrieval_lock = asyncio.Lock()
         self.embed_model = EMBED_MODEL
         self.rerank_model: str | None = RERANK_MODEL
@@ -97,7 +97,7 @@ class ModelManager:
 
     def loaded(self) -> list[dict[str, str]]:
         return [{"id": mid, "device": dev} for (mid, dev) in self._engines] + [
-            {"id": mid, "device": "cpu"} for mid in self._retrieval
+            {"id": mid, "device": dev} for (mid, dev) in self._retrieval
         ]
 
     # -- the GPU -----------------------------------------------------------------------------------
@@ -184,39 +184,59 @@ class ModelManager:
             return None
         return await self._retrieval_server(self.rerank_model, "rerank")
 
+    def _retrieval_device(self) -> Device:
+        """The GPU unless another job holds it; on the GPU these small models share the lock with chat."""
+        if self.gpu_holder() is not None:
+            return "cpu"
+        return "gpu" if self._we_hold_gpu() or self.lock.try_acquire("assistant") else "cpu"
+
     async def _retrieval_server(self, model_id: str, mode: Literal["embedding", "rerank"]) -> Any:
+        async with self._retrieval_lock:
+            device = self._retrieval_device()
+            if (model_id, device) in self._retrieval:
+                return self._retrieval[(model_id, device)]
+            for other in [k for k in self._retrieval if k[0] == model_id]:
+                with contextlib.suppress(Exception):
+                    await self._retrieval.pop(other).server.stop()
+            try:
+                found = await self._start_retrieval(model_id, mode, device)
+            except ModelUnavailableError:
+                raise
+            except Exception:  # a GPU load failure falls back to the CPU
+                if device == "cpu":
+                    raise
+                device = "cpu"
+                found = await self._start_retrieval(model_id, mode, device)
+            self._retrieval[(model_id, device)] = found
+            return found
+
+    async def _start_retrieval(
+        self, model_id: str, mode: Literal["embedding", "rerank"], device: Device
+    ) -> Any:
         from assistant.engines.llamacpp import LlamaCppEmbedder, LlamaCppReranker, LlamaServer
 
-        async with self._retrieval_lock:
-            if model_id in self._retrieval:
-                return self._retrieval[model_id]
-            e = entry(model_id)
-            if not e.available(self.settings.models):
-                raise ModelUnavailableError(
-                    f"{e.label} is not downloaded. Run scripts\\setup.ps1 to fetch it."
-                )
-            spec = dataclasses.replace(
-                self.server_spec(e, "cpu", RETRIEVAL_CONTEXT), mode=mode, pooling=e.pooling
-            )
-            server = LlamaServer(spec)
-            await server.start()
-            if mode == "embedding":
-                found: Any = LlamaCppEmbedder(server, e.dimensions, e.id, e.query_prefix, e.document_prefix)
-            else:
-                found = LlamaCppReranker(server, e.id)
-            self._retrieval[model_id] = found
-            return found
+        e = entry(model_id)
+        if not e.available(self.settings.models):
+            raise ModelUnavailableError(f"{e.label} is not downloaded. Run scripts\\setup.ps1 to fetch it.")
+        base = self.server_spec(e, device, RETRIEVAL_CONTEXT)
+        spec = dataclasses.replace(base, mode=mode, pooling=e.pooling, kv_type="f16")
+        server = LlamaServer(spec)
+        await server.start()
+        if mode == "embedding":
+            return LlamaCppEmbedder(server, e.dimensions, e.id, e.query_prefix, e.document_prefix, device)
+        return LlamaCppReranker(server, e.id, device)
 
     async def unload(self, device: Device | None = None) -> None:
         for key in list(self._engines):
             if device is None or key[1] == device:
                 with contextlib.suppress(Exception):
                     await self._engines.pop(key).close()
-        if device in (None, "cpu"):
-            for mid in list(self._retrieval):
+        for key in list(self._retrieval):
+            if device is None or key[1] == device:
                 with contextlib.suppress(Exception):
-                    await self._retrieval.pop(mid).server.stop()
-        if device in (None, "gpu") and not any(dev == "gpu" for _, dev in self._engines):
+                    await self._retrieval.pop(key).server.stop()
+        gpu_in_use = any(dev == "gpu" for _, dev in [*self._engines, *self._retrieval])
+        if device in (None, "gpu") and not gpu_in_use:
             self.lock.release()
 
     async def close(self) -> None:

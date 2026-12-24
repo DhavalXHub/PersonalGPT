@@ -316,3 +316,17 @@ def test_assistant_gives_the_gpu_back_when_training_asks(
     assert asyncio.run(manager.yield_gpu_if_asked())
     assert lock.holder() is None
     assert world.engines[("qwen3.5-4b", "gpu")].closed
+
+
+def test_retrieval_models_use_the_gpu_unless_training_holds_it(settings: Settings, world: World) -> None:
+    lock = GpuLock(settings.runs)
+    manager = ModelManager(settings, factory=world.factory, lock=lock)
+    (settings.runs / "gpu.lock").write_text(
+        json.dumps({"pid": os.getppid(), "job": "train f5", "since": time.time()})
+    )
+    assert manager._retrieval_device() == "cpu"  # pyright: ignore[reportPrivateUsage]
+    (settings.runs / "gpu.lock").unlink()
+    assert manager._retrieval_device() == "gpu"  # pyright: ignore[reportPrivateUsage]
+    holder = lock.holder()
+    assert holder is not None and holder["pid"] == os.getpid() and holder["job"] == "assistant"
+    lock.release()

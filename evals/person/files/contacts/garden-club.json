@@ -1,0 +1,125 @@
+{
+  "club": "Elmbrook Community Garden",
+  "members": [
+    {
+      "name": "Bram Fairbank",
+      "plot": 31,
+      "role": "water rota",
+      "joined": 2012
+    },
+    {
+      "name": "Caspian Ashdown",
+      "plot": 7,
+      "role": "water rota",
+      "joined": 2020
+    },
+    {
+      "name": "Oskar Dunmore",
+      "plot": 13,
+      "role": "seed library",
+      "joined": 2020
+    },
+    {
+      "name": "Saoirse Lowrie",
+      "plot": 23,
+      "role": "member",
+      "joined": 2016
+    },
+    {
+      "name": "Dmitri Thorne",
+      "plot": 35,
+      "role": "member",
+      "joined": 2014
+    },
+    {
+      "name": "Ottilie Oakes",
+      "plot": 22,
+      "role": "treasurer",
+      "joined": 2016
+    },
+    {
+      "name": "Caspian Ingram",
+      "plot": 28,
+      "role": "water rota",
+      "joined": 2016
+    },
+    {
+      "name": "Jonas Everly",
+      "plot": 34,
+      "role": "water rota",
+      "joined": 2025
+    },
+    {
+      "name": "Sunniva Northcote",
+      "plot": 26,
+      "role": "seed library",
+      "joined": 2026
+    },
+    {
+      "name": "Hamid Selwyn",
+      "plot": 38,
+      "role": "member",
+      "joined": 2022
+    },
+    {
+      "name": "Marguerite Dunmore",
+      "plot": 3,
+      "role": "member",
+      "joined": 2019
+    },
+    {
+      "name": "Kofi Varga",
+      "plot": 24,
+      "role": "treasurer",
+      "joined": 2017
+    },
+    {
+      "name": "Mateo Rowntree",
+      "plot": 14,
+      "role": "seed library",
+      "joined": 2016
+    },
+    {
+      "name": "Priya Marlow",
+      "plot": 4,
+      "role": "member",
+      "joined": 2014
+    },
+    {
+      "name": "Lorcan Ingram",
+      "plot": 5,
+      "role": "treasurer",
+      "joined": 2023
+    },
+    {
+      "name": "Tomasz Ashdown",
+      "plot": 37,
+      "role": "secretary",
+      "joined": 2021
+    },
+    {
+      "name": "Amara Wexford",
+      "plot": 29,
+      "role": "water rota",
+      "joined": 2014
+    },
+    {
+      "name": "Kofi Dunmore",
+      "plot": 27,
+      "role": "seed library",
+      "joined": 2016
+    },
+    {
+      "name": "Hamid Corrigan",
+      "plot": 17,
+      "role": "water rota",
+      "joined": 2024
+    },
+    {
+      "name": "Yusuf Everly",
+      "plot": 10,
+      "role": "water rota",
+      "joined": 2017
+    }
+  ]
+}

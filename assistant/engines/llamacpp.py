@@ -85,8 +85,9 @@ class ServerSpec:
         elif self.mode == "rerank":
             a += ["--rerank"]
         if self.mode != "chat":
-            # Each passage must fit in one physical batch to be embedded or scored.
-            a += ["-b", "4096", "-ub", "4096"]
+            # Each passage must fit in one physical batch to be embedded or scored (passages are at
+            # most 240 words, under 2,048 tokens even in Gujarati).
+            a += ["-b", "2048", "-ub", "2048"]
         return a + list(self.extra)
 
 
@@ -309,6 +310,7 @@ class LlamaCppEmbedder:
     model_id: str = ""
     query_prefix: str = ""
     document_prefix: str = ""
+    device: str = "cpu"
 
     async def embed(self, texts: Sequence[str], kind: Literal["query", "document"]) -> list[list[float]]:
         prefix = self.query_prefix if kind == "query" else self.document_prefix
@@ -324,6 +326,7 @@ class LlamaCppEmbedder:
 class LlamaCppReranker:
     server: LlamaServer
     model_id: str = ""
+    device: str = "cpu"
 
     async def rerank(self, query: str, passages: Sequence[str]) -> list[float]:
         if not passages:

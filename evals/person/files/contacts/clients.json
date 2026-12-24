@@ -1,0 +1,42 @@
+[
+  {
+    "client": "Norrland Ceramics",
+    "contact": "Amara Varga",
+    "email": "office@norrland.example"
+  },
+  {
+    "client": "Halvorsen Maps",
+    "contact": "Jonas Ingram",
+    "email": "office@halvorsen.example"
+  },
+  {
+    "client": "Brinkhof Textiles",
+    "contact": "Ruth Oakes",
+    "email": "office@brinkhof.example"
+  },
+  {
+    "client": "Vellacourt Press",
+    "contact": "Kofi Wexford",
+    "email": "office@vellacourt.example"
+  },
+  {
+    "client": "Østby Instruments",
+    "contact": "Felix Holloway",
+    "email": "office@ostby.example"
+  },
+  {
+    "client": "Kranich Tea",
+    "contact": "Oskar Garroway",
+    "email": "office@kranich.example"
+  },
+  {
+    "client": "Duinwater Studio",
+    "contact": "Noor Corrigan",
+    "email": "office@duinwater.example"
+  },
+  {
+    "client": "Felsberg Clocks",
+    "contact": "Emeka Corrigan",
+    "email": "office@felsberg.example"
+  }
+]

@@ -15,7 +15,7 @@ import sqlite3
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 
@@ -29,11 +29,13 @@ from assistant.files.worker import Extracted, extract_isolated
 EMBED_BATCH = 16
 RRF_K = 60
 CANDIDATES = 30
+CPU_CANDIDATES = 6  # the CPU reranks about 220 tokens a second, so fewer candidates there (decision 24)
 TOP = 6
 FOUND_SCORE = 0.5  # reranker relevance below which a passage does not count as an answer (tuned in evals)
 WORDS = re.compile(r"\w+", re.UNICODE)
 
 Extractor = Callable[[Path], Extracted]
+SearchMode = Literal["keyword", "vector", "hybrid", "rerank"]
 EmbedderSource = Callable[[], Awaitable[Embedder]]
 RerankerSource = Callable[[], Awaitable[Reranker | None]]
 
@@ -96,6 +98,7 @@ class FileIndex:
         self.db, self.app_root = db, app_root
         self._embedder, self._reranker, self._extract = embedder, reranker, extractor
         self._scan_lock = asyncio.Lock()
+        self.candidates, self.found_score = CANDIDATES, FOUND_SCORE  # tuned on the tuning split
         self._matrix: tuple[np.ndarray[Any, Any], list[int]] | None = None
 
     # -- folders ------------------------------------------------------------------------------------
@@ -259,28 +262,36 @@ class FileIndex:
 
     # -- search -------------------------------------------------------------------------------------
     async def search(
-        self, query: str, top: int = TOP, folder_ids: Sequence[str] | None = None
+        self,
+        query: str,
+        top: int = TOP,
+        folder_ids: Sequence[str] | None = None,
+        mode: SearchMode = "rerank",
+        candidates: int | None = None,
     ) -> SearchResult:
+        """Hybrid search with reranking by default; the other modes exist for the retrieval test."""
         if not query.strip():
             return SearchResult([], False, None)
-        keyword = self._keyword(query)
-        vector = await self._vector(query)
-        candidates = fuse([keyword, vector])[:CANDIDATES]
-        rows = self._chunks(candidates)
+        keyword = self._keyword(query) if mode != "vector" else []
+        vector = await self._vector(query) if mode != "keyword" else []
+        ids = fuse([keyword, vector])[: candidates or self.candidates]
+        rows = self._chunks(ids)
         if folder_ids is not None:
             allowed = set(folder_ids)
             rows = [r for r in rows if r["folder_id"] in allowed]
         if not rows:
             return SearchResult([], False, None)
-        reranker = await self._reranker()
+        reranker = await self._reranker() if mode == "rerank" else None
         if reranker is not None:
+            if getattr(reranker, "device", "gpu") == "cpu" and candidates is None:
+                rows = rows[:CPU_CANDIDATES]
             scores = await reranker.rerank(query, [_rerank_text(r) for r in rows])
-        else:  # no reranker: fused rank order, scored so the first passes the threshold
+        else:  # rank order only, scored so the first result passes the threshold
             scores = [1.0 / (1 + i) for i in range(len(rows))]
         ranked = sorted(zip(rows, scores, strict=True), key=lambda p: -p[1])[:top]
         hits = [_hit(r, s) for r, s in ranked]
         best = hits[0].score if hits else None
-        return SearchResult(hits, best is not None and best >= FOUND_SCORE, best)
+        return SearchResult(hits, best is not None and best >= self.found_score, best)
 
     def _keyword(self, query: str, limit: int = 50) -> list[int]:
         match = fts_query(query)

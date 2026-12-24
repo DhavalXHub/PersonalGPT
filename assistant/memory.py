@@ -23,7 +23,7 @@ from assistant.tools import Tool, ToolBox
 
 MAX_MEMORY = 500
 USE_TOP = 5
-MIN_SIMILARITY = 0.35  # tuned on the memory test's tuning split
+MIN_SIMILARITY = 0.35  # a starting value, to be checked with the recall cases in evals/memory_eval.py
 REMEMBER = re.compile(
     r"^\s*(?:please\s+)?remember\b[\s,:]*(?:that\b)?[\s,:]*(?P<fact>.+)$", re.IGNORECASE | re.DOTALL
 )

@@ -1,0 +1,46 @@
+from collections.abc import Iterator
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from forge.data import write_tokens
+from forge.model import ModelConfig
+from forge.tokenizer import Tokenizer, count_chunks
+
+INVENTED_TEXT = """\
+Mira kept a small garden behind the library. Every spring she planted beans, basil and three rows
+of sunflowers. The sunflowers grew taller than the fence, and the bees came from two streets away.
+On rainy days Mira read about rivers, mountains and the people who mapped them. She liked numbers
+too: 12 jars of honey, 7 baskets of beans, and 1,024 seeds counted twice to be sure.
+"Don't forget the tomatoes," her neighbour said. "They're the best part!" Mira laughed. It's true.
+"""
+
+
+@pytest.fixture(scope="session")
+def tiny_tokenizer() -> Tokenizer:
+    return Tokenizer.train(count_chunks([INVENTED_TEXT * 3]), vocab_size=320)
+
+
+@pytest.fixture
+def tiny_config(tiny_tokenizer: Tokenizer) -> ModelConfig:
+    return ModelConfig(
+        vocab_size=tiny_tokenizer.vocab_size,
+        block_size=32,
+        n_layer=2,
+        n_head=4,
+        n_kv_head=2,
+        d_model=32,
+        ffn_hidden=64,
+    )
+
+
+@pytest.fixture
+def token_files(tmp_path: Path, tiny_tokenizer: Tokenizer) -> Iterator[tuple[Path, Path, Path]]:
+    ids = np.array(tiny_tokenizer.encode(INVENTED_TEXT * 20))
+    split = int(len(ids) * 0.8)
+    train = write_tokens(tmp_path / "train.bin", [ids[:split]], len(INVENTED_TEXT) * 16, "tiny")
+    val = write_tokens(tmp_path / "val.bin", [ids[split:]], len(INVENTED_TEXT) * 4, "tiny")
+    tok_path = tmp_path / "tokenizer.json"
+    tiny_tokenizer.save(tok_path)
+    yield train.path, val.path, tok_path

@@ -4,16 +4,20 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 
 ## Status
 
-**Phase:** 1 (foundation).
+**Phase:** 3 (Forge experiments). Phase 2 exit checks pass; F2 is training.
 
 ### Done
 - Phase 0: machine confirmed (see `docs/BUDGET.md`), versions and licences checked, model options listed; `PLAN.md`, `ARCHITECTURE.md`, `DECISIONS.md`, `BUDGET.md`, `LICENSES.md` and `SECURITY_REVIEW.md` written.
+- Phase 1 (`checkpoint-1`, PR #1): uv environment with PyTorch 2.16.0+cu132 (CUDA and bf16 confirmed), `scripts\env.ps1`, `setup.ps1`, `start.ps1`, `check.ps1`, `push.ps1`, download manifest with hash checks, CI (lint, types, tests, gitleaks, pip-audit, file-size and ignored-folder rules) green on GitHub, network guard, training guard (heat, power, disk) and GPU lock with tests.
+- Phase 2: own BPE tokenizer, GPT model (RoPE, RMSNorm, SwiGLU, GQA, QK-norm, tied embeddings, KV cache, fused attention, GPT-2 switches), training loop with exact resume, sampling, Hugging Face and GGUF export; 68 tests pass. F1 best validation loss 1.4735 vs nanoGPT's 1.4697 (`docs/FORGE.md`).
+- Phase 3 data: TinyStories tokenizer (4,096 tokens) and token files, 543 M training tokens; every validation story decodes exactly.
 
 ### Running
-- Nothing.
+- F2 (`runs/f2-tinystories`): 9,000 steps, 295 M tokens, about 1.5 GPU hours.
 
 ### Next
-- Phase 1: repository, environment, scripts, CI, guards.
+- F3 ablations (18 runs, `python -m forge.ablations run`), F4 scaling runs and fit, FineWeb-Edu tokenizer and token files, then F5 in the background.
+- GPU-free meanwhile: engine interface and backend skeleton for Phase 4.
 
 ### Blocked
 - Nothing.
@@ -23,6 +27,8 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 - Check the `ai_drafted` evaluation labels.
 - Add your own folders in the app.
 - Run style tuning on your own writing in `personal\writing\`.
+- HellaSwag's GitHub home was removed by a wikiHow DMCA notice (September 2026). The F5 HellaSwag score uses the authors' Hugging Face copy for local evaluation only. Decide whether HellaSwag numbers may stay in the public README (decision 13).
+- Local git hooks were not installed because auto mode blocked writing `.pre-commit-config.yaml` (decision 15). If you want hooks, add the file yourself; `scripts\push.ps1` and CI run the same checks meanwhile.
 
 ### Known problems
 - Hindi and Gujarati speech output is not offered (decision 4).

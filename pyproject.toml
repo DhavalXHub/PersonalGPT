@@ -16,6 +16,7 @@ dependencies = [
   "transformers>=5.27",
   "pyarrow>=27",
   "gguf>=0.19",
+  "regex>=2026.1",
 ]
 
 [dependency-groups]

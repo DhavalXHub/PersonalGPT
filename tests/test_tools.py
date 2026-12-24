@@ -14,7 +14,14 @@ from assistant.tools import ToolBox, ToolInputError, calculate, check_args, conv
 
 @pytest.mark.parametrize(
     ("expression", "expected"),
-    [("2 + 3 * 4", 14), ("(2 + 3) * 4", 20), ("2^10", 1024), ("7 // 2", 3), ("-3 + 1", -2), ("sqrt(16)", 4.0)],
+    [
+        ("2 + 3 * 4", 14),
+        ("(2 + 3) * 4", 20),
+        ("2^10", 1024),
+        ("7 // 2", 3),
+        ("-3 + 1", -2),
+        ("sqrt(16)", 4.0),
+    ],
 )
 def test_calculator_arithmetic(expression: str, expected: float) -> None:
     assert calculate(expression) == expected
@@ -44,7 +51,7 @@ def test_calculator_reports_division_by_zero() -> None:
         calculate("1 / 0")
 
 
-@given(st.integers(-10**6, 10**6), st.integers(-10**6, 10**6))
+@given(st.integers(-(10**6), 10**6), st.integers(-(10**6), 10**6))
 def test_calculator_matches_python_for_integers(a: int, b: int) -> None:
     assert calculate(f"{a} + {b} * 3") == a + b * 3
 
@@ -72,8 +79,16 @@ def test_strict_arguments() -> None:
         "required": ["text"],
     }
     assert check_args(schema, '{"text": "hi", "n": 2}') == {"text": "hi", "n": 2}
-    for bad in ['{"n": 2}', '{"text": 3}', '{"text": "toolong"}', '{"text": "a", "extra": 1}', "[1]", "{bad json",
-                '{"text": "a", "n": true}']:  # fmt: skip
+    bad_inputs = [
+        '{"n": 2}',
+        '{"text": 3}',
+        '{"text": "toolong"}',
+        '{"text": "a", "extra": 1}',
+        "[1]",
+        "{bad json",
+        '{"text": "a", "n": true}',
+    ]
+    for bad in bad_inputs:
         with pytest.raises(ToolInputError):
             check_args(schema, bad)
 

@@ -1,0 +1,64 @@
+{"id": "hi-00", "lang": "hi", "script": "Deva", "question": "एक हफ़्ते में कितने दिन होते हैं?", "answers": ["7"], "label": "ai_drafted"}
+{"id": "hi-01", "lang": "hi", "script": "Deva", "question": "अगर मेरे पास 12 आम हैं और मैं 5 खा लूँ, तो कितने आम बचेंगे?", "answers": ["7"], "label": "ai_drafted"}
+{"id": "hi-02", "lang": "hi", "script": "Deva", "question": "भारत की राजधानी क्या है?", "answers": ["दिल्ली", "delhi"], "label": "ai_drafted"}
+{"id": "hi-03", "lang": "hi", "script": "Deva", "question": "एक घंटे में कितने मिनट होते हैं?", "answers": ["60"], "label": "ai_drafted"}
+{"id": "hi-04", "lang": "hi", "script": "Deva", "question": "15 और 27 का योग क्या है?", "answers": ["42"], "label": "ai_drafted"}
+{"id": "hi-05", "lang": "hi", "script": "Deva", "question": "एक साल में कितने महीने होते हैं?", "answers": ["12"], "label": "ai_drafted"}
+{"id": "hi-06", "lang": "hi", "script": "Deva", "question": "8 गुणा 7 कितना होता है?", "answers": ["56"], "label": "ai_drafted"}
+{"id": "hi-07", "lang": "hi", "script": "Deva", "question": "100 रुपये में से 35 रुपये खर्च करने पर कितने बचेंगे?", "answers": ["65"], "label": "ai_drafted"}
+{"id": "hi-08", "lang": "hi", "script": "Deva", "question": "सूरज किस दिशा में उगता है?", "answers": ["पूर्व", "पूरब", "east"], "label": "ai_drafted"}
+{"id": "hi-09", "lang": "hi", "script": "Deva", "question": "ताजमहल किस शहर में है?", "answers": ["आगरा", "agra"], "label": "ai_drafted"}
+{"id": "hi-10", "lang": "hi", "script": "Deva", "question": "एक दर्जन में कितनी चीज़ें होती हैं?", "answers": ["12"], "label": "ai_drafted"}
+{"id": "hi-11", "lang": "hi", "script": "Deva", "question": "एक किलोमीटर में कितने मीटर होते हैं?", "answers": ["1000"], "label": "ai_drafted"}
+{"id": "hi-12", "lang": "hi", "script": "Deva", "question": "अगर एक किताब 250 रुपये की है, तो 4 किताबें कितने की होंगी?", "answers": ["1000"], "label": "ai_drafted"}
+{"id": "hi-13", "lang": "hi", "script": "Deva", "question": "हमारे सौर मंडल में कितने ग्रह हैं?", "answers": ["8"], "label": "ai_drafted"}
+{"id": "hi-14", "lang": "hi", "script": "Deva", "question": "इंद्रधनुष में कितने रंग होते हैं?", "answers": ["7"], "label": "ai_drafted"}
+{"id": "hi-15", "lang": "hi", "script": "Deva", "question": "144 का वर्गमूल क्या है?", "answers": ["12"], "label": "ai_drafted"}
+{"id": "hi-16", "lang": "hi", "script": "Deva", "question": "फरवरी के बाद कौन सा महीना आता है?", "answers": ["मार्च", "march"], "label": "ai_drafted"}
+{"id": "hi-17", "lang": "hi", "script": "Deva", "question": "एक त्रिभुज में कितनी भुजाएँ होती हैं?", "answers": ["3"], "label": "ai_drafted"}
+{"id": "hi-18", "lang": "hi", "script": "Deva", "question": "रवि के पास 3 पेंसिल हैं और सीमा के पास उससे दोगुनी। सीमा के पास कितनी पेंसिल हैं?", "answers": ["6"], "label": "ai_drafted"}
+{"id": "hi-19", "lang": "hi", "script": "Deva", "question": "50 का 20 प्रतिशत कितना होता है?", "answers": ["10"], "label": "ai_drafted"}
+{"id": "hi-20", "lang": "hi", "script": "Deva", "question": "भारत का राष्ट्रीय पशु कौन सा है?", "answers": ["बाघ", "tiger"], "label": "ai_drafted"}
+{"id": "hi-21", "lang": "hi", "script": "Deva", "question": "एक दिन में कितने घंटे होते हैं?", "answers": ["24"], "label": "ai_drafted"}
+{"id": "gu-00", "lang": "gu", "script": "Gujr", "question": "એક અઠવાડિયામાં કેટલા દિવસ હોય છે?", "answers": ["7"], "label": "ai_drafted"}
+{"id": "gu-01", "lang": "gu", "script": "Gujr", "question": "ગુજરાતની રાજધાની કઈ છે?", "answers": ["ગાંધીનગર", "gandhinagar"], "label": "ai_drafted"}
+{"id": "gu-02", "lang": "gu", "script": "Gujr", "question": "એક કલાકમાં કેટલી મિનિટ હોય છે?", "answers": ["60"], "label": "ai_drafted"}
+{"id": "gu-03", "lang": "gu", "script": "Gujr", "question": "9 ગુણ્યા 6 કેટલા થાય?", "answers": ["54"], "label": "ai_drafted"}
+{"id": "gu-04", "lang": "gu", "script": "Gujr", "question": "મારી પાસે 20 લાડુ છે. હું 8 મિત્રોને એક-એક આપું તો કેટલા લાડુ બચે?", "answers": ["12"], "label": "ai_drafted"}
+{"id": "gu-05", "lang": "gu", "script": "Gujr", "question": "એક વર્ષમાં કેટલા મહિના હોય છે?", "answers": ["12"], "label": "ai_drafted"}
+{"id": "gu-06", "lang": "gu", "script": "Gujr", "question": "25 અને 38 નો સરવાળો કેટલો થાય?", "answers": ["63"], "label": "ai_drafted"}
+{"id": "gu-07", "lang": "gu", "script": "Gujr", "question": "સૂર્ય કઈ દિશામાં ઊગે છે?", "answers": ["પૂર્વ", "east"], "label": "ai_drafted"}
+{"id": "gu-08", "lang": "gu", "script": "Gujr", "question": "એક ડઝનમાં કેટલી વસ્તુઓ હોય છે?", "answers": ["12"], "label": "ai_drafted"}
+{"id": "gu-09", "lang": "gu", "script": "Gujr", "question": "એક મીટરમાં કેટલા સેન્ટિમીટર હોય છે?", "answers": ["100"], "label": "ai_drafted"}
+{"id": "gu-10", "lang": "gu", "script": "Gujr", "question": "200 રૂપિયામાંથી 75 રૂપિયા ખર્ચીએ તો કેટલા બચે?", "answers": ["125"], "label": "ai_drafted"}
+{"id": "gu-11", "lang": "gu", "script": "Gujr", "question": "ચોરસને કેટલી બાજુઓ હોય છે?", "answers": ["4"], "label": "ai_drafted"}
+{"id": "gu-12", "lang": "gu", "script": "Gujr", "question": "81 નું વર્ગમૂળ શું છે?", "answers": ["9"], "label": "ai_drafted"}
+{"id": "gu-13", "lang": "gu", "script": "Gujr", "question": "ભારતની રાજધાની કઈ છે?", "answers": ["દિલ્હી", "delhi"], "label": "ai_drafted"}
+{"id": "gu-14", "lang": "gu", "script": "Gujr", "question": "એક પેનની કિંમત 15 રૂપિયા છે, તો 6 પેનની કિંમત કેટલી થાય?", "answers": ["90"], "label": "ai_drafted"}
+{"id": "gu-15", "lang": "gu", "script": "Gujr", "question": "મેઘધનુષ્યમાં કેટલા રંગ હોય છે?", "answers": ["7"], "label": "ai_drafted"}
+{"id": "gu-16", "lang": "gu", "script": "Gujr", "question": "માર્ચ પછી કયો મહિનો આવે છે?", "answers": ["એપ્રિલ", "april"], "label": "ai_drafted"}
+{"id": "gu-17", "lang": "gu", "script": "Gujr", "question": "એક દિવસમાં કેટલા કલાક હોય છે?", "answers": ["24"], "label": "ai_drafted"}
+{"id": "gu-18", "lang": "gu", "script": "Gujr", "question": "40 ના 25 ટકા કેટલા થાય?", "answers": ["10"], "label": "ai_drafted"}
+{"id": "gu-19", "lang": "gu", "script": "Gujr", "question": "સાબરમતી આશ્રમ કયા શહેરમાં છે?", "answers": ["અમદાવાદ", "ahmedabad"], "label": "ai_drafted"}
+{"id": "gu-20", "lang": "gu", "script": "Gujr", "question": "સમુદ્ર સપાટીએ પાણી કેટલા ડિગ્રી સેલ્સિયસે ઉકળે છે?", "answers": ["100"], "label": "ai_drafted"}
+{"id": "hinglish-00", "lang": "hinglish", "script": "Latn", "question": "Ek week mein kitne din hote hain?", "answers": ["7"], "label": "ai_drafted"}
+{"id": "hinglish-01", "lang": "hinglish", "script": "Latn", "question": "Agar mere paas 10 samose hain aur main 4 kha loon, toh kitne bachenge?", "answers": ["6"], "label": "ai_drafted"}
+{"id": "hinglish-02", "lang": "hinglish", "script": "Latn", "question": "India ki capital kya hai?", "answers": ["delhi", "दिल्ली"], "label": "ai_drafted"}
+{"id": "hinglish-03", "lang": "hinglish", "script": "Latn", "question": "12 aur 19 ka total kitna hota hai?", "answers": ["31"], "label": "ai_drafted"}
+{"id": "hinglish-04", "lang": "hinglish", "script": "Latn", "question": "Ek ghante mein kitne minute hote hain?", "answers": ["60"], "label": "ai_drafted"}
+{"id": "hinglish-05", "lang": "hinglish", "script": "Latn", "question": "7 guna 8 kitna hota hai?", "answers": ["56"], "label": "ai_drafted"}
+{"id": "hinglish-06", "lang": "hinglish", "script": "Latn", "question": "Ek saal mein kitne mahine hote hain?", "answers": ["12"], "label": "ai_drafted"}
+{"id": "hinglish-07", "lang": "hinglish", "script": "Latn", "question": "500 rupaye mein se 120 kharch kiye toh kitne bache?", "answers": ["380"], "label": "ai_drafted"}
+{"id": "hinglish-08", "lang": "hinglish", "script": "Latn", "question": "Suraj kis direction mein ugta hai?", "answers": ["east", "purab", "poorab", "purv"], "label": "ai_drafted"}
+{"id": "hinglish-09", "lang": "hinglish", "script": "Latn", "question": "Ek dozen mein kitne items hote hain?", "answers": ["12"], "label": "ai_drafted"}
+{"id": "hinglish-10", "lang": "hinglish", "script": "Latn", "question": "Taj Mahal kis city mein hai?", "answers": ["agra"], "label": "ai_drafted"}
+{"id": "hinglish-11", "lang": "hinglish", "script": "Latn", "question": "Ek km mein kitne meter hote hain?", "answers": ["1000"], "label": "ai_drafted"}
+{"id": "hinglish-12", "lang": "hinglish", "script": "Latn", "question": "Rainbow mein kitne colours hote hain?", "answers": ["7"], "label": "ai_drafted"}
+{"id": "hinglish-13", "lang": "hinglish", "script": "Latn", "question": "Agar ek chai 15 rupaye ki hai, toh 3 chai kitne ki hogi?", "answers": ["45"], "label": "ai_drafted"}
+{"id": "hinglish-14", "lang": "hinglish", "script": "Latn", "question": "Triangle ki kitni sides hoti hain?", "answers": ["3"], "label": "ai_drafted"}
+{"id": "hinglish-15", "lang": "hinglish", "script": "Latn", "question": "100 ka 15 percent kitna hai?", "answers": ["15"], "label": "ai_drafted"}
+{"id": "hinglish-16", "lang": "hinglish", "script": "Latn", "question": "Ek din mein kitne ghante hote hain?", "answers": ["24"], "label": "ai_drafted"}
+{"id": "hinglish-17", "lang": "hinglish", "script": "Latn", "question": "January ke baad kaunsa mahina aata hai?", "answers": ["february", "feb"], "label": "ai_drafted"}
+{"id": "hinglish-18", "lang": "hinglish", "script": "Latn", "question": "64 ka square root kya hai?", "answers": ["8"], "label": "ai_drafted"}
+{"id": "hinglish-19", "lang": "hinglish", "script": "Latn", "question": "Paani ka chemical formula kya hai?", "answers": ["h2o", "h₂o"], "label": "ai_drafted"}
+{"id": "hinglish-20", "lang": "hinglish", "script": "Latn", "question": "Cricket mein ek team ke kitne players field pe khelte hain?", "answers": ["11"], "label": "ai_drafted"}

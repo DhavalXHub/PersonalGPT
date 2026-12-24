@@ -8,7 +8,7 @@ import torch
 from forge.export import load_run_model
 from forge.model import ModelConfig
 from forge.sample import write_samples
-from forge.train import TrainConfig, lr_at, train
+from forge.train import Run, TrainConfig, lr_at, train
 
 
 def tiny_train_config(files: tuple[Path, Path, Path], model: ModelConfig, **overrides: object) -> TrainConfig:
@@ -107,3 +107,31 @@ def test_learning_rate_schedule(step: int, expected: float) -> None:
         max_steps=100,
     )
     assert lr_at(step, cfg) == pytest.approx(expected)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA GPU")
+def test_offload_to_ram_and_back_keeps_training_identical(
+    tmp_path: Path, token_files: tuple[Path, Path, Path], tiny_config: ModelConfig
+) -> None:
+    cfg = tiny_train_config(token_files, tiny_config, device="cuda", max_steps=12)
+    straight = losses_of(cfg, tmp_path / "straight")
+
+    def offload_midway(step: int, loss: float) -> None:
+        seen.append(loss)
+        if step == 6:
+            run_ref[0].offload()
+            assert all(p.device.type == "cpu" for p in run_ref[0].model.parameters())
+            run_ref[0].return_to_device()
+
+    seen: list[float] = []
+    run_ref: list[Run] = []
+    original_init = Run.__init__
+
+    def capture(self: Run, *args: object, **kwargs: object) -> None:
+        original_init(self, *args, **kwargs)  # type: ignore[arg-type]
+        run_ref.append(self)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(Run, "__init__", capture)
+        train(cfg, tmp_path / "moved", on_step=offload_midway)
+    assert seen == straight

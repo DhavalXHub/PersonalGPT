@@ -167,6 +167,24 @@ class Run:
     def ckpt_dir(self) -> Path:
         return self.dir / "ckpt"
 
+    def offload(self) -> None:
+        """Move the model and optimizer state to system RAM, so a paused run holds no VRAM."""
+        self._move(torch.device("cpu"))
+        if self.device.type == "cuda":
+            torch.cuda.empty_cache()
+
+    def return_to_device(self) -> None:
+        self._move(self.device)
+
+    def _move(self, device: torch.device) -> None:
+        if self.device.type != "cuda":
+            return
+        self.model.to(device)  # parameters keep their identity, so the optimizer still points at them
+        for state in self.opt.state.values():
+            for key, value in state.items():
+                if isinstance(value, torch.Tensor):
+                    state[key] = value.to(device)
+
     def save(self) -> Path:
         self.ckpt_dir.mkdir(exist_ok=True)
         state = {
@@ -367,7 +385,8 @@ def _should_pause(run: Run, guard: TrainingGuard | None, lock: GpuLock | None) -
 
 
 def _wait(run: Run, guard: TrainingGuard | None, lock: GpuLock | None) -> bool:
-    """Block until the run may continue. False means stop for good."""
+    """Block until the run may continue, holding no VRAM meanwhile. False means stop for good."""
+    run.offload()
     if lock is not None:
         lock.release()
     while True:
@@ -381,6 +400,7 @@ def _wait(run: Run, guard: TrainingGuard | None, lock: GpuLock | None) -> bool:
                     return False
             if lock is not None:
                 lock.wait_to_resume(run.cfg.run_id)
+            run.return_to_device()
             return True
         time.sleep(2)
 

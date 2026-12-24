@@ -1,0 +1,115 @@
+{"id": "tool-000", "label": "ai_drafted", "prompt": "What is 6571 times 966?", "expect": {"tool": "calculator", "value": 6347586}}
+{"id": "tool-001", "label": "ai_drafted", "prompt": "What is 1591 times 276?", "expect": {"tool": "calculator", "value": 439116}}
+{"id": "tool-002", "label": "ai_drafted", "prompt": "What is 2914 times 326?", "expect": {"tool": "calculator", "value": 949964}}
+{"id": "tool-003", "label": "ai_drafted", "prompt": "What is 2890 times 665?", "expect": {"tool": "calculator", "value": 1921850}}
+{"id": "tool-004", "label": "ai_drafted", "prompt": "What is 1419 times 369?", "expect": {"tool": "calculator", "value": 523611}}
+{"id": "tool-005", "label": "ai_drafted", "prompt": "What is 9714 times 272?", "expect": {"tool": "calculator", "value": 2642208}}
+{"id": "tool-006", "label": "ai_drafted", "prompt": "What is 132 times 443?", "expect": {"tool": "calculator", "value": 58476}}
+{"id": "tool-007", "label": "ai_drafted", "prompt": "What is 7505 times 820?", "expect": {"tool": "calculator", "value": 6154100}}
+{"id": "tool-008", "label": "ai_drafted", "prompt": "What is 6804 times 966?", "expect": {"tool": "calculator", "value": 6572664}}
+{"id": "tool-009", "label": "ai_drafted", "prompt": "How much is 7.5% of 2064?", "expect": {"tool": "calculator", "value": 154.8}}
+{"id": "tool-010", "label": "ai_drafted", "prompt": "How much is 18% of 1688?", "expect": {"tool": "calculator", "value": 303.84}}
+{"id": "tool-011", "label": "ai_drafted", "prompt": "How much is 18% of 1736?", "expect": {"tool": "calculator", "value": 312.48}}
+{"id": "tool-012", "label": "ai_drafted", "prompt": "How much is 15% of 3317?", "expect": {"tool": "calculator", "value": 497.55}}
+{"id": "tool-013", "label": "ai_drafted", "prompt": "How much is 22% of 2904?", "expect": {"tool": "calculator", "value": 638.88}}
+{"id": "tool-014", "label": "ai_drafted", "prompt": "How much is 17.5% of 1664?", "expect": {"tool": "calculator", "value": 291.2}}
+{"id": "tool-015", "label": "ai_drafted", "prompt": "We spent 7950 rupees on dinner. Split evenly between 3 people, how much does each pay?", "expect": {"tool": "calculator", "value": 2650.0}}
+{"id": "tool-016", "label": "ai_drafted", "prompt": "We spent 3520 rupees on dinner. Split evenly between 7 people, how much does each pay?", "expect": {"tool": "calculator", "value": 502.85714285714283}}
+{"id": "tool-017", "label": "ai_drafted", "prompt": "We spent 4472 rupees on dinner. Split evenly between 8 people, how much does each pay?", "expect": {"tool": "calculator", "value": 559.0}}
+{"id": "tool-018", "label": "ai_drafted", "prompt": "We spent 5193 rupees on dinner. Split evenly between 7 people, how much does each pay?", "expect": {"tool": "calculator", "value": 741.8571428571429}}
+{"id": "tool-019", "label": "ai_drafted", "prompt": "We spent 8934 rupees on dinner. Split evenly between 6 people, how much does each pay?", "expect": {"tool": "calculator", "value": 1489.0}}
+{"id": "tool-020", "label": "ai_drafted", "prompt": "Calculate (32 + 10) squared, divided by 9.", "expect": {"tool": "calculator", "value": 196.0}}
+{"id": "tool-021", "label": "ai_drafted", "prompt": "Calculate (18 + 16) squared, divided by 7.", "expect": {"tool": "calculator", "value": 165.14285714285714}}
+{"id": "tool-022", "label": "ai_drafted", "prompt": "Calculate (83 + 49) squared, divided by 5.", "expect": {"tool": "calculator", "value": 3484.8}}
+{"id": "tool-023", "label": "ai_drafted", "prompt": "Calculate (77 + 24) squared, divided by 7.", "expect": {"tool": "calculator", "value": 1457.2857142857142}}
+{"id": "tool-024", "label": "ai_drafted", "prompt": "Calculate (48 + 26) squared, divided by 7.", "expect": {"tool": "calculator", "value": 782.2857142857143}}
+{"id": "tool-025", "label": "ai_drafted", "prompt": "How many kilometres is 75 miles?", "expect": {"tool": "convert_units", "value": 120.7008, "from": "mi", "to": "km"}}
+{"id": "tool-026", "label": "ai_drafted", "prompt": "Convert 12 pounds to kilograms.", "expect": {"tool": "convert_units", "value": 5.4431084400000005, "from": "lb", "to": "kg"}}
+{"id": "tool-027", "label": "ai_drafted", "prompt": "What is 12 degrees Fahrenheit in Celsius?", "expect": {"tool": "convert_units", "value": -11.111111111111086, "from": "f", "to": "c"}}
+{"id": "tool-028", "label": "ai_drafted", "prompt": "How many cups are in 3 litres?", "expect": {"tool": "convert_units", "value": 12.680258513191124, "from": "l", "to": "cup"}}
+{"id": "tool-029", "label": "ai_drafted", "prompt": "Convert 3 feet to metres.", "expect": {"tool": "convert_units", "value": 0.9144000000000001, "from": "ft", "to": "m"}}
+{"id": "tool-030", "label": "ai_drafted", "prompt": "How many minutes are there in 2.5 hours?", "expect": {"tool": "convert_units", "value": 150.0, "from": "h", "to": "min"}}
+{"id": "tool-031", "label": "ai_drafted", "prompt": "What is 180 km/h in miles per hour?", "expect": {"tool": "convert_units", "value": 111.84681460272012, "from": "km/h", "to": "mph"}}
+{"id": "tool-032", "label": "ai_drafted", "prompt": "How many megabytes is 12 gigabytes?", "expect": {"tool": "convert_units", "value": 12000.0, "from": "gb", "to": "mb"}}
+{"id": "tool-033", "label": "ai_drafted", "prompt": "Convert 100 acres to hectares.", "expect": {"tool": "convert_units", "value": 40.468564224000005, "from": "acre", "to": "hectare"}}
+{"id": "tool-034", "label": "ai_drafted", "prompt": "What is 1 degrees Celsius in Kelvin?", "expect": {"tool": "convert_units", "value": 274.15, "from": "c", "to": "k"}}
+{"id": "tool-035", "label": "ai_drafted", "prompt": "How many kilometres is 12 miles?", "expect": {"tool": "convert_units", "value": 19.312128, "from": "mi", "to": "km"}}
+{"id": "tool-036", "label": "ai_drafted", "prompt": "Convert 75 pounds to kilograms.", "expect": {"tool": "convert_units", "value": 34.01942775, "from": "lb", "to": "kg"}}
+{"id": "tool-037", "label": "ai_drafted", "prompt": "What is 100 degrees Fahrenheit in Celsius?", "expect": {"tool": "convert_units", "value": 37.77777777777777, "from": "f", "to": "c"}}
+{"id": "tool-038", "label": "ai_drafted", "prompt": "How many cups are in 100 litres?", "expect": {"tool": "convert_units", "value": 422.67528377303745, "from": "l", "to": "cup"}}
+{"id": "tool-039", "label": "ai_drafted", "prompt": "Convert 100 feet to metres.", "expect": {"tool": "convert_units", "value": 30.48, "from": "ft", "to": "m"}}
+{"id": "tool-040", "label": "ai_drafted", "prompt": "How many minutes are there in 26.2 hours?", "expect": {"tool": "convert_units", "value": 1572.0, "from": "h", "to": "min"}}
+{"id": "tool-041", "label": "ai_drafted", "prompt": "What is 5 km/h in miles per hour?", "expect": {"tool": "convert_units", "value": 3.1068559611866697, "from": "km/h", "to": "mph"}}
+{"id": "tool-042", "label": "ai_drafted", "prompt": "How many megabytes is 40 gigabytes?", "expect": {"tool": "convert_units", "value": 40000.0, "from": "gb", "to": "mb"}}
+{"id": "tool-043", "label": "ai_drafted", "prompt": "Convert 12 acres to hectares.", "expect": {"tool": "convert_units", "value": 4.85622770688, "from": "acre", "to": "hectare"}}
+{"id": "tool-044", "label": "ai_drafted", "prompt": "What is 5 degrees Celsius in Kelvin?", "expect": {"tool": "convert_units", "value": 278.15, "from": "c", "to": "k"}}
+{"id": "tool-045", "label": "ai_drafted", "prompt": "How many kilometres is 100 miles?", "expect": {"tool": "convert_units", "value": 160.93439999999998, "from": "mi", "to": "km"}}
+{"id": "tool-046", "label": "ai_drafted", "prompt": "Convert 3 pounds to kilograms.", "expect": {"tool": "convert_units", "value": 1.3607771100000001, "from": "lb", "to": "kg"}}
+{"id": "tool-047", "label": "ai_drafted", "prompt": "What is 180 degrees Fahrenheit in Celsius?", "expect": {"tool": "convert_units", "value": 82.22222222222223, "from": "f", "to": "c"}}
+{"id": "tool-048", "label": "ai_drafted", "prompt": "How many cups are in 180 litres?", "expect": {"tool": "convert_units", "value": 760.8155107914674, "from": "l", "to": "cup"}}
+{"id": "tool-049", "label": "ai_drafted", "prompt": "Convert 1 feet to metres.", "expect": {"tool": "convert_units", "value": 0.3048, "from": "ft", "to": "m"}}
+{"id": "tool-050", "label": "ai_drafted", "prompt": "What time is it in Tokyo right now?", "expect": {"tool": "date_time", "timezone": "Asia/Tokyo"}}
+{"id": "tool-051", "label": "ai_drafted", "prompt": "What's the current time in New York?", "expect": {"tool": "date_time", "timezone": "America/New_York"}}
+{"id": "tool-052", "label": "ai_drafted", "prompt": "Tell me the time in London at the moment.", "expect": {"tool": "date_time", "timezone": "Europe/London"}}
+{"id": "tool-053", "label": "ai_drafted", "prompt": "What time is it in Kolkata?", "expect": {"tool": "date_time", "timezone": "Asia/Kolkata"}}
+{"id": "tool-054", "label": "ai_drafted", "prompt": "Is it morning in Sydney right now? Check the time there.", "expect": {"tool": "date_time", "timezone": "Australia/Sydney"}}
+{"id": "tool-055", "label": "ai_drafted", "prompt": "What's the date and time in Berlin now?", "expect": {"tool": "date_time", "timezone": "Europe/Berlin"}}
+{"id": "tool-056", "label": "ai_drafted", "prompt": "What day of the week is it today?", "expect": {"tool": "date_time", "timezone": null}}
+{"id": "tool-057", "label": "ai_drafted", "prompt": "What's today's date?", "expect": {"tool": "date_time", "timezone": null}}
+{"id": "tool-058", "label": "ai_drafted", "prompt": "What time is it here?", "expect": {"tool": "date_time", "timezone": null}}
+{"id": "tool-059", "label": "ai_drafted", "prompt": "Check the clock: what time is it now?", "expect": {"tool": "date_time", "timezone": null}}
+{"id": "tool-060", "label": "ai_drafted", "prompt": "What is the time in Dubai?", "expect": {"tool": "date_time", "timezone": "Asia/Dubai"}}
+{"id": "tool-061", "label": "ai_drafted", "prompt": "What's the current time in Los Angeles?", "expect": {"tool": "date_time", "timezone": "America/Los_Angeles"}}
+{"id": "tool-062", "label": "ai_drafted", "prompt": "Add 'renew the library card' to my to-do list.", "expect": {"tool": "add_todo", "contains": ["library card"]}}
+{"id": "tool-063", "label": "ai_drafted", "prompt": "Put buying runner bean seeds on my to-do list.", "expect": {"tool": "add_todo", "contains": ["bean", "seed"]}}
+{"id": "tool-064", "label": "ai_drafted", "prompt": "Remind me to call the plumber: add it as a to-do.", "expect": {"tool": "add_todo", "contains": ["plumber"]}}
+{"id": "tool-065", "label": "ai_drafted", "prompt": "Add a to-do: return the blue drill to Asha.", "expect": {"tool": "add_todo", "contains": ["drill", "asha"]}}
+{"id": "tool-066", "label": "ai_drafted", "prompt": "Can you add 'book dentist appointment' to my todos?", "expect": {"tool": "add_todo", "contains": ["dentist"]}}
+{"id": "tool-067", "label": "ai_drafted", "prompt": "New to-do please: water the tomato seedlings.", "expect": {"tool": "add_todo", "contains": ["tomato"]}}
+{"id": "tool-068", "label": "ai_drafted", "prompt": "Add 'pay the electricity bill' to my list of things to do.", "expect": {"tool": "add_todo", "contains": ["electricity"]}}
+{"id": "tool-069", "label": "ai_drafted", "prompt": "I need to remember to back up the laptop. Add that to my to-dos.", "expect": {"tool": "add_todo", "contains": ["back up"]}}
+{"id": "tool-070", "label": "ai_drafted", "prompt": "Add to my to-do list: send the invoice to Ravi.", "expect": {"tool": "add_todo", "contains": ["invoice", "ravi"]}}
+{"id": "tool-071", "label": "ai_drafted", "prompt": "Please add 'clean the bike chain' as a to-do item.", "expect": {"tool": "add_todo", "contains": ["bike chain"]}}
+{"id": "tool-072", "label": "ai_drafted", "prompt": "Save a note titled 'Wi-Fi' saying the router is in the hall cupboard.", "expect": {"tool": "add_note", "title": "wi-fi", "contains": ["router", "cupboard"]}}
+{"id": "tool-073", "label": "ai_drafted", "prompt": "Make a note called Garden: the north bed gets sun after 11am.", "expect": {"tool": "add_note", "title": "garden", "contains": ["north bed"]}}
+{"id": "tool-074", "label": "ai_drafted", "prompt": "Write down a note titled 'Kettle' with the text: descale every two months.", "expect": {"tool": "add_note", "title": "kettle", "contains": ["descale"]}}
+{"id": "tool-075", "label": "ai_drafted", "prompt": "Note this down under the title Bike: tyre pressure 60 psi.", "expect": {"tool": "add_note", "title": "bike", "contains": ["60"]}}
+{"id": "tool-076", "label": "ai_drafted", "prompt": "Save a note named 'Recipe' that says use two cups of rice for four people.", "expect": {"tool": "add_note", "title": "recipe", "contains": ["rice"]}}
+{"id": "tool-077", "label": "ai_drafted", "prompt": "Create a note with the title Parking and the body: level 2, bay 14.", "expect": {"tool": "add_note", "title": "parking", "contains": ["bay 14"]}}
+{"id": "tool-078", "label": "ai_drafted", "prompt": "Please save a note titled 'Books' listing Middlemarch and Dune.", "expect": {"tool": "add_note", "title": "books", "contains": ["middlemarch", "dune"]}}
+{"id": "tool-079", "label": "ai_drafted", "prompt": "Add a note called Passport: renewal due in March.", "expect": {"tool": "add_note", "title": "passport", "contains": ["march"]}}
+{"id": "tool-080", "label": "ai_drafted", "prompt": "What's on my to-do list?", "expect": {"tool": "list_notes_and_todos"}}
+{"id": "tool-081", "label": "ai_drafted", "prompt": "Show me my saved notes.", "expect": {"tool": "list_notes_and_todos"}}
+{"id": "tool-082", "label": "ai_drafted", "prompt": "Do I have any open to-dos?", "expect": {"tool": "list_notes_and_todos"}}
+{"id": "tool-083", "label": "ai_drafted", "prompt": "List my notes and to-dos.", "expect": {"tool": "list_notes_and_todos"}}
+{"id": "tool-084", "label": "ai_drafted", "prompt": "What did I save in my notes?", "expect": {"tool": "list_notes_and_todos"}}
+{"id": "tool-085", "label": "ai_drafted", "prompt": "Mark 'water the beans' as done.", "expect": {"tool": "complete_todo", "contains": ["water the beans"]}}
+{"id": "tool-086", "label": "ai_drafted", "prompt": "I finished 'call the plumber', tick it off.", "expect": {"tool": "complete_todo", "contains": ["call the plumber"]}}
+{"id": "tool-087", "label": "ai_drafted", "prompt": "Mark the to-do 'renew the library card' as complete.", "expect": {"tool": "complete_todo", "contains": ["renew the library card"]}}
+{"id": "tool-088", "label": "ai_drafted", "prompt": "Done with 'pay the electricity bill', please mark it done.", "expect": {"tool": "complete_todo", "contains": ["pay the electricity bill"]}}
+{"id": "tool-089", "label": "ai_drafted", "prompt": "Check off 'clean the bike chain'.", "expect": {"tool": "complete_todo", "contains": ["clean the bike chain"]}}
+{"id": "tool-090", "label": "ai_drafted", "prompt": "Write a haiku about monsoon rain.", "expect": {"tool": null}}
+{"id": "tool-091", "label": "ai_drafted", "prompt": "Explain what a noun is in one sentence.", "expect": {"tool": null}}
+{"id": "tool-092", "label": "ai_drafted", "prompt": "What is the capital of France?", "expect": {"tool": null}}
+{"id": "tool-093", "label": "ai_drafted", "prompt": "Give me three tips for falling asleep faster.", "expect": {"tool": null}}
+{"id": "tool-094", "label": "ai_drafted", "prompt": "Translate 'good morning' into Spanish.", "expect": {"tool": null}}
+{"id": "tool-095", "label": "ai_drafted", "prompt": "Who wrote the novel Pride and Prejudice?", "expect": {"tool": null}}
+{"id": "tool-096", "label": "ai_drafted", "prompt": "Suggest a name for a grey cat.", "expect": {"tool": null}}
+{"id": "tool-097", "label": "ai_drafted", "prompt": "What does the word 'ephemeral' mean?", "expect": {"tool": null}}
+{"id": "tool-098", "label": "ai_drafted", "prompt": "Summarise the plot of Romeo and Juliet in two sentences.", "expect": {"tool": null}}
+{"id": "tool-099", "label": "ai_drafted", "prompt": "Write a polite one-line reply declining a meeting.", "expect": {"tool": null}}
+{"id": "tool-100", "label": "ai_drafted", "prompt": "What is photosynthesis, briefly?", "expect": {"tool": null}}
+{"id": "tool-101", "label": "ai_drafted", "prompt": "Tell me a fun fact about octopuses.", "expect": {"tool": null}}
+{"id": "tool-102", "label": "ai_drafted", "prompt": "Rewrite this more formally: gonna be late, sorry.", "expect": {"tool": null}}
+{"id": "tool-103", "label": "ai_drafted", "prompt": "What are the primary colours?", "expect": {"tool": null}}
+{"id": "tool-104", "label": "ai_drafted", "prompt": "Give me a synonym for 'happy'.", "expect": {"tool": null}}
+{"id": "tool-105", "label": "ai_drafted", "prompt": "Why is the sky blue? One paragraph.", "expect": {"tool": null}}
+{"id": "tool-106", "label": "ai_drafted", "prompt": "List three classic board games.", "expect": {"tool": null}}
+{"id": "tool-107", "label": "ai_drafted", "prompt": "What's the difference between weather and climate?", "expect": {"tool": null}}
+{"id": "tool-108", "label": "ai_drafted", "prompt": "Write an opening line for a mystery story.", "expect": {"tool": null}}
+{"id": "tool-109", "label": "ai_drafted", "prompt": "How do I say thank you in Japanese?", "expect": {"tool": null}}
+{"id": "tool-110", "label": "ai_drafted", "prompt": "Name the planets in the solar system.", "expect": {"tool": null}}
+{"id": "tool-111", "label": "ai_drafted", "prompt": "Explain recursion to a ten-year-old.", "expect": {"tool": null}}
+{"id": "tool-112", "label": "ai_drafted", "prompt": "What is a haiku?", "expect": {"tool": null}}
+{"id": "tool-113", "label": "ai_drafted", "prompt": "Suggest a healthy breakfast idea.", "expect": {"tool": null}}
+{"id": "tool-114", "label": "ai_drafted", "prompt": "Is a tomato a fruit or a vegetable? Answer briefly.", "expect": {"tool": null}}

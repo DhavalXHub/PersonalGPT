@@ -1,0 +1,102 @@
+"""The evaluation scorers read answers the way the tests intend."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from assistant.db import Database
+from assistant.engines.base import ToolCall
+from assistant.tools import ToolBox
+from evals import gsm8k, languages, make_tool_cases, speed
+from evals.shortlist import gates, table
+from evals.tool_calls import arguments_ok
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("3 cats and 9 dogs.\nAnswer: 47", 47.0),
+        ("Answer: $1,250.", 1250.0),
+        ("So the total is 18 apples", 18.0),
+        ("Answer: -3.5", -3.5),
+        ("I am not sure.", None),
+    ],
+)
+def test_gsm8k_reads_the_final_number(text: str, expected: float | None) -> None:
+    assert gsm8k.predicted(text) == expected
+
+
+def test_gsm8k_gold_answer() -> None:
+    assert gsm8k.gold("She has 4 + 5 = 9 left.\n#### 1,009") == 1009.0
+
+
+def test_language_answers_accept_native_digits_and_words() -> None:
+    assert languages.correct("एक हफ़्ते में ७ दिन होते हैं।", ["7"])
+    assert languages.correct("એક અઠવાડિયામાં 7 દિવસ હોય છે.", ["7"])
+    assert not languages.correct("एक हफ़्ते में 4 दिन होते हैं।", ["7"])
+    assert languages.correct("भारत की राजधानी नई दिल्ली है।", ["दिल्ली", "delhi"])
+
+
+def test_script_share() -> None:
+    assert languages.script_share("सात दिन", "Deva") == 1.0
+    assert languages.script_share("seven days", "Deva") == 0.0
+    assert languages.script_share("સાત દિવસ", "Gujr") == 1.0
+    assert languages.script_share("Saat din", "Latn") == 1.0
+
+
+def test_tool_arguments_are_checked_against_the_expected_result(tmp_path: Path) -> None:
+    box = ToolBox(Database(tmp_path / "t.db"))
+    calc = {"tool": "calculator", "value": 6347586}
+    assert arguments_ok(calc, ToolCall("1", "calculator", '{"expression": "6571 * 966"}'), box)
+    assert not arguments_ok(calc, ToolCall("1", "calculator", '{"expression": "6571 * 965"}'), box)
+    assert not arguments_ok(calc, ToolCall("1", "calculator", '{"expr": "6571 * 966"}'), box)
+    units = {"tool": "convert_units", "value": 8.04672, "from": "mi", "to": "km"}
+    assert arguments_ok(
+        units, ToolCall("1", "convert_units", '{"value": 5, "from_unit": "mi", "to_unit": "km"}'), box
+    )
+    todo = {"tool": "add_todo", "contains": ["plumber"]}
+    assert arguments_ok(todo, ToolCall("1", "add_todo", '{"text": "Call the plumber"}'), box)
+    clock = {"tool": "date_time", "timezone": "Asia/Tokyo"}
+    assert arguments_ok(clock, ToolCall("1", "date_time", '{"timezone": "Asia/Tokyo"}'), box)
+    assert not arguments_ok(clock, ToolCall("1", "date_time", "{}"), box)
+    box.db.close()
+
+
+def test_tool_cases_are_reproducible_and_cover_no_tool_requests() -> None:
+    cases = make_tool_cases.build()
+    assert cases == make_tool_cases.build()
+    assert len(cases) >= 100
+    assert sum(c["expect"]["tool"] is None for c in cases) >= 20
+    assert all(c["label"] == "ai_drafted" for c in cases)
+    saved = [json.loads(line) for line in make_tool_cases.OUT.read_text(encoding="utf-8").splitlines()]
+    assert saved == cases
+
+
+def test_language_set_size_and_labels() -> None:
+    items = languages.load()
+    assert len(items) >= 60
+    assert {i["lang"] for i in items} == {"hi", "gu", "hinglish"}
+    assert all(i["label"] == "ai_drafted" for i in items)
+
+
+def test_percentile_and_filler() -> None:
+    assert speed.percentile([5.0, 1.0, 3.0], 0.5) == 3.0
+    assert speed.percentile([], 0.5) is None
+    assert speed.filler(50, seed=1) == speed.filler(50, seed=1)
+    assert len(speed.filler(50, seed=1).split()) >= 50
+
+
+def test_gates_and_table() -> None:
+    measured = {
+        "vram_model_mib": 3000.0,
+        "vram_after_long_prompts_mib": 3600.0,
+        "short": {"tokens_per_s_p50": 42.0, "ttft_p50_s": 0.2},
+        "long": {"prompt_tokens": 3900, "ttft_p50_s": 1.4},
+    }
+    g = gates(measured)
+    assert g["fits_vram"] and g["fast_enough"] and g["context_8k"] and g["vram_mib"] == 3600.0
+    slow = gates({**measured, "short": {"tokens_per_s_p50": 12.0}})
+    assert not slow["fast_enough"]
+    row = table([{"label": "Model A", "speed": measured, "gates": g, "tasks": {"gsm8k": {"accuracy": 0.5}}}])
+    assert "| Model A | 3600 | 42.0 | 0.20 | 1.40 | - | 50% |" in row

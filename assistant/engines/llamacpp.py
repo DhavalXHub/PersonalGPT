@@ -216,7 +216,10 @@ class LlamaCppEngine:
         if p.seed is not None:
             body["seed"] = p.seed
         if self.supports_thinking:
-            body["chat_template_kwargs"] = {"enable_thinking": p.thinking}
+            # Qwen-style templates read enable_thinking; gpt-oss reads reasoning_effort instead
+            # and cannot turn reasoning off.
+            effort = "medium" if p.thinking else "low"
+            body["chat_template_kwargs"] = {"enable_thinking": p.thinking, "reasoning_effort": effort}
             body["reasoning_format"] = "deepseek"
         if tools:
             body["tools"] = [

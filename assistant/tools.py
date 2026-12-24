@@ -170,6 +170,14 @@ def convert(value: float, source: str, target: str) -> float:
 
 
 # -- the registry ----------------------------------------------------------------------------------
+TOOL_GUIDE = (
+    "Tools: use the calculator for any arithmetic beyond the trivial, convert_units for unit "
+    "conversions and date_time for the current date or time; never work these out in your head. "
+    "Use the notes and to-do tools only when the user asks to save, list or complete something. "
+    "When no tool is needed, answer directly."
+)
+
+
 @dataclass(frozen=True)
 class Tool:
     spec: ToolSpec
@@ -200,6 +208,7 @@ class ToolBox:
     # chat extension -------------------------------------------------------------------------------
     async def prepare(self, ctx: TurnContext) -> None:
         ctx.tools.extend(self.specs())
+        ctx.system_notes.append(TOOL_GUIDE)
 
     async def run_tool(self, call: ToolCall, ctx: TurnContext) -> ToolOutcome | None:
         tool = self.tools.get(call.name)

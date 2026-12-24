@@ -24,6 +24,7 @@ from assistant.db import Database
 from assistant.files.extension import FilesExtension
 from assistant.files.index import FileIndex
 from assistant.files.paths import FolderError
+from assistant.memory import MemoryExtension, MemoryStore
 from assistant.models import ModelManager
 from assistant.security import LocalOnly
 from assistant.tools import ToolBox
@@ -46,6 +47,7 @@ class Services:
     chat: ChatService
     uploads: Uploads
     files: FileIndex
+    memory: MemoryStore
     extra: dict[str, Any] = field(default_factory=dict[str, Any])
     tasks: set[asyncio.Task[Any]] = field(default_factory=set[asyncio.Task[Any]])
 
@@ -66,9 +68,11 @@ def build_services(
     manager = models or ModelManager(settings)
     tools = ToolBox(db)
     files = FileIndex(db, settings.root, manager.embedder, manager.reranker)
-    chat = ChatService(conversations, personas, manager, [FilesExtension(files), tools])
+    memory = MemoryStore(db, manager.embedder)
+    extensions_ = [FilesExtension(files), MemoryExtension(memory, tools), tools]
+    chat = ChatService(conversations, personas, manager, extensions_)
     uploads = Uploads(settings.personal / "uploads")
-    services = Services(settings, db, conversations, personas, manager, tools, chat, uploads, files)
+    services = Services(settings, db, conversations, personas, manager, tools, chat, uploads, files, memory)
     if extensions is not None:
         chat.extensions = [*extensions(services), *chat.extensions]
     return services
@@ -130,6 +134,10 @@ class SettingsBody(BaseModel):
 
 class FolderBody(BaseModel):
     path: str = Field(..., min_length=1, max_length=1000)
+
+
+class MemoryBody(BaseModel):
+    text: str = Field(..., min_length=1, max_length=500)
 
 
 ALLOWED_SETTINGS = {
@@ -368,6 +376,34 @@ def create_app(services: Services, token: str | None = None) -> Any:
             "best": result.best,
             "hits": [h.source(i + 1) for i, h in enumerate(result.hits)],
         }
+
+    # -- memory (the user's own edits on the Memory page need no approval) ---------------------------
+    @app.get("/api/memories")
+    async def memories() -> list[dict[str, Any]]:
+        return s.memory.all()
+
+    @app.post("/api/memories", status_code=201)
+    async def add_memory(body: MemoryBody) -> dict[str, Any]:
+        try:
+            return s.memory.add(body.text, "user")
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.patch("/api/memories/{mid}")
+    async def edit_memory(mid: str, body: MemoryBody) -> dict[str, Any]:
+        try:
+            memory = s.memory.update(mid, body.text)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        if memory is None:
+            raise HTTPException(404, "No such memory.")
+        return memory
+
+    @app.delete("/api/memories/{mid}", status_code=204)
+    async def delete_memory(mid: str) -> Response:
+        if not s.memory.delete(mid):
+            raise HTTPException(404, "No such memory.")
+        return Response(status_code=204)
 
     # -- personas ----------------------------------------------------------------------------------
     @app.get("/api/personas")

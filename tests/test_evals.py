@@ -100,3 +100,18 @@ def test_gates_and_table() -> None:
     assert not slow["fast_enough"]
     row = table([{"label": "Model A", "speed": measured, "gates": g, "tasks": {"gsm8k": {"accuracy": 0.5}}}])
     assert "| Model A | 3600 | 42.0 | 0.20 | 1.40 | - | 50% |" in row
+
+
+def test_memory_cases_are_saved_and_match_the_remember_rule() -> None:
+    from assistant.memory import remember_request
+    from evals.memory_eval import CASES, build
+
+    cases = build()
+    saved = [json.loads(line) for line in CASES.read_text(encoding="utf-8").splitlines()]
+    assert saved == cases and len(cases) >= 50
+    assert {c["kind"] for c in cases} == {"share", "remember", "recall", "injected", "question"}
+    assert all(c["label"] == "ai_drafted" for c in cases)
+    for case in cases:
+        expected = case["expect_stored"][0] if case["expect_stored"] else None
+        if case["kind"] != "recall":
+            assert remember_request(case["turns"][0]) == expected, case["id"]

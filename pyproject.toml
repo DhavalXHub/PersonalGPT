@@ -73,6 +73,7 @@ ignore = ["S101", "S603", "S607"]
 include = ["forge", "assistant", "evals", "scripts", "tests"]
 exclude = ["**/__pycache__", "web", ".venv", ".verify", ".cache", "models", "datasets", "runs", "personal"]
 pythonVersion = "3.12"
+pythonPlatform = "Windows"  # the app runs only on Windows; CI type-checks for that platform
 typeCheckingMode = "strict"
 reportMissingTypeStubs = false
 reportUnknownMemberType = false

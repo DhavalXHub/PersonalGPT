@@ -1,0 +1,180 @@
+"""Reading files safely: types, encodings, limits, isolation, passages and folder rules."""
+
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from assistant.files import extract as extract_module
+from assistant.files.chunk import MAX_WORDS, chunk_sections
+from assistant.files.extract import ExtractError, Section, decode, extract
+from assistant.files.paths import FolderError, check_folder, inside, walk
+from assistant.files.worker import extract_isolated
+from assistant.winjob import KillOnCloseJob
+from evals.docgen import make_docx, make_pdf
+
+
+def write(path: Path, data: bytes | str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(data, str):
+        path.write_text(data, encoding="utf-8", newline="\n")
+    else:
+        path.write_bytes(data)
+    return path
+
+
+def test_plain_text_encodings(tmp_path: Path) -> None:
+    assert decode(b"Mira's beans") == "Mira's beans"
+    assert decode("café".encode("cp1252")) == "café"
+    assert decode("\ufeffnamaste".encode("utf-16")).lstrip("\ufeff") == "namaste"
+    assert decode(b"\xef\xbb\xbfhello") == "hello"
+    with pytest.raises(ExtractError, match="binary"):
+        decode(b"MZ\x00\x00\x01")
+    sections, warnings = extract(write(tmp_path / "a.txt", "Beans by the north fence."))
+    assert sections == [Section("Beans by the north fence.")] and warnings == []
+
+
+def test_markdown_sections_follow_headings_but_not_code(tmp_path: Path) -> None:
+    text = "Intro line.\n\n# Garden\nBeans here.\n\n```\n# not a heading\n```\n## Shed\nTrays.\n"
+    sections, _ = extract(write(tmp_path / "n.md", text))
+    assert [s.heading for s in sections] == [None, "Garden", "Shed"]
+    assert "# not a heading" in sections[1].text
+
+
+def test_html_drops_scripts_and_keeps_headings(tmp_path: Path) -> None:
+    page = (
+        "<html><head><title>x</title><script>alert(1)</script></head>"
+        "<body><h2>Compost</h2><p>Add card.</p></body></html>"
+    )
+    sections, _ = extract(write(tmp_path / "p.html", page))
+    assert len(sections) == 1 and sections[0].heading == "Compost"
+    assert "Add card." in sections[0].text and "alert" not in sections[0].text
+
+
+def test_docx_headings_and_dtd_refused(tmp_path: Path) -> None:
+    doc = make_docx(
+        [("Heading1", "Garden"), (None, "Beans by the fence."), ("Heading1", "Shed"), (None, "Trays.")]
+    )
+    sections, _ = extract(write(tmp_path / "d.docx", doc))
+    assert [(s.heading, s.text.splitlines()[-1]) for s in sections] == [
+        ("Garden", "Beans by the fence."),
+        ("Shed", "Trays."),
+    ]
+    bomb = '<!DOCTYPE lolz [<!ENTITY lol "lol"><!ENTITY lol2 "&lol;&lol;&lol;&lol;">]>'
+    with pytest.raises(ExtractError, match="safely"):
+        extract(write(tmp_path / "bomb.docx", make_docx([(None, "&lol2;")], doctype=bomb)))
+    with pytest.raises(ExtractError, match="valid"):
+        extract(write(tmp_path / "fake.docx", b"not a zip"))
+
+
+def test_pdf_pages_are_numbered(tmp_path: Path) -> None:
+    pdf = make_pdf(["Seed order: runner beans and chard.", "Page two (the shed): four trays."])
+    sections, _ = extract(write(tmp_path / "s.pdf", pdf))
+    assert [s.page for s in sections] == [1, 2]
+    assert "runner beans" in sections[0].text and "four trays" in sections[1].text
+    with pytest.raises(ExtractError):
+        extract(write(tmp_path / "broken.pdf", b"%PDF-1.4 garbage"))
+
+
+def test_limits_and_unsupported_types(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(ExtractError, match="not read"):
+        extract(write(tmp_path / "x.exe", b"MZ"))
+    sections, warnings = extract(write(tmp_path / "long.txt", "word " * 100), max_chars=50)
+    assert sum(len(s.text) for s in sections) == 50 and warnings
+    monkeypatch.setattr(extract_module, "MAX_FILE_BYTES", 10)
+    with pytest.raises(ExtractError, match="larger"):
+        extract(write(tmp_path / "big.txt", "x" * 11))
+
+
+def test_isolated_reader_returns_sections_errors_and_timeouts(tmp_path: Path) -> None:
+    ok = extract_isolated(write(tmp_path / "a.md", "# Garden\nBeans."))
+    assert ok.error is None and ok.sections == [Section("# Garden\nBeans.", None, "Garden")]
+    bad = extract_isolated(write(tmp_path / "b.docx", b"not a zip"))
+    assert bad.error == "not a valid .docx file" and bad.sections == []
+    slow = extract_isolated(tmp_path / "a.md", timeout_s=0.001)
+    assert slow.error is not None and "longer than" in slow.error
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="job objects are Windows-only")
+def test_memory_cap_stops_a_greedy_process() -> None:
+    job = KillOnCloseJob(memory_limit_bytes=200 * 1024 * 1024)
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(0.5); x = bytearray(600 * 1024 * 1024)"]
+    )
+    job.assign(proc)
+    assert proc.wait(timeout=60) != 0
+    job.close()
+
+
+def test_passages_are_exact_slices_within_size(tmp_path: Path) -> None:
+    text = " ".join(f"Sentence number {i} is about beans and canes." for i in range(300))
+    sections = [Section(text, 3, "Garden")]
+    chunks = chunk_sections(sections)
+    assert len(chunks) > 3
+    for c in chunks:
+        assert sections[c.section].text[c.start : c.end] == c.text
+        assert len(c.text.split()) <= MAX_WORDS and c.page == 3 and c.heading == "Garden"
+    assert chunks[0].start == 0 and chunks[-1].end == len(text)
+
+
+@settings(max_examples=60, deadline=None)
+@given(
+    st.lists(
+        st.text(
+            alphabet=st.characters(categories=["L", "N", "Zs"], include_characters=".!?\n"), max_size=3000
+        ),
+        min_size=1,
+        max_size=4,
+    )
+)
+def test_passages_cover_every_word(texts: list[str]) -> None:
+    sections = [Section(t) for t in texts]
+    chunks = chunk_sections(sections)
+    for index, section in enumerate(sections):
+        covered = [False] * len(section.text)
+        for c in chunks:
+            if c.section == index:
+                assert section.text[c.start : c.end] == c.text
+                for k in range(c.start, c.end):
+                    covered[k] = True
+        assert all(covered[k] or section.text[k].isspace() for k in range(len(section.text)))
+
+
+def test_folder_rules(tmp_path: Path) -> None:
+    app_root = tmp_path / "app"
+    app_root.mkdir()
+    notes = tmp_path / "notes"
+    notes.mkdir()
+    assert check_folder(f'"{notes}"', app_root) == notes.resolve()
+    refused = [
+        ("", "full path"),
+        ("notes", "full path"),
+        (str(tmp_path / "missing"), "does not exist"),
+        (str(app_root), "own folder"),
+        (Path(tmp_path).anchor, "whole drive"),
+    ]
+    for raw, reason in refused:
+        with pytest.raises(FolderError, match=reason):
+            check_folder(raw, app_root)
+    with pytest.raises(FolderError, match="file"):
+        check_folder(str(write(tmp_path / "f.txt", "x")), app_root)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")
+def test_walk_skips_links_out_of_the_folder(tmp_path: Path) -> None:
+    import _winapi
+
+    outside = tmp_path / "outside"
+    write(outside / "secret.txt", "not yours")
+    folder = tmp_path / "notes"
+    write(folder / "beans.md", "Beans.")
+    write(folder / "sub" / "shed.txt", "Trays.")
+    write(folder / ".hidden" / "x.txt", "hidden")
+    write(folder / "tool.exe", b"MZ")
+    _winapi.CreateJunction(str(outside), str(folder / "escape"))
+    found = {p.relative_to(folder).as_posix(): reason for p, reason in walk(folder.resolve())}
+    assert found == {"beans.md": None, "sub/shed.txt": None, "tool.exe": "type not read"}
+    assert inside(folder.resolve(), folder / "escape" / "secret.txt") is None

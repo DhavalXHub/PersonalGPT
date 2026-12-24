@@ -24,6 +24,9 @@ class ModelEntry:
     vision: bool = False
     cpu_moe: bool = False
     dimensions: int = 0  # embedding size, for embedders
+    pooling: Literal["last", "mean", "cls"] = "last"
+    query_prefix: str = ""  # each embedder's published retrieval prompts
+    document_prefix: str = ""
 
     def path(self, models: Path) -> Path:
         return models / self.file
@@ -83,6 +86,8 @@ CATALOG: tuple[ModelEntry, ...] = (
         vram_gb=0.9,
         tools=False,
         dimensions=1024,
+        query_prefix="Instruct: Given a question, retrieve passages from personal documents that answer it\n"
+        "Query: ",
     ),
     ModelEntry(
         "embeddinggemma-300m",
@@ -92,6 +97,9 @@ CATALOG: tuple[ModelEntry, ...] = (
         vram_gb=0.5,
         tools=False,
         dimensions=768,
+        pooling="mean",
+        query_prefix="task: search result | query: ",
+        document_prefix="title: none | text: ",
     ),
     ModelEntry(
         "qwen3-reranker-0.6b",

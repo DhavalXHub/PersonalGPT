@@ -4,6 +4,7 @@
 temporary database. `assistant.__main__` builds the real one.
 """
 
+import asyncio
 import contextlib
 import shutil
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Sequence
@@ -20,6 +21,9 @@ from assistant.chat import ChatService, Extension, TurnOptions, sse
 from assistant.config import Settings
 from assistant.conversations import Conversations, Personas
 from assistant.db import Database
+from assistant.files.extension import FilesExtension
+from assistant.files.index import FileIndex
+from assistant.files.paths import FolderError
 from assistant.models import ModelManager
 from assistant.security import LocalOnly
 from assistant.tools import ToolBox
@@ -41,7 +45,15 @@ class Services:
     tools: ToolBox
     chat: ChatService
     uploads: Uploads
+    files: FileIndex
     extra: dict[str, Any] = field(default_factory=dict[str, Any])
+    tasks: set[asyncio.Task[Any]] = field(default_factory=set[asyncio.Task[Any]])
+
+    def background(self, coro: Any) -> None:
+        """Run work after the response, keeping a reference so it is not collected mid-way."""
+        task = asyncio.get_running_loop().create_task(coro)
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
 
 
 def build_services(
@@ -53,13 +65,22 @@ def build_services(
     conversations, personas = Conversations(db), Personas(db)
     manager = models or ModelManager(settings)
     tools = ToolBox(db)
-    chat = ChatService(conversations, personas, manager, [tools])
-    services = Services(
-        settings, db, conversations, personas, manager, tools, chat, Uploads(settings.personal / "uploads")
-    )
+    files = FileIndex(db, settings.root, manager.embedder, manager.reranker)
+    chat = ChatService(conversations, personas, manager, [FilesExtension(files), tools])
+    uploads = Uploads(settings.personal / "uploads")
+    services = Services(settings, db, conversations, personas, manager, tools, chat, uploads, files)
     if extensions is not None:
-        chat.extensions = [*extensions(services), tools]
+        chat.extensions = [*extensions(services), *chat.extensions]
     return services
+
+
+async def scan_all(s: Services) -> None:
+    """At start: add the invented demo files once, then re-index whatever changed while closed."""
+    if s.db.get_setting("demo_files_added") is None and s.settings.demo_files.is_dir():
+        s.files.add_folder(str(s.settings.demo_files), demo=True)
+        s.db.set_setting("demo_files_added", True)
+    for folder in s.files.folders():
+        await s.files.scan(folder["id"])
 
 
 # -- request bodies --------------------------------------------------------------------------------
@@ -107,6 +128,10 @@ class SettingsBody(BaseModel):
     values: dict[str, Any]
 
 
+class FolderBody(BaseModel):
+    path: str = Field(..., min_length=1, max_length=1000)
+
+
 ALLOWED_SETTINGS = {
     "theme",
     "default_model",
@@ -123,7 +148,11 @@ def create_app(services: Services, token: str | None = None) -> Any:
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
+        if s.extra.get("scan_on_start", True):
+            s.background(scan_all(s))
         yield
+        for task in list(s.tasks):
+            task.cancel()
         await s.models.close()
         s.db.close()
 
@@ -286,6 +315,59 @@ def create_app(services: Services, token: str | None = None) -> Any:
     async def delete_todo(tid: str) -> Response:
         s.db.execute("DELETE FROM todos WHERE id = ?", (tid,))
         return Response(status_code=204)
+
+    # -- files -------------------------------------------------------------------------------------
+    def folder_or_404(fid: str) -> dict[str, Any]:
+        folder = next((f for f in s.files.folders() if f["id"] == fid), None)
+        if folder is None:
+            raise HTTPException(404, "No such folder.")
+        return folder
+
+    @app.get("/api/folders")
+    async def folders() -> dict[str, Any]:
+        return {"folders": s.files.folders(), "types": s.files.supported()}
+
+    @app.post("/api/folders", status_code=201)
+    async def add_folder(body: FolderBody) -> dict[str, Any]:
+        try:
+            folder = s.files.add_folder(body.path)
+        except FolderError as exc:
+            raise HTTPException(400, str(exc)) from None
+        s.background(s.files.scan(folder["id"]))
+        return folder
+
+    @app.post("/api/folders/{fid}/scan", status_code=202)
+    async def rescan_folder(fid: str) -> dict[str, Any]:
+        folder = folder_or_404(fid)
+        s.background(s.files.scan(fid))
+        return folder
+
+    @app.delete("/api/folders/{fid}", status_code=204)
+    async def remove_folder(fid: str) -> Response:
+        folder_or_404(fid)
+        s.files.remove_folder(fid)
+        return Response(status_code=204)
+
+    @app.get("/api/folders/{fid}/problems")
+    async def folder_problems(fid: str) -> list[dict[str, Any]]:
+        folder_or_404(fid)
+        return s.files.problems(fid)
+
+    @app.get("/api/passages/{chunk_id}")
+    async def passage(chunk_id: int) -> dict[str, Any]:
+        found = s.files.passage(chunk_id)
+        if found is None:
+            raise HTTPException(404, "That passage is no longer in the index. The file may have changed.")
+        return found
+
+    @app.get("/api/search")
+    async def search(q: Annotated[str, Query(min_length=1, max_length=500)]) -> dict[str, Any]:
+        result = await s.files.search(q)
+        return {
+            "found": result.found,
+            "best": result.best,
+            "hits": [h.source(i + 1) for i, h in enumerate(result.hits)],
+        }
 
     # -- personas ----------------------------------------------------------------------------------
     @app.get("/api/personas")

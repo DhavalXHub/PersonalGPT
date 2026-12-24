@@ -4,20 +4,24 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 
 ## Status
 
-**Phase:** 3 (Forge experiments). Phase 2 exit checks pass; F2 is training.
+**Phase:** 4 (assistant), with Phase 3's Forge runs continuing in the background as section 4D allows. Phase 4's last exit item, the model shortlist measurement, is running.
 
 ### Done
 - Phase 0: machine confirmed (see `docs/BUDGET.md`), versions and licences checked, model options listed; `PLAN.md`, `ARCHITECTURE.md`, `DECISIONS.md`, `BUDGET.md`, `LICENSES.md` and `SECURITY_REVIEW.md` written.
 - Phase 1 (`checkpoint-1`, PR #1): uv environment with PyTorch 2.16.0+cu132 (CUDA and bf16 confirmed), `scripts\env.ps1`, `setup.ps1`, `start.ps1`, `check.ps1`, `push.ps1`, download manifest with hash checks, CI (lint, types, tests, gitleaks, pip-audit, file-size and ignored-folder rules) green on GitHub, network guard, training guard (heat, power, disk) and GPU lock with tests.
 - Phase 2: own BPE tokenizer, GPT model (RoPE, RMSNorm, SwiGLU, GQA, QK-norm, tied embeddings, KV cache, fused attention, GPT-2 switches), training loop with exact resume, sampling, Hugging Face and GGUF export; 68 tests pass. F1 best validation loss 1.4735 vs nanoGPT's 1.4697 (`docs/FORGE.md`).
-- Phase 3 data: TinyStories tokenizer (4,096 tokens) and token files, 543 M training tokens; every validation story decodes exactly.
+- Phase 3 data: TinyStories tokenizer (4,096 tokens) and token files, 543 M training tokens; every validation story decodes exactly. FineWeb-Edu: 2.24 B training and 5.23 M validation tokens, round-trip checked; the raw parquet was deleted afterwards.
+- F2 (`runs/f2-tinystories`): 25.7 M parameters, 9,000 steps, 295 M tokens, 1.47 GPU hours, validation bits per byte 0.441. Its GGUF export gives the same greedy tokens in llama.cpp, with log-probabilities within 3.5e-5.
+- Phase 4 so far (PR #3): engine interface (mock, llama.cpp, Forge), model manager sharing the GPU lock, FastAPI backend locked to 127.0.0.1, chat with conversations, personas, search, export, summarising and approval-gated tools, the web interface with three critique rounds (`docs/DESIGN.md`), 7 Playwright browser tests including axe WCAG 2.2 AA in both themes, design lint, and the evaluation harness (IFEval, GSM8K, tool calls, languages, speed).
 
 ### Running
-- F2 (`runs/f2-tinystories`): 9,000 steps, 295 M tokens, about 1.5 GPU hours.
+- One background queue (`runs/after-f2.log`, then `runs/evals/shortlist.log`, then `runs/f3-queue.log`): F2's bits-per-byte report on the CPU, then the shortlist of five chat models on the GPU (speed and memory gates first, then IFEval, GSM8K, tool calls and languages), then the 18 F3 ablation runs.
+- PR #3 waiting for CI.
 
 ### Next
-- F3 ablations (18 runs, `python -m forge.ablations run`), F4 scaling runs and fit, FineWeb-Edu tokenizer and token files, then F5 in the background.
-- GPU-free meanwhile: engine interface and backend skeleton for Phase 4.
+- When the shortlist finishes: table into `docs/DECISIONS.md`, choose the default and small models, measure flash attention and KV-cache settings on the default, delete the losers' files, and measure time to first token and tokens per second in the app with the network guard on (Phase 4 exit).
+- When F3 finishes: ablation table, layout choice, then F4 scaling runs and fit, then F5.
+- GPU-free meanwhile: Phase 5 groundwork (file parsing in a separate process, chunking, the invented person's files).
 
 ### Blocked
 - Nothing.

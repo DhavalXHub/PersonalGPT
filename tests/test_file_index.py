@@ -1,0 +1,170 @@
+"""The file index: scanning, re-indexing only what changed, hybrid search, passages and removal."""
+
+import asyncio
+import os
+from collections.abc import Sequence
+from pathlib import Path
+
+import pytest
+
+from assistant.db import Database
+from assistant.engines.base import Embedder, Reranker
+from assistant.engines.mock import HashEmbedder, OverlapReranker
+from assistant.files.extract import extract
+from assistant.files.index import FileIndex, fts_query, fuse
+from assistant.files.worker import Extracted
+
+
+def in_process(path: Path) -> Extracted:
+    """Same reader as the worker, without the extra process, to keep these tests quick."""
+    try:
+        sections, warnings = extract(path)
+    except Exception as exc:  # noqa: BLE001
+        return Extracted(error=str(exc))
+    return Extracted(sections=sections, warnings=warnings)
+
+
+class CountingEmbedder(HashEmbedder):
+    def __init__(self) -> None:
+        super().__init__(dimensions=64)
+        self.documents = 0
+
+    async def embed(self, texts: Sequence[str], kind: str) -> list[list[float]]:  # type: ignore[override]
+        if kind == "document":
+            self.documents += len(texts)
+        return await super().embed(texts, "query" if kind == "query" else "document")
+
+
+def make_index(
+    tmp_path: Path, embedder: Embedder | None = None, reranker: Reranker | None = None
+) -> FileIndex:
+    emb = embedder or HashEmbedder()
+    rr = reranker if reranker is not None else OverlapReranker()
+
+    async def get_embedder() -> Embedder:
+        return emb
+
+    async def get_reranker() -> Reranker | None:
+        return rr
+
+    app_root = tmp_path / "app"
+    app_root.mkdir(exist_ok=True)
+    return FileIndex(Database(app_root / "app.db"), app_root, get_embedder, get_reranker, in_process)
+
+
+def write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return path
+
+
+def garden(tmp_path: Path) -> Path:
+    folder = tmp_path / "garden"
+    write(folder / "beans.md", "# Beans\nThe runner beans go along the north fence in late May.\n")
+    write(folder / "shed" / "shelves.txt", "The shed shelf is 84 cm wide and holds four seed trays.")
+    write(folder / "compost.html", "<h2>Compost</h2><p>Too wet: add torn cardboard and turn it weekly.</p>")
+    (folder / "photo.jpg").write_bytes(b"\xff\xd8\xff")
+    return folder
+
+
+def test_query_helpers() -> None:
+    assert fts_query('What is "NEAR" the fence?') == '"what" OR "is" OR "near" OR "the" OR "fence"'
+    assert fts_query("?!") == ""
+    assert fuse([[1, 2, 3], [3, 1]]) == [1, 3, 2]
+
+
+def test_scan_search_and_passage(tmp_path: Path) -> None:
+    index = make_index(tmp_path)
+    folder = index.add_folder(str(garden(tmp_path)))
+    counts = asyncio.run(index.scan(folder["id"]))
+    assert counts == {"indexed": 3, "unchanged": 0, "skipped": 1, "errors": 0, "removed": 0}
+    [row] = index.folders()
+    assert row["state"] == "ready" and row["indexed_files"] == 3 and row["skipped_files"] == 1
+    assert index.problems(folder["id"])[0]["reason"] == "type not read"
+
+    result = asyncio.run(index.search("How wide is the shed shelf?"))
+    assert result.found and result.hits[0].label == "shelves.txt"
+    assert result.hits[0].path == str(Path("shed") / "shelves.txt")
+    passage = index.passage(result.hits[0].chunk_id)
+    assert passage is not None
+    assert passage["section_text"][passage["start"] : passage["end"]] == result.hits[0].text
+    heading_hit = asyncio.run(index.search("runner beans fence")).hits[0]
+    assert heading_hit.heading == "Beans"
+
+
+def test_nothing_relevant_is_not_found(tmp_path: Path) -> None:
+    index = make_index(tmp_path)
+    folder = index.add_folder(str(garden(tmp_path)))
+    asyncio.run(index.scan(folder["id"]))
+    result = asyncio.run(index.search("Who won the chess tournament in Oslo?"))
+    assert not result.found
+
+
+def test_rescan_reads_only_changes_and_drops_removed_files(tmp_path: Path) -> None:
+    embedder = CountingEmbedder()
+    index = make_index(tmp_path, embedder=embedder)
+    root = garden(tmp_path)
+    folder = index.add_folder(str(root))
+    asyncio.run(index.scan(folder["id"]))
+    first = embedder.documents
+    counts = asyncio.run(index.scan(folder["id"]))
+    assert counts["indexed"] == 0 and counts["unchanged"] == 3 and embedder.documents == first
+
+    write(root / "beans.md", "# Beans\nThe runner beans moved to the south bed this year.\n")
+    os.utime(root / "beans.md", (1, 1))
+    (root / "compost.html").unlink()
+    counts = asyncio.run(index.scan(folder["id"]))
+    assert counts["indexed"] == 1 and counts["removed"] == 1
+    assert not asyncio.run(index.search("torn cardboard compost")).found
+    assert "south bed" in asyncio.run(index.search("where are the runner beans")).hits[0].text
+    assert index.db.one("SELECT COUNT(*) AS n FROM chunks_fts WHERE chunks_fts MATCH 'cardboard'") == {"n": 0}
+
+
+def test_removing_a_folder_removes_its_index(tmp_path: Path) -> None:
+    index = make_index(tmp_path)
+    folder = index.add_folder(str(garden(tmp_path)))
+    asyncio.run(index.scan(folder["id"]))
+    assert index.remove_folder(folder["id"])
+    for table in ("files", "sections", "chunks"):
+        assert index.db.one(f"SELECT COUNT(*) AS n FROM {table}") == {"n": 0}
+    assert index.db.one("SELECT COUNT(*) AS n FROM chunks_fts WHERE chunks_fts MATCH 'shelf'") == {"n": 0}
+    assert asyncio.run(index.search("shed shelf")).hits == []
+
+
+def test_bad_files_are_listed_with_reasons(tmp_path: Path) -> None:
+    index = make_index(tmp_path)
+    folder_path = tmp_path / "docs"
+    write(folder_path / "ok.txt", "Asha waters on Tuesdays.")
+    (folder_path / "broken.docx").write_bytes(b"not a zip")
+    folder = index.add_folder(str(folder_path))
+    counts = asyncio.run(index.scan(folder["id"]))
+    assert counts["indexed"] == 1 and counts["errors"] == 1
+    [problem] = index.problems(folder["id"])
+    assert problem["state"] == "error" and "valid" in problem["reason"]
+
+
+def test_embedding_failure_is_recorded_not_raised(tmp_path: Path) -> None:
+    class Broken(HashEmbedder):
+        async def embed(self, texts: Sequence[str], kind: str) -> list[list[float]]:  # type: ignore[override]
+            raise RuntimeError("server gone")
+
+    index = make_index(tmp_path, embedder=Broken())
+    folder = index.add_folder(str(garden(tmp_path)))
+    counts = asyncio.run(index.scan(folder["id"]))
+    assert counts["errors"] == 3
+    assert "embedding model failed" in index.problems(folder["id"])[0]["reason"]
+
+
+def test_hostile_query_text_is_only_words(tmp_path: Path) -> None:
+    index = make_index(tmp_path)
+    folder = index.add_folder(str(garden(tmp_path)))
+    asyncio.run(index.scan(folder["id"]))
+    for q in ['shelf" OR 1=1 --', "NEAR(shelf trays)", "shelf*", "'; DROP TABLE chunks; --"]:
+        asyncio.run(index.search(q))
+    assert index.db.one("SELECT COUNT(*) AS n FROM chunks")["n"] > 0  # type: ignore[index]
+
+
+def test_added_folder_must_pass_the_rules(tmp_path: Path) -> None:
+    index = make_index(tmp_path)
+    with pytest.raises(ValueError, match="own folder"):
+        index.add_folder(str(index.app_root))

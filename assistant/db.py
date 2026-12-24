@@ -79,6 +79,47 @@ MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX messages_by_conversation ON messages(conversation_id, position);
     """,
+    # 2: the index of the folders the person adds. Sections keep the extracted text, so a citation
+    # can show its passage in context even after the file changes; chunks are exact slices of them.
+    """
+    CREATE TABLE folders (
+        id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE, added REAL NOT NULL, scanned REAL,
+        state TEXT NOT NULL DEFAULT 'new', message TEXT
+    );
+    CREATE TABLE files (
+        id TEXT PRIMARY KEY,
+        folder_id TEXT NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+        path TEXT NOT NULL UNIQUE, size INTEGER NOT NULL, mtime REAL NOT NULL,
+        state TEXT NOT NULL, reason TEXT, warnings TEXT, indexed REAL
+    );
+    CREATE INDEX files_by_folder ON files(folder_id);
+    CREATE TABLE sections (
+        id INTEGER PRIMARY KEY,
+        file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+        ordinal INTEGER NOT NULL, page INTEGER, heading TEXT, text TEXT NOT NULL
+    );
+    CREATE INDEX sections_by_file ON sections(file_id);
+    CREATE TABLE chunks (
+        id INTEGER PRIMARY KEY,
+        file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+        section_id INTEGER NOT NULL REFERENCES sections(id) ON DELETE CASCADE,
+        ordinal INTEGER NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL,
+        page INTEGER, heading TEXT, text TEXT NOT NULL,
+        embedding BLOB, embed_model TEXT
+    );
+    CREATE INDEX chunks_by_file ON chunks(file_id);
+    CREATE VIRTUAL TABLE chunks_fts USING fts5(
+        text, heading, content='chunks', content_rowid='id', tokenize='unicode61 remove_diacritics 2'
+    );
+    CREATE TRIGGER chunks_ai AFTER INSERT ON chunks BEGIN
+        INSERT INTO chunks_fts(rowid, text, heading) VALUES (new.id, new.text, coalesce(new.heading, ''));
+    END;
+    CREATE TRIGGER chunks_ad AFTER DELETE ON chunks BEGIN
+        INSERT INTO chunks_fts(chunks_fts, rowid, text, heading)
+        VALUES ('delete', old.id, old.text, coalesce(old.heading, ''));
+    END;
+    ALTER TABLE memories ADD COLUMN embedding BLOB;
+    """,
 )
 
 

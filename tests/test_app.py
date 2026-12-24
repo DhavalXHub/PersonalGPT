@@ -53,6 +53,10 @@ def world() -> World:
 
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
+    return app_settings(tmp_path)
+
+
+def app_settings(tmp_path: Path) -> Settings:
     for model_id in ("qwen3.5-4b", "qwen3.5-0.8b"):
         path = entry(model_id).path(tmp_path / "models")
         path.parent.mkdir(parents=True, exist_ok=True)

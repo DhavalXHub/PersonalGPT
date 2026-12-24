@@ -154,10 +154,44 @@ _UNITS: dict[str, tuple[str, float]] = {
     "hectare": ("area", 10000.0),
 }  # fmt: skip
 _TEMPS = {"c", "f", "k"}
+# Names models and people write for the codes above. "ton" is left out: it means different masses.
+_NAMES: dict[str, tuple[str, ...]] = {
+    "mm": ("millimetre", "millimeter"), "cm": ("centimetre", "centimeter"), "m": ("metre", "meter"),
+    "km": ("kilometre", "kilometer", "kms"), "in": ("inch", "inches"), "ft": ("foot", "feet"),
+    "yd": ("yard",), "mi": ("mile",), "mg": ("milligram",), "g": ("gram",),
+    "kg": ("kilogram", "kilo", "kgs"), "t": ("tonne", "metric ton"), "oz": ("ounce",),
+    "lb": ("pound", "lbs"), "ml": ("millilitre", "milliliter"), "l": ("litre", "liter"),
+    "tsp": ("teaspoon",), "tbsp": ("tablespoon",), "cup": ("cup",), "gal": ("gallon",),
+    "s": ("second", "sec"), "min": ("minute", "mins"), "h": ("hour", "hr", "hrs"), "day": ("day",),
+    "week": ("week",), "b": ("byte",), "kb": ("kilobyte",), "mb": ("megabyte",), "gb": ("gigabyte",),
+    "tb": ("terabyte",), "kib": ("kibibyte",), "mib": ("mebibyte",), "gib": ("gibibyte",),
+    "m/s": ("metre per second", "meter per second", "metres per second", "meters per second", "mps"),
+    "km/h": ("kph", "kmh", "kmph", "kilometre per hour", "kilometer per hour", "kilometres per hour",
+             "kilometers per hour"),
+    "mph": ("mile per hour", "miles per hour"),
+    "m2": ("m²", "sq m", "square metre", "square meter"), "km2": ("km²", "sq km", "square kilometre",
+    "square kilometer"), "ft2": ("ft²", "sq ft", "square foot", "square feet"), "acre": ("acre",),
+    "hectare": ("ha", "hectare"), "c": ("celsius", "centigrade"), "f": ("fahrenheit",), "k": ("kelvin",),
+}  # fmt: skip
+_ALIASES: dict[str, str] = {}
+for _code, _names in _NAMES.items():
+    for _name in _names:
+        _ALIASES[_name] = _code
+        if not _name.endswith(("s", "feet", "inches", "²")) and " per " not in _name:
+            _ALIASES[_name + "s"] = _code  # plurals: miles, litres, acres
+
+
+def unit_code(unit: str) -> str:
+    """The unit's code from a code or a name: "Miles" -> "mi", "degrees Fahrenheit" -> "f"."""
+    text = " ".join(unit.strip().lower().replace("°", " ").split())
+    text = text.removeprefix("degrees ").removeprefix("degree ").strip()
+    if text in _UNITS or text in _TEMPS:
+        return text
+    return _ALIASES.get(text, text)
 
 
 def convert(value: float, source: str, target: str) -> float:
-    a, b = source.strip().lower(), target.strip().lower()
+    a, b = unit_code(source), unit_code(target)
     if a in _TEMPS and b in _TEMPS:
         kelvin = {"c": value + 273.15, "f": (value - 32) * 5 / 9 + 273.15, "k": value}[a]
         return {"c": kelvin - 273.15, "f": (kelvin - 273.15) * 9 / 5 + 32, "k": kelvin}[b]
@@ -170,6 +204,7 @@ def convert(value: float, source: str, target: str) -> float:
 
 
 # -- the registry ----------------------------------------------------------------------------------
+UNIT_HELP = "A unit code or name, for example km, mi, kg, lb, l, cup, acre, hectare, c or f"
 TOOL_GUIDE = (
     "Tools: use the calculator for any arithmetic beyond the trivial, convert_units for unit "
     "conversions and date_time for the current date or time; never work these out in your head. "
@@ -306,13 +341,12 @@ class ToolBox:
                 ToolSpec(
                     "convert_units",
                     "Convert a value between units of length, mass, volume, time, data, speed, area "
-                    "or temperature "
-                    "(c, f, k).",
+                    "or temperature.",
                     _schema(
                         {
                             "value": {"type": "number"},
-                            "from_unit": {"type": "string", "maxLength": 16},
-                            "to_unit": {"type": "string", "maxLength": 16},
+                            "from_unit": {"type": "string", "maxLength": 32, "description": UNIT_HELP},
+                            "to_unit": {"type": "string", "maxLength": 32, "description": UNIT_HELP},
                         },
                         ["value", "from_unit", "to_unit"],
                     ),

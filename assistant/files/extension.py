@@ -1,0 +1,162 @@
+"""Files in chat: "My files" mode with citations, and the search_files and read_file tools.
+
+In "My files" mode the question is searched first. If nothing relevant is found, the answer says so
+without asking the model, so it cannot fill the gap from general knowledge. Otherwise the passages
+go into the prompt as numbered, tagged data, and the model is asked to cite them as [n].
+"""
+
+from pathlib import Path
+from typing import Any
+
+from assistant.chat import ToolOutcome, TurnContext, wrap_data
+from assistant.engines.base import ToolCall, ToolSpec
+from assistant.files.index import FileIndex, Hit
+from assistant.files.paths import inside
+from assistant.files.worker import extract_isolated
+from assistant.tools import ToolInputError, check_args
+
+READ_LIMIT = 12_000  # characters of one file the model may read at once
+NOT_FOUND = (
+    "Not in your files. I searched the folders you added and found nothing that answers this. "
+    "Turn off My files for a general answer, or add the folder that holds it."
+)
+NO_FOLDERS = "You have not added any folders yet. Add one on the Files page, then ask again."
+CITE_NOTE = (
+    "Answer the question using only the numbered <document> passages in the user's message. "
+    "After each sentence that uses a passage, add its number in square brackets, like [2]. "
+    "If the passages do not answer the question, reply exactly: Not in your files. "
+    "Do not add facts from general knowledge."
+)
+TOOLS_NOTE = (
+    "search_files searches the folders the user added and returns numbered passages; cite them as [n]. "
+    "read_file reads one file from those folders by the path a search returned."
+)
+
+SEARCH_SPEC = ToolSpec(
+    "search_files",
+    "Search the user's added folders for passages relevant to a query.",
+    {
+        "type": "object",
+        "properties": {"query": {"type": "string", "description": "What to look for", "maxLength": 500}},
+        "required": ["query"],
+    },
+)
+READ_SPEC = ToolSpec(
+    "read_file",
+    "Read the text of one file from the user's added folders.",
+    {
+        "type": "object",
+        "properties": {
+            "path": {
+                "type": "string",
+                "description": "The file's path as search_files gave it",
+                "maxLength": 1000,
+            }
+        },
+        "required": ["path"],
+    },
+)
+
+
+def location(hit: Hit) -> str:
+    parts = [f"page {hit.page}" if hit.page else "", hit.heading or ""]
+    return ", ".join(p for p in parts if p)
+
+
+class FilesExtension:
+    def __init__(self, index: FileIndex) -> None:
+        self.index = index
+
+    def _sources(self, ctx: TurnContext) -> list[dict[str, Any]]:
+        return ctx.meta.setdefault("sources", [])
+
+    def _documents(self, ctx: TurnContext, hits: list[Hit]) -> tuple[str, list[dict[str, Any]]]:
+        sources = self._sources(ctx)
+        added: list[dict[str, Any]] = []
+        blocks: list[str] = []
+        for hit in hits:
+            n = len(sources) + 1
+            source = hit.source(n)
+            sources.append(source)
+            added.append(source)
+            attrs = {"n": str(n), "file": hit.path}
+            if location(hit):
+                attrs["location"] = location(hit)
+            blocks.append(wrap_data("document", hit.text, **attrs))
+        return "\n\n".join(blocks), added
+
+    async def prepare(self, ctx: TurnContext) -> None:
+        has_folders = bool(self.index.folders())
+        if has_folders:
+            ctx.tools += [SEARCH_SPEC, READ_SPEC]
+            ctx.system_notes.append(TOOLS_NOTE)
+        if ctx.options.mode != "files":
+            return
+        if not has_folders:
+            ctx.answer_override = NO_FOLDERS
+            ctx.meta["not_in_files"] = True
+            return
+        result = await self.index.search(ctx.user_text)
+        ctx.meta["retrieval"] = {"best": result.best, "found": result.found}
+        if not result.found:
+            ctx.answer_override = NOT_FOUND
+            ctx.meta["not_in_files"] = True
+            ctx.events.append({"type": "sources", "sources": []})
+            return
+        block, sources = self._documents(ctx, result.hits)
+        ctx.data_blocks.append(block)
+        ctx.system_notes.append(CITE_NOTE)
+        ctx.events.append({"type": "sources", "sources": sources})
+
+    async def run_tool(self, call: ToolCall, ctx: TurnContext) -> ToolOutcome | None:
+        if call.name not in ("search_files", "read_file"):
+            return None
+        try:
+            if call.name == "search_files":
+                args = check_args(SEARCH_SPEC.parameters, call.arguments)
+                return await self._search(args["query"], ctx)
+            args = check_args(READ_SPEC.parameters, call.arguments)
+            return await self._read(args["path"])
+        except ToolInputError as exc:
+            return ToolOutcome(
+                f"Error: {exc}", {"type": "tool", "name": call.name, "status": "error", "error": str(exc)}
+            )
+
+    async def _search(self, query: str, ctx: TurnContext) -> ToolOutcome:
+        result = await self.index.search(query, top=5)
+        if not result.found:
+            event = {"type": "tool", "name": "search_files", "status": "ok", "arguments": {"query": query},
+                     "result": "Nothing relevant found"}  # fmt: skip
+            return ToolOutcome("No relevant passages were found in the user's files.", event)
+        block, sources = self._documents(ctx, result.hits)
+        event = {"type": "tool", "name": "search_files", "status": "ok", "arguments": {"query": query},
+                 "result": f"Found {len(sources)} passages"}  # fmt: skip
+        return ToolOutcome(block, event, extra_events=({"type": "sources", "sources": self._sources(ctx)},))
+
+    def _resolve(self, raw: str) -> Path | None:
+        """The file, if it lies inside an added folder (links and junctions resolved)."""
+        for folder in self.index.folders():
+            root = Path(folder["path"])
+            candidate = Path(raw)
+            found = inside(root, candidate if candidate.is_absolute() else root / candidate)
+            if found is not None:
+                return found
+        return None
+
+    async def _read(self, raw: str) -> ToolOutcome:
+        import asyncio
+
+        path = self._resolve(raw)
+        if path is None:
+            raise ToolInputError("that file is not in a folder the user added")
+        result = await asyncio.to_thread(extract_isolated, path)
+        if result.error is not None:
+            raise ToolInputError(f"the file could not be read: {result.error}")
+        text = "\n\n".join(s.text for s in result.sections)
+        note = ""
+        if len(text) > READ_LIMIT:
+            text = text[:READ_LIMIT]
+            note = f" (only the first {READ_LIMIT:,} characters; use search_files for the rest)"
+        event = {"type": "tool", "name": "read_file", "status": "ok", "arguments": {"path": raw},
+                 "result": f"Read {path.name}{note}"}  # fmt: skip
+        return ToolOutcome(wrap_data("file", text, path=raw) + note, event)

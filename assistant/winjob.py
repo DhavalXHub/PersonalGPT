@@ -11,6 +11,7 @@ from ctypes import wintypes
 
 _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
 _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+_JOB_OBJECT_LIMIT_PROCESS_MEMORY = 0x0100
 _PROCESS_SET_QUOTA = 0x0100
 _PROCESS_TERMINATE = 0x0001
 
@@ -48,9 +49,10 @@ class _ExtendedLimits(ctypes.Structure):
 
 
 class KillOnCloseJob:
-    """One job per backend process; assign every child server to it."""
+    """One job per backend process; assign every child server to it. With `memory_limit_bytes`,
+    Windows also refuses any allocation that would take a process in the job past that size."""
 
-    def __init__(self) -> None:
+    def __init__(self, memory_limit_bytes: int | None = None) -> None:
         self._handle: int | None = None
         if sys.platform != "win32":
             return
@@ -61,6 +63,9 @@ class KillOnCloseJob:
             raise ctypes.WinError(ctypes.get_last_error())
         info = _ExtendedLimits()
         info.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if memory_limit_bytes is not None:
+            info.BasicLimitInformation.LimitFlags |= _JOB_OBJECT_LIMIT_PROCESS_MEMORY
+            info.ProcessMemoryLimit = memory_limit_bytes
         ok = kernel32.SetInformationJobObject(
             wintypes.HANDLE(handle),
             _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
@@ -85,6 +90,12 @@ class KillOnCloseJob:
                 raise ctypes.WinError(ctypes.get_last_error())
         finally:
             k.CloseHandle(wintypes.HANDLE(ph))
+
+    def close(self) -> None:
+        """Close the job; any process still in it is ended."""
+        if self._handle is not None:
+            self._kernel32.CloseHandle(wintypes.HANDLE(self._handle))
+            self._handle = None
 
 
 _job: KillOnCloseJob | None = None

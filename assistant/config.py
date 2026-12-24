@@ -30,6 +30,11 @@ class Settings:
         return self.root / "runs"
 
     @property
+    def demo_files(self) -> Path:
+        """Invented files indexed by default so search can be tried at once (section 6D)."""
+        return self.root / "evals" / "person" / "files"
+
+    @property
     def web_dist(self) -> Path:
         return self.root / "web" / "dist"
 

@@ -65,6 +65,26 @@ def test_unit_conversion() -> None:
         convert(1, "kg", "km")
     with pytest.raises(ToolInputError, match="unknown unit"):
         convert(1, "furlong", "m")
+    with pytest.raises(ToolInputError, match="unknown unit 'ton'"):
+        convert(1, "ton", "kg")  # ambiguous (short, long or metric), so refused rather than guessed
+
+
+@pytest.mark.parametrize(
+    ("value", "source", "target", "expected"),
+    [
+        (75, "miles", "kilometres", 120.7008),
+        (12, "pounds", "kilograms", 5.44310844),
+        (12, "degrees Fahrenheit", "Celsius", -11.1111111),
+        (3, "litres", "cups", 12.6802585),
+        (100, "acres", "hectares", 40.4685642),
+        (2.5, "hours", "minutes", 150),
+        (10, "square feet", "m²", 0.9290304),
+        (100, "km/h", "miles per hour", 62.1371192),
+        (1, "°C", "K", 274.15),
+    ],
+)
+def test_units_by_name(value: float, source: str, target: str, expected: float) -> None:
+    assert convert(value, source, target) == pytest.approx(expected)
 
 
 @given(st.floats(-1e6, 1e6, allow_nan=False), st.sampled_from(["m", "ft", "km", "in", "mi"]))

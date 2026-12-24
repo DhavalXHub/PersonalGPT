@@ -69,6 +69,19 @@ Order that keeps the peak down: delete FineWeb parquet after tokenizing; delete 
 | Retrieval, judge, speech, style tuning, Forge evals | 4 h | |
 | **Fine-tuning, generation, evaluation total** | **≤ 12 h of 20** | |
 
+## GPU hours used
+
+From `runs/gpu_ledger.jsonl` (one line per finished or paused job; GPU seconds counted by the job).
+
+| Job | Stage | GPU hours | Running total, pre-training |
+|---|---|---|---|
+| f1-throughput-test | F1 | 0.006 | 0.006 |
+| f1-shakespeare-char | F1 | 0.146 | 0.152 |
+| f2-throughput-test | F2 | 0.024 | 0.177 |
+| f2-tinystories | F2 | 1.468 | 1.645 of 48 |
+
+Evaluation jobs (the model shortlist and later) are added here as they finish.
+
 ## Downloads (listed before downloading)
 
 | File | Size | Source | SHA-256 published |

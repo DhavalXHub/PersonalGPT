@@ -9,6 +9,7 @@ system prompt declares to be data (section 13: instructions inside them change n
 
 import asyncio
 import contextlib
+import dataclasses
 import json
 import time
 from collections.abc import AsyncIterator, Sequence
@@ -55,7 +56,7 @@ class TurnOptions:
     model_id: str | None = None
     images: tuple[bytes, ...] = ()
     max_tokens: int = 1024
-    mode: str = "chat"  # "chat" or "files"
+    mode: str | None = None  # "chat" or "files"; None follows the conversation's setting
 
 
 @dataclass
@@ -76,6 +77,7 @@ class ToolOutcome:
     content: str  # what the model sees, wrapped as data
     event: dict[str, Any]  # what the browser sees
     stop_turn: bool = False  # the action waits for approval: end the turn after this
+    extra_events: tuple[dict[str, Any], ...] = ()  # e.g. the sources a file search found
 
 
 class Extension(Protocol):
@@ -84,9 +86,20 @@ class Extension(Protocol):
     async def run_tool(self, call: ToolCall, ctx: TurnContext) -> ToolOutcome | None: ...
 
 
+DATA_TAGS = ("document", "file", "memory", "tool_result")
+
+
 def wrap_data(tag: str, text: str, **attrs: str) -> str:
-    attributes = "".join(f' {k}="{v}"' for k, v in attrs.items())
+    """Put data inside a tag the model is told never to obey. Text that tries to close the tag (or
+    open another data tag) is defused, so a document cannot step outside its own wrapper."""
+    for name in DATA_TAGS:
+        text = text.replace(f"</{name}", f"&lt;/{name}").replace(f"<{name}", f"&lt;{name}")
+    attributes = "".join(f' {k}="{_attr(v)}"' for k, v in attrs.items())
     return f"<{tag}{attributes}>\n{text}\n</{tag}>"
+
+
+def _attr(value: str) -> str:
+    return " ".join(value.replace('"', "'").replace("<", "(").replace(">", ")").split())
 
 
 class ChatService:
@@ -149,6 +162,8 @@ class ChatService:
         if conv is None:
             yield {"type": "error", "message": "This conversation no longer exists."}
             return
+        if opts.mode is None:
+            opts = dataclasses.replace(opts, mode=conv.get("mode") or "chat")
         stop = self._stops[cid] = asyncio.Event()
         started = time.monotonic()
         try:
@@ -212,6 +227,8 @@ class ChatService:
                     outcome = await self._run_tool(call, ctx)
                     ctx.meta.setdefault("tools", []).append(_tool_record(outcome.event))
                     yield outcome.event
+                    for extra in outcome.extra_events:
+                        yield extra
                     result = wrap_data("tool_result", outcome.content, name=call.name)
                     history.append(Message("tool", result, tool_call_id=call.id))
                     halt = halt or outcome.stop_turn
@@ -229,6 +246,8 @@ class ChatService:
                 "device": engine.info.device,
             }
             meta |= {"stats": state.stats, "stopped": state.stopped}
+            if opts.mode == "files" and state.answer.strip().lower().startswith("not in your files"):
+                meta["not_in_files"] = True
             if state.answer or state.thinking or state.stopped:
                 message_id = self.conversations.add_message(
                     cid, "assistant", state.answer, thinking=state.thinking, meta=meta

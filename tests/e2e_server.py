@@ -22,7 +22,7 @@ from assistant.app import Services, build_services, create_app
 from assistant.catalog import entry
 from assistant.config import ROOT, Settings
 from assistant.engines.base import Engine, Message, ToolCall, ToolSpec
-from assistant.engines.mock import MockEngine, MockReply
+from assistant.engines.mock import HashEmbedder, MockEngine, MockReply, OverlapReranker
 from assistant.models import ModelManager
 from forge.gpulock import GpuLock
 
@@ -33,6 +33,10 @@ class DemoSettings(Settings):
     @property
     def web_dist(self) -> Path:
         return ROOT / "web" / "dist"
+
+    @property
+    def demo_files(self) -> Path:
+        return ROOT / "evals" / "person" / "files"
 
 
 BEANS = (
@@ -150,7 +154,13 @@ def main() -> None:
         (tmp / "runs").mkdir()
         settings = DemoSettings(root=tmp, port=args.port, personal_dir=tmp / "personal")
         demo = Demo()
-        manager = ModelManager(settings, factory=demo.factory, lock=GpuLock(settings.runs))
+        manager = ModelManager(
+            settings,
+            factory=demo.factory,
+            lock=GpuLock(settings.runs),
+            embedder=HashEmbedder(),
+            reranker=OverlapReranker(),
+        )
         services = build_services(settings, models=manager)
         seed(services)
         app = create_app(services)

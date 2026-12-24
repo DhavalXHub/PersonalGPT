@@ -57,6 +57,7 @@ class ServerSpec:
     flash_attention: bool = True
     kv_type: Literal["f16", "q8_0"] = "q8_0"
     mode: Literal["chat", "embedding", "rerank"] = "chat"
+    pooling: Literal["last", "mean", "cls"] = "last"  # for embedding models
     threads: int = 6
     cpu_moe: bool = False
     extra: tuple[str, ...] = ()
@@ -80,9 +81,12 @@ class ServerSpec:
         if self.cpu_moe:
             a += ["--cpu-moe"]
         if self.mode == "embedding":
-            a += ["--embedding", "--pooling", "last"]
+            a += ["--embedding", "--pooling", self.pooling]
         elif self.mode == "rerank":
             a += ["--rerank"]
+        if self.mode != "chat":
+            # Each passage must fit in one physical batch to be embedded or scored.
+            a += ["-b", "4096", "-ub", "4096"]
         return a + list(self.extra)
 
 
@@ -298,19 +302,17 @@ class LlamaCppEngine:
         await self.server.stop()
 
 
-QUERY_INSTRUCTION = (
-    "Instruct: Given a question, retrieve passages from personal documents that answer it\nQuery: "
-)
-
-
 @dataclass
 class LlamaCppEmbedder:
     server: LlamaServer
     dimensions: int
-    query_prefix: str = QUERY_INSTRUCTION
+    model_id: str = ""
+    query_prefix: str = ""
+    document_prefix: str = ""
 
     async def embed(self, texts: Sequence[str], kind: Literal["query", "document"]) -> list[list[float]]:
-        inputs = [self.query_prefix + t if kind == "query" else t for t in texts]
+        prefix = self.query_prefix if kind == "query" else self.document_prefix
+        inputs = [prefix + t for t in texts]
         async with httpx.AsyncClient(base_url=self.server.url, headers=self.server.headers, timeout=120) as c:
             r = await c.post("/v1/embeddings", json={"input": inputs, "encoding_format": "float"})
             r.raise_for_status()
@@ -321,6 +323,7 @@ class LlamaCppEmbedder:
 @dataclass
 class LlamaCppReranker:
     server: LlamaServer
+    model_id: str = ""
 
     async def rerank(self, query: str, passages: Sequence[str]) -> list[float]:
         if not passages:

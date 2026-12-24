@@ -9,6 +9,7 @@ The GPU is shared with Forge training through the same lock file (`forge.gpulock
 
 import asyncio
 import contextlib
+import dataclasses
 import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -17,13 +18,16 @@ from typing import Any, Literal
 
 from assistant.catalog import CATALOG, ModelEntry, entry
 from assistant.config import Settings
-from assistant.engines.base import Engine
+from assistant.engines.base import Embedder, Engine, Reranker
 from forge.gpulock import GpuLock
 
 Device = Literal["gpu", "cpu"]
 EngineFactory = Callable[[str, Device], Awaitable[Engine]]
 SMALL_MODEL = "qwen3.5-0.8b"
 DEFAULT_MODEL = "qwen3.5-4b"
+EMBED_MODEL = "qwen3-embedding-0.6b"
+RERANK_MODEL = "qwen3-reranker-0.6b"
+RETRIEVAL_CONTEXT = 4096
 
 
 @dataclass(frozen=True)
@@ -49,13 +53,24 @@ def forge_runs(runs: Path) -> list[dict[str, Any]]:
 
 class ModelManager:
     def __init__(
-        self, settings: Settings, factory: EngineFactory | None = None, lock: GpuLock | None = None
+        self,
+        settings: Settings,
+        factory: EngineFactory | None = None,
+        lock: GpuLock | None = None,
+        embedder: Embedder | None = None,
+        reranker: Reranker | None = None,
     ) -> None:
         self.settings = settings
         self.factory = factory or self._default_factory
         self.lock = lock or GpuLock(settings.runs)
         self._engines: dict[tuple[str, Device], Engine] = {}
         self._loading = asyncio.Lock()
+        # Retrieval models run on the CPU, so they never compete with chat or training for VRAM.
+        self._retrieval: dict[str, Any] = {}
+        self._retrieval_lock = asyncio.Lock()
+        self.embed_model = EMBED_MODEL
+        self.rerank_model: str | None = RERANK_MODEL
+        self._fixed_embedder, self._fixed_reranker = embedder, reranker  # tests and the demo
 
     # -- what exists -------------------------------------------------------------------------------
     def list_models(self) -> list[dict[str, Any]]:
@@ -81,7 +96,9 @@ class ModelManager:
         return out
 
     def loaded(self) -> list[dict[str, str]]:
-        return [{"id": mid, "device": dev} for (mid, dev) in self._engines]
+        return [{"id": mid, "device": dev} for (mid, dev) in self._engines] + [
+            {"id": mid, "device": "cpu"} for mid in self._retrieval
+        ]
 
     # -- the GPU -----------------------------------------------------------------------------------
     def _we_hold_gpu(self) -> bool:
@@ -155,11 +172,50 @@ class ModelManager:
             if dev == "gpu" and mid != keep:
                 await self._engines.pop((mid, dev)).close()
 
+    async def embedder(self) -> Embedder:
+        if self._fixed_embedder is not None:
+            return self._fixed_embedder
+        return await self._retrieval_server(self.embed_model, "embedding")
+
+    async def reranker(self) -> Reranker | None:
+        if self._fixed_embedder is not None:
+            return self._fixed_reranker
+        if self.rerank_model is None or not entry(self.rerank_model).available(self.settings.models):
+            return None
+        return await self._retrieval_server(self.rerank_model, "rerank")
+
+    async def _retrieval_server(self, model_id: str, mode: Literal["embedding", "rerank"]) -> Any:
+        from assistant.engines.llamacpp import LlamaCppEmbedder, LlamaCppReranker, LlamaServer
+
+        async with self._retrieval_lock:
+            if model_id in self._retrieval:
+                return self._retrieval[model_id]
+            e = entry(model_id)
+            if not e.available(self.settings.models):
+                raise ModelUnavailableError(
+                    f"{e.label} is not downloaded. Run scripts\\setup.ps1 to fetch it."
+                )
+            spec = dataclasses.replace(
+                self.server_spec(e, "cpu", RETRIEVAL_CONTEXT), mode=mode, pooling=e.pooling
+            )
+            server = LlamaServer(spec)
+            await server.start()
+            if mode == "embedding":
+                found: Any = LlamaCppEmbedder(server, e.dimensions, e.id, e.query_prefix, e.document_prefix)
+            else:
+                found = LlamaCppReranker(server, e.id)
+            self._retrieval[model_id] = found
+            return found
+
     async def unload(self, device: Device | None = None) -> None:
         for key in list(self._engines):
             if device is None or key[1] == device:
                 with contextlib.suppress(Exception):
                     await self._engines.pop(key).close()
+        if device in (None, "cpu"):
+            for mid in list(self._retrieval):
+                with contextlib.suppress(Exception):
+                    await self._retrieval.pop(mid).server.stop()
         if device in (None, "gpu") and not any(dev == "gpu" for _, dev in self._engines):
             self.lock.release()
 

@@ -18,6 +18,7 @@ dependencies = [
   "gguf>=0.19",
   "regex>=2026.1",
   "tzdata>=2025.2",
+  "defusedxml>=0.7.1",
 ]
 
 [dependency-groups]

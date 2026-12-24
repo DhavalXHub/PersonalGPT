@@ -76,6 +76,7 @@ clock × SM clock. Model FLOPs per token are 6·N + 12·L·d·T (training, atten
 | Run | Stage | Data | Tokens | Best val loss | Val bits per byte | GPU hours | Training FLOPs |
 |---|---|---|---|---|---|---|---|
 | f1-shakespeare-char | F1 | Tiny Shakespeare, characters | 81,920,000 | 1.4735 (step 2,250) | 2.126 at best, 2.479 at the end | 0.146 | 5.81 × 10¹⁵ |
+| f2-tinystories | F2 | TinyStories, own BPE (4,096) | 294,912,000 | 1.2375 (step 9,000, the last) | 0.4401 on the whole validation file | 1.468 | 5.29 × 10¹⁶ |
 
 ### F1: Tiny Shakespeare, character level
 
@@ -115,6 +116,48 @@ dear man; though the hasty man so thou art,
 With thou then these all the villain deaths of fear.
 ```
 
+### F2: TinyStories, own BPE tokenizer
+
+Goal: a small model that writes coherent short stories. Config `forge/configs/f2_tinystories.json`:
+25,698,816 parameters (23,601,664 without the embedding), 8 layers, 8 query heads and 4 KV heads,
+d = 512, SwiGLU hidden size 1,408, RoPE, RMSNorm, tied embeddings, block 512. AdamW at lr 1e-3
+falling to 1e-4 by cosine after 300 warmup steps, weight decay 0.1, batch 32 × 2 accumulation
+steps (32,768 tokens per step), 9,000 steps: 294,912,000 tokens, about 11.5 tokens per parameter.
+
+Result: validation loss fell every time it was measured, from 1.9847 at step 500 to **1.2375 at
+step 9,000**, so the last checkpoint is also the best. Re-evaluated on every one of the 10,706
+non-overlapping windows of the validation file (5,481,472 tokens; `python -m forge.report bpb
+--run runs\f2-tinystories --best`), the model scores **0.4401 bits per byte** (loss 1.2349); the
+50-batch estimate used during training was 0.4412. 1.468 GPU hours, 5.29 × 10¹⁶ training FLOPs.
+
+| Step | 500 | 1,000 | 2,000 | 3,000 | 4,000 | 5,000 | 6,000 | 7,000 | 8,000 | 9,000 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Val loss | 1.9847 | 1.7238 | 1.5473 | 1.4553 | 1.3926 | 1.3444 | 1.3039 | 1.2711 | 1.2487 | 1.2375 |
+| Val bits per byte | 0.7076 | 0.6146 | 0.5517 | 0.5189 | 0.4966 | 0.4794 | 0.4649 | 0.4532 | 0.4452 | 0.4412 |
+
+The curve was still falling at the end (−0.011 loss over the last 1,000 steps), so a longer run
+would help; F2's job was a working story model and the data for the judge, so the budget goes to
+F3 and F5 instead.
+
+Exported to GGUF, the model gives the same greedy tokens in llama.cpp as in PyTorch on 3 prompts
+(48 positions), with the same tokenization and a largest log-probability difference of
+3.5 × 10⁻⁵ against a tolerance of 10⁻⁴ (`runs/f2-tinystories/llamacpp_check.json`).
+
+The 50 samples for the Phase 8 judge are in `runs/f2-tinystories/samples_final.jsonl`
+(temperature 0.8, top-k 50, top-p 0.95, seed 1000 + index; `python -m forge.sample --run
+runs\f2-tinystories --best`). Reading them: the grammar and story shape are right (a problem,
+"something unexpected happened", a resolution), names stay consistent within a story, and dialogue
+is punctuated correctly. The weaknesses are logic and word choice: in sample 0 Tim looks for Sally
+and thinks "Maybe Sally is with me", and the "most original cereal" is repeated three times. Sample 0:
+
+```text
+Once upon a time, there was a little boy named Tim. He loved to eat cereal every day. One day,
+Tim's mom gave him a big bowl of cereal. It was the most original cereal he had ever seen.
+Tim wanted to share the cereal with his friend, Sally. But when he went to find her, she was not
+there. Tim felt sad. He thought, "Maybe Sally is with me." So, he went to his mom and asked her to
+come with him to eat the original cereal with her.
+```
+
 ## Data
 
 | Token file | Tokenizer | Tokens | Bytes per token | Script |
@@ -123,10 +166,16 @@ With thou then these all the villain deaths of fear.
 | `shakespeare-char/val.bin` | 65 characters | 111,540 | 1.00 | same |
 | `tinystories/train.bin` | own BPE, 4,096 tokens | 542,976,419 | 4.03 | `python -m forge.prepare.tinystories` |
 | `tinystories/val.bin` | own BPE, 4,096 tokens | 5,481,793 | 4.03 | same |
+| `fineweb-edu/train.bin` | own BPE, 32,768 tokens | 2,239,477,121 | 4.64 | `python -m forge.prepare.fineweb` |
+| `fineweb-edu/val.bin` | own BPE, 32,768 tokens | 5,234,882 | 4.75 | same |
 
 The TinyStories tokenizer is trained on the first 200 MB of the training file (20 s), then both
 files are encoded by 8 worker processes (81 s for 2.2 GB). A check decoded all 27,630 validation
 stories back to the exact source text.
+
+FineWeb-Edu uses the `sample/10BT` parquet files. Its 32,768-token tokenizer is trained on a
+400 MB sample (110 s); encoding the 10.4 GB of text took 836 s with 6 workers. The validation file
+holds 24.8 MB of text kept apart from training.
 
 ## Failures
 

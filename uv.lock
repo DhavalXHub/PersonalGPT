@@ -854,6 +854,7 @@ name = "personalgpt"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
+    { name = "defusedxml" },
     { name = "fastapi" },
     { name = "gguf" },
     { name = "httpx" },
@@ -889,6 +890,7 @@ tune = [
 
 [package.metadata]
 requires-dist = [
+    { name = "defusedxml", specifier = ">=0.7.1" },
     { name = "fastapi", specifier = ">=0.168" },
     { name = "gguf", specifier = ">=0.19" },
     { name = "httpx", specifier = ">=0.29" },

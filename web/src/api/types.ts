@@ -79,6 +79,24 @@ export interface Folder {
   passages: number;
 }
 
+export interface Attachment {
+  id: string;
+  folder_id: string;
+  path: string;
+  name: string;
+  state: "indexed" | "error" | "skipped";
+  reason: string | null;
+  size: number;
+  chars: number;
+  passages: number;
+}
+
+export interface AttachmentList {
+  files: Attachment[];
+  read_whole: boolean;
+  inline_chars: number;
+}
+
 export interface FolderProblem {
   path: string;
   state: "error" | "skipped";

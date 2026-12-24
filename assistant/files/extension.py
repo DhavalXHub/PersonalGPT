@@ -1,4 +1,8 @@
-"""Files in chat: "My files" mode with citations, and the search_files and read_file tools.
+"""Files in chat: dropped files, "My files" mode with citations, and the search_files and read_file tools.
+
+A file dropped into a conversation is given to the model whole when it is short. When it is longer
+than INLINE_CHARS, the answer says so and only the passages most relevant to the question are given:
+it is searched, never cut off silently.
 
 In "My files" mode the question is searched first. If nothing relevant is found, the answer says so
 without asking the model, so it cannot fill the gap from general knowledge. Otherwise the passages
@@ -16,6 +20,13 @@ from assistant.files.worker import extract_isolated
 from assistant.tools import ToolInputError, check_args
 
 READ_LIMIT = 12_000  # characters of one file the model may read at once
+INLINE_CHARS = 12_000  # dropped files up to this size (about 3,000 tokens) go to the model whole
+ATTACHED_TOP = 6
+ATTACH_NOTE = (
+    "The user dropped files into this conversation; their text is in the numbered <document> passages. "
+    "Use them to answer when the question is about them, and after each sentence that uses a passage "
+    "add its number in square brackets, like [2]."
+)
 NOT_FOUND = (
     "Not in your files. I searched the folders you added and found nothing that answers this. "
     "Turn off My files for a general answer, or add the folder that holds it."
@@ -85,12 +96,42 @@ class FilesExtension:
             blocks.append(wrap_data("document", hit.text, **attrs))
         return "\n\n".join(blocks), added
 
+    async def _attached(self, ctx: TurnContext) -> bool:
+        """Adds the conversation's dropped files: whole when short, searched when long."""
+        cid = ctx.conversation.get("id")
+        files = [a for a in self.index.attachments(cid) if a["state"] == "indexed"] if cid else []
+        if not files:
+            return False
+        if sum(a["chars"] for a in files) <= INLINE_CHARS:
+            hits = self.index.file_hits([a["id"] for a in files])
+        else:
+            folder = [files[0]["folder_id"]]
+            hits = (await self.index.search(ctx.user_text, top=ATTACHED_TOP, folder_ids=folder)).hits
+            names = ", ".join(f"“{a['name']}”" for a in files)
+            words = self.index.word_count([a["id"] for a in files])
+            verb = "is" if len(files) == 1 else "are"
+            note = (
+                f"{names} {verb} too long to read whole ({words:,} words), so this answer uses "
+                f"the {len(hits)} passages most relevant to your question."
+            )
+            ctx.meta.setdefault("notices", []).append(note)
+            ctx.events.append({"type": "notice", "message": note})
+        if not hits:
+            return False
+        block, _ = self._documents(ctx, hits)
+        ctx.data_blocks.append(block)
+        ctx.system_notes.append(ATTACH_NOTE)
+        return True
+
     async def prepare(self, ctx: TurnContext) -> None:
+        attached = await self._attached(ctx)
+        if attached:
+            ctx.events.append({"type": "sources", "sources": self._sources(ctx)})
         has_folders = bool(self.index.folders())
         if has_folders:
             ctx.tools += [SEARCH_SPEC, READ_SPEC]
             ctx.system_notes.append(TOOLS_NOTE)
-        if ctx.options.mode != "files":
+        if ctx.options.mode != "files" or (attached and not has_folders):
             return
         if not has_folders:
             ctx.answer_override = NO_FOLDERS
@@ -98,15 +139,17 @@ class FilesExtension:
             return
         result = await self.index.search(ctx.user_text)
         ctx.meta["retrieval"] = {"best": result.best, "found": result.found}
+        if not result.found and attached:
+            return  # the dropped file may still answer it
         if not result.found:
             ctx.answer_override = NOT_FOUND
             ctx.meta["not_in_files"] = True
             ctx.events.append({"type": "sources", "sources": []})
             return
-        block, sources = self._documents(ctx, result.hits)
+        block, _ = self._documents(ctx, result.hits)
         ctx.data_blocks.append(block)
         ctx.system_notes.append(CITE_NOTE)
-        ctx.events.append({"type": "sources", "sources": sources})
+        ctx.events.append({"type": "sources", "sources": self._sources(ctx)})
 
     async def run_tool(self, call: ToolCall, ctx: TurnContext) -> ToolOutcome | None:
         if call.name not in ("search_files", "read_file"):

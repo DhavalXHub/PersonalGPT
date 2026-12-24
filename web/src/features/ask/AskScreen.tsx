@@ -13,6 +13,7 @@ import { ConversationSettings } from "./ConversationSettings";
 import { EmptyThread } from "./EmptyThread";
 import { Thread } from "./Thread";
 import { useConversation, useConversationList, useModels, usePersonas } from "./useAskData";
+import { useAttachments } from "./useAttachments";
 import { useTurn } from "./useTurn";
 
 const WIDE = "(min-width: 64rem)";
@@ -52,20 +53,34 @@ export function AskScreen({ conversationId, thinkingDefault }: AskScreenProps) {
     reloadRef.current = reload;
   }, [reload]);
   const models = useModels();
+  const attachments = useAttachments(conversationId, onError);
   const { personas } = usePersonas();
   const chosenModel = modelId ?? detail?.model_id ?? null;
   const mode = conversationId ? (detail?.mode ?? "chat") : newMode;
 
   const turnBody = { thinking, model_id: chosenModel, max_tokens: 1024 };
 
+  /** A file dropped before the first message starts the conversation, so it has somewhere to live. */
+  const ensureConversation = async (): Promise<string> => {
+    if (conversationId) return conversationId;
+    const cid = (await list.create({ model_id: chosenModel, mode })).id;
+    navigate({ screen: "ask", conversationId: cid });
+    return cid;
+  };
+
+  const attachFiles = async (files: File[]) => {
+    try {
+      const cid = await ensureConversation();
+      for (const file of files) await attachments.add(cid, file);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "The file could not be attached.");
+    }
+  };
+
   const send = async (draft: Draft) => {
     setError(null);
     try {
-      let cid = conversationId;
-      if (!cid) {
-        cid = (await list.create({ model_id: chosenModel, mode })).id;
-        navigate({ screen: "ask", conversationId: cid });
-      }
+      const cid = await ensureConversation();
       await run(cid, "messages", { ...turnBody, text: draft.text, image_ids: draft.imageIds }, draft.text);
     } catch (err) {
       onError(err instanceof Error ? err.message : "The message could not be sent.");
@@ -184,6 +199,13 @@ export function AskScreen({ conversationId, thinkingDefault }: AskScreenProps) {
             }}
             thinking={thinking}
             onThinkingChange={setThinking}
+            attachments={attachments.files}
+            uploading={attachments.uploading}
+            readWhole={attachments.readWhole}
+            onAttachFiles={(files) => void attachFiles(files)}
+            onRemoveAttachment={(id) => {
+              if (conversationId) void attachments.drop(conversationId, id);
+            }}
             filesMode={mode === "files"}
             onFilesModeChange={(on) => {
               const next = on ? "files" : "chat";

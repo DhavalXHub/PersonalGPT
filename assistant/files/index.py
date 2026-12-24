@@ -24,7 +24,7 @@ from assistant.engines.base import Embedder, Reranker
 from assistant.files.chunk import chunk_sections
 from assistant.files.extract import SUPPORTED
 from assistant.files.paths import check_folder, inside, walk
-from assistant.files.worker import Extracted, IsolatedReader
+from assistant.files.worker import Extracted, IsolatedReader, extract_isolated
 
 EMBED_BATCH = 16
 RRF_K = 60
@@ -101,7 +101,7 @@ class FileIndex:
         self._extract: Extractor = extractor or self._reader.read
         self._scan_lock = asyncio.Lock()
         self.candidates, self.found_score = CANDIDATES, FOUND_SCORE  # tuned on the tuning split
-        self._matrix: tuple[np.ndarray[Any, Any], list[int]] | None = None
+        self._matrix: tuple[np.ndarray[Any, Any], list[int], np.ndarray[Any, Any]] | None = None
 
     # -- folders ------------------------------------------------------------------------------------
     def folders(self) -> list[dict[str, Any]]:
@@ -111,7 +111,7 @@ class FileIndex:
             "(SELECT COUNT(*) FROM files WHERE folder_id = f.id AND state = 'error') AS error_files, "
             "(SELECT COUNT(*) FROM files WHERE folder_id = f.id AND state = 'skipped') AS skipped_files, "
             "(SELECT COUNT(*) FROM chunks c JOIN files x ON x.id = c.file_id WHERE x.folder_id = f.id) "
-            "AS passages FROM folders f ORDER BY f.added"
+            "AS passages FROM folders f WHERE f.kind != 'attachment' ORDER BY f.added"
         )
 
     def add_folder(self, raw: str, demo: bool = False) -> dict[str, Any]:
@@ -136,6 +136,76 @@ class FileIndex:
             "ORDER BY state, path",
             (folder_id,),
         )
+
+    # -- files dropped into a conversation ----------------------------------------------------------
+    def attachment_folder(self, conversation_id: str, directory: Path) -> str:
+        """The conversation's hidden folder of dropped files; removed with the conversation."""
+        row = self.db.one(
+            "SELECT id FROM folders WHERE conversation_id = ? AND kind = 'attachment'", (conversation_id,)
+        )
+        if row:
+            return str(row["id"])
+        fid = new_id()
+        self.db.execute(
+            "INSERT INTO folders(id, path, added, state, kind, conversation_id) "
+            "VALUES (?, ?, ?, 'ready', 'attachment', ?)",
+            (fid, str(directory.resolve()), now(), conversation_id),
+        )
+        return fid
+
+    async def add_attachment(self, folder_id: str, path: Path) -> dict[str, Any]:
+        """Read and index one dropped file at once, in its own reader, without waiting for a scan."""
+        folder = self.db.one("SELECT path, conversation_id FROM folders WHERE id = ?", (folder_id,))
+        assert folder is not None
+        row = self.db.one("SELECT * FROM files WHERE path = ?", (str(path),))
+        await self._index_file(folder_id, Path(folder["path"]), row, path, path.stat(), extract_isolated)
+        self._matrix = None
+        return next(a for a in self.attachments(folder["conversation_id"]) if a["path"] == str(path))
+
+    def attachments(self, conversation_id: str) -> list[dict[str, Any]]:
+        rows = self.db.all(
+            "SELECT f.id, f.folder_id, f.path, f.state, f.reason, f.size, "
+            "(SELECT COALESCE(SUM(LENGTH(text)), 0) FROM sections WHERE file_id = f.id) AS chars, "
+            "(SELECT COUNT(*) FROM chunks WHERE file_id = f.id) AS passages "
+            "FROM files f JOIN folders d ON d.id = f.folder_id "
+            "WHERE d.conversation_id = ? AND d.kind = 'attachment' ORDER BY f.indexed",
+            (conversation_id,),
+        )
+        return [{**r, "name": Path(r["path"]).name} for r in rows]
+
+    def file_hits(self, file_ids: Sequence[str]) -> list[Hit]:
+        """Every passage of these files, in reading order."""
+        if not file_ids:
+            return []
+        marks = ",".join("?" * len(file_ids))  # only "?" placeholders are put into the SQL text
+        sql = (
+            "SELECT c.id, c.file_id, c.page, c.heading, c.text, f.path, f.folder_id, d.path AS folder_path "
+            "FROM chunks c JOIN files f ON f.id = c.file_id JOIN folders d ON d.id = f.folder_id "
+            "WHERE c.file_id IN (" + marks + ") ORDER BY f.indexed, c.ordinal"
+        )
+        return [_hit(r, 1.0) for r in self.db.all(sql, tuple(file_ids))]
+
+    def word_count(self, file_ids: Sequence[str]) -> int:
+        marks = ",".join("?" * len(file_ids))  # only "?" placeholders are put into the SQL text
+        head = "SELECT text FROM sections WHERE file_id IN "
+        rows = self.db.all(head + "(" + marks + ")", tuple(file_ids))
+        return sum(len(r["text"].split()) for r in rows)
+
+    def remove_attachment(self, conversation_id: str, file_id: str) -> Path | None:
+        row = self.db.one(
+            "SELECT f.path FROM files f JOIN folders d ON d.id = f.folder_id "
+            "WHERE f.id = ? AND d.conversation_id = ? AND d.kind = 'attachment'",
+            (file_id, conversation_id),
+        )
+        if row is None:
+            return None
+        self.db.execute("DELETE FROM files WHERE id = ?", (file_id,))
+        self._matrix = None
+        return Path(row["path"])
+
+    def forget_cached_vectors(self) -> None:
+        """Call after rows were deleted elsewhere (a conversation and its dropped files)."""
+        self._matrix = None
 
     # -- scanning -----------------------------------------------------------------------------------
     async def scan(self, folder_id: str) -> dict[str, int]:
@@ -226,12 +296,18 @@ class FileIndex:
         return fid
 
     async def _index_file(
-        self, folder_id: str, root: Path, row: dict[str, Any] | None, path: Path, stat: os.stat_result
+        self,
+        folder_id: str,
+        root: Path,
+        row: dict[str, Any] | None,
+        path: Path,
+        stat: os.stat_result,
+        extract: Extractor | None = None,
     ) -> bool:
         if inside(root, path) is None:
             self._record(folder_id, row, path, stat, "skipped", "a link that leads outside the folder")
             return False
-        result = await asyncio.to_thread(self._extract, path)
+        result = await asyncio.to_thread(extract or self._extract, path)
         if result.error is not None:
             self._record(folder_id, row, path, stat, "error", result.error)
             return False
@@ -278,13 +354,13 @@ class FileIndex:
         """Hybrid search with reranking by default; the other modes exist for the retrieval test."""
         if not query.strip():
             return SearchResult([], False, None)
-        keyword = self._keyword(query) if mode != "vector" else []
-        vector = await self._vector(query) if mode != "keyword" else []
+        allowed = list(folder_ids) if folder_ids is not None else self._searchable()
+        if not allowed:
+            return SearchResult([], False, None)
+        keyword = self._keyword(query, allowed) if mode != "vector" else []
+        vector = await self._vector(query, allowed) if mode != "keyword" else []
         ids = fuse([keyword, vector])[: candidates or self.candidates]
         rows = self._chunks(ids)
-        if folder_ids is not None:
-            allowed = set(folder_ids)
-            rows = [r for r in rows if r["folder_id"] in allowed]
         if not rows:
             return SearchResult([], False, None)
         reranker = await self._reranker() if mode == "rerank" else None
@@ -299,36 +375,49 @@ class FileIndex:
         best = hits[0].score if hits else None
         return SearchResult(hits, best is not None and best >= self.found_score, best)
 
-    def _keyword(self, query: str, limit: int = 50) -> list[int]:
+    def _searchable(self) -> list[str]:
+        """Folders the user added (and the demo folder); files dropped into chats are searched apart."""
+        return [r["id"] for r in self.db.all("SELECT id FROM folders WHERE kind != 'attachment'")]
+
+    def _keyword(self, query: str, folder_ids: Sequence[str], limit: int = 50) -> list[int]:
         match = fts_query(query)
         if not match:
             return []
-        rows = self.db.all(
-            "SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH ? ORDER BY bm25(chunks_fts) LIMIT ?",
-            (match, limit),
+        marks = ",".join("?" * len(folder_ids))  # only "?" placeholders are put into the SQL text
+        head = (
+            "SELECT chunks_fts.rowid AS id FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid "
+            "JOIN files f ON f.id = c.file_id WHERE chunks_fts MATCH ? AND f.folder_id IN "
         )
-        return [int(r["rowid"]) for r in rows]
+        sql = head + "(" + marks + ") ORDER BY bm25(chunks_fts) LIMIT ?"
+        return [int(r["id"]) for r in self.db.all(sql, (match, *folder_ids, limit))]
 
-    async def _vector(self, query: str, limit: int = 50) -> list[int]:
-        matrix, ids = self._load_matrix()
+    async def _vector(self, query: str, folder_ids: Sequence[str], limit: int = 50) -> list[int]:
+        matrix, ids, folders = self._load_matrix()
         if not ids:
+            return []
+        mask = np.isin(folders, list(folder_ids))
+        if not mask.any():
             return []
         embedder = await self._embedder()
         q = np.asarray((await embedder.embed([query], "query"))[0], dtype=np.float32)
         q /= np.linalg.norm(q) or 1.0
-        scores = matrix @ q
-        order = np.argsort(-scores)[:limit]
+        scores = np.where(mask, matrix @ q, -np.inf)
+        order = np.argsort(-scores)[: min(limit, int(mask.sum()))]
         return [ids[int(i)] for i in order]
 
-    def _load_matrix(self) -> tuple[np.ndarray[Any, Any], list[int]]:
+    def _load_matrix(self) -> tuple[np.ndarray[Any, Any], list[int], np.ndarray[Any, Any]]:
         if self._matrix is None:
-            rows = self.db.all("SELECT id, embedding FROM chunks WHERE embedding IS NOT NULL ORDER BY id")
+            rows = self.db.all(
+                "SELECT c.id, c.embedding, f.folder_id FROM chunks c JOIN files f ON f.id = c.file_id "
+                "WHERE c.embedding IS NOT NULL ORDER BY c.id"
+            )
             if not rows:
-                self._matrix = (np.zeros((0, 1), dtype=np.float32), [])
+                self._matrix = (np.zeros((0, 1), dtype=np.float32), [], np.array([], dtype=object))
             else:
                 m = np.stack([np.frombuffer(r["embedding"], dtype=np.float32) for r in rows])
                 m /= np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-12)
-                self._matrix = (m, [int(r["id"]) for r in rows])
+                folders = np.array([r["folder_id"] for r in rows], dtype=object)
+                self._matrix = (m, [int(r["id"]) for r in rows], folders)
         return self._matrix
 
     def _chunks(self, ids: Sequence[int]) -> list[dict[str, Any]]:

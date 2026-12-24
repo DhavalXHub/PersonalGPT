@@ -21,7 +21,8 @@ from assistant.chat import ChatService, Extension, TurnOptions, sse
 from assistant.config import Settings
 from assistant.conversations import Conversations, Personas
 from assistant.db import Database
-from assistant.files.extension import FilesExtension
+from assistant.files import attachments
+from assistant.files.extension import INLINE_CHARS, FilesExtension
 from assistant.files.index import FileIndex
 from assistant.files.paths import FolderError
 from assistant.memory import MemoryExtension, MemoryStore
@@ -254,6 +255,8 @@ def create_app(services: Services, token: str | None = None) -> Any:
     async def delete_conversation(cid: str) -> Response:
         if not s.conversations.delete(cid):
             raise HTTPException(404, "No such conversation.")
+        s.files.forget_cached_vectors()  # its dropped files went with it (foreign keys cascade)
+        shutil.rmtree(s.settings.personal / "attachments" / cid, ignore_errors=True)
         return Response(status_code=204)
 
     @app.get("/api/conversations/{cid}/export.md")
@@ -453,6 +456,42 @@ def create_app(services: Services, token: str | None = None) -> Any:
             return s.uploads.save_image(data)
         except UploadError as exc:
             raise HTTPException(400, str(exc)) from None
+
+    # -- files dropped into a conversation -----------------------------------------------------------
+    @app.get("/api/conversations/{cid}/attachments")
+    async def list_attachments(cid: str) -> dict[str, Any]:
+        conversation_or_404(cid)
+        files = s.files.attachments(cid)
+        whole = sum(f["chars"] for f in files if f["state"] == "indexed") <= INLINE_CHARS
+        return {"files": files, "read_whole": whole, "inline_chars": INLINE_CHARS}
+
+    @app.post("/api/conversations/{cid}/attachments", status_code=201)
+    async def attach_file(cid: str, file: UploadFile) -> dict[str, Any]:
+        conversation_or_404(cid)
+        name = attachments.safe_name(file.filename or "file")
+        try:
+            attachments.check_type(name)
+        except attachments.AttachmentError as exc:
+            raise HTTPException(400, str(exc)) from None
+        data = bytearray()
+        while chunk := await file.read(1024 * 1024):
+            data += chunk
+            if attachments.too_large(len(data)):
+                raise HTTPException(413, attachments.TOO_LARGE)
+        directory = s.settings.personal / "attachments" / cid
+        directory.mkdir(parents=True, exist_ok=True)
+        target = attachments.unique_path(directory, name)
+        target.write_bytes(bytes(data))
+        folder_id = s.files.attachment_folder(cid, directory)
+        return await s.files.add_attachment(folder_id, target)
+
+    @app.delete("/api/conversations/{cid}/attachments/{file_id}", status_code=204)
+    async def remove_attachment(cid: str, file_id: str) -> Response:
+        path = s.files.remove_attachment(cid, file_id)
+        if path is None:
+            raise HTTPException(404, "No such file in this conversation.")
+        path.unlink(missing_ok=True)
+        return Response(status_code=204)
 
     # -- the web interface -------------------------------------------------------------------------
     dist = s.settings.web_dist

@@ -104,6 +104,27 @@ test("My files answers cite the passage and say when nothing matches", async ({ 
   await expect(page.getByText("Not in your files.", { exact: false })).toBeVisible();
 });
 
+test("a dropped file is read whole, and a long one is searched with a notice", async ({ page }) => {
+  await page.goto("/");
+  const picker = page.locator('input[type="file"]');
+  await picker.setInputFiles({ name: "rota.txt", mimeType: "text/plain", buffer: Buffer.from("Asha waters the beans on Mondays. Ruth waters them on Thursdays.") });
+  const chips = page.getByRole("list", { name: "Files in this conversation" });
+  await expect(chips).toContainText("rota.txt");
+  await expect(chips).toContainText("read whole");
+  await expect(page).toHaveURL(/#\/ask\/[0-9a-f]+/);
+  await ask(page, "Who waters on Mondays?");
+  await expect(page.getByText("Your files say: Asha waters the beans on Mondays.")).toBeVisible();
+
+  const filler = Array.from({ length: 400 }, (_, i) => `Paragraph ${String(i)} is about compost turning and leaf mould.`).join(" ");
+  await picker.setInputFiles({ name: "minutes.txt", mimeType: "text/plain", buffer: Buffer.from(`${filler}\n\nThe padlock code for the shed is 4471.\n\n${filler}`) });
+  await expect(chips).toContainText("searched per question");
+  await ask(page, "What is the padlock code for the shed?");
+  await expect(page.getByText("too long to read whole", { exact: false })).toBeVisible();
+  await chips.getByRole("button", { name: "Remove minutes.txt" }).click();
+  await expect(chips).not.toContainText("minutes.txt");
+  await expect(chips).toContainText("read whole");
+});
+
 test("remember stores a memory with Undo, and the Memory page edits and deletes", async ({ page }) => {
   const memories = async () =>
     page.evaluate(async () => {

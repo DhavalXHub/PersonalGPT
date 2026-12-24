@@ -58,17 +58,25 @@ export async function remove(path: string): Promise<void> {
   await send("DELETE", path);
 }
 
-export async function uploadImage(file: File): Promise<{ id: string }> {
+async function upload<T>(path: string, file: File): Promise<T> {
   const form = new FormData();
   form.append("file", file);
   let response: Response;
   try {
-    response = await fetch("/api/images", { method: "POST", body: form, credentials: "same-origin" });
+    response = await fetch(path, { method: "POST", body: form, credentials: "same-origin" });
   } catch {
     throw new ServerStoppedError();
   }
   if (!response.ok) throw new ApiError(await errorText(response), response.status);
-  return response.json() as Promise<{ id: string }>;
+  return response.json() as Promise<T>;
+}
+
+export function uploadImage(file: File): Promise<{ id: string }> {
+  return upload("/api/images", file);
+}
+
+export function uploadAttachment<T>(conversationId: string, file: File): Promise<T> {
+  return upload(`/api/conversations/${conversationId}/attachments`, file);
 }
 
 /** POST a body and yield each server-sent event of the streamed reply. */

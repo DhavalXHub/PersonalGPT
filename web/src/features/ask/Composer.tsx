@@ -1,8 +1,8 @@
-import { ArrowUp, Brain, FolderSearch, ImagePlus, Square, X } from "lucide-react";
+import { ArrowUp, Brain, FileText, FolderSearch, Paperclip, Square, X } from "lucide-react";
 import { useRef, useState } from "react";
-import type { KeyboardEvent } from "react";
+import type { DragEvent, KeyboardEvent } from "react";
 import { uploadImage } from "../../api/client";
-import type { ModelInfo } from "../../api/types";
+import type { Attachment, ModelInfo } from "../../api/types";
 import { IconButton } from "../../components/Button";
 import { ModelPicker } from "./ModelPicker";
 
@@ -10,6 +10,10 @@ export interface Draft {
   text: string;
   imageIds: string[];
 }
+
+// The common types the backend reads; the picker can still show all files, and the backend refuses others.
+const DOCUMENTS = ".txt,.md,.markdown,.pdf,.docx,.html,.htm,.csv,.tsv,.json,.log,.yaml,.yml,.toml,.py,.js,.ts,.tsx,.jsx,.java,.c,.cpp,.cs,.go,.rs,.sql";
+const IMAGES = "image/png,image/jpeg,image/gif,image/webp";
 
 interface ComposerProps {
   streaming: boolean;
@@ -20,6 +24,11 @@ interface ComposerProps {
   onThinkingChange: (on: boolean) => void;
   filesMode: boolean;
   onFilesModeChange: (on: boolean) => void;
+  attachments: Attachment[];
+  uploading: string[];
+  readWhole: boolean;
+  onAttachFiles: (files: File[]) => void;
+  onRemoveAttachment: (id: string) => void;
   onSend: (draft: Draft) => void;
   onStop: () => void;
   onError: (message: string) => void;
@@ -31,6 +40,7 @@ export function Composer(props: ComposerProps) {
   const [images, setImages] = useState<{ id: string; name: string }[]>([]);
   const field = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
   const model = models.find((m) => m.id === modelId) ?? models.find((m) => m.role === "chat" && m.available);
 
   const submit = () => {
@@ -47,8 +57,8 @@ export function Composer(props: ComposerProps) {
     }
   };
 
-  const attach = async (files: FileList | null) => {
-    for (const file of Array.from(files ?? [])) {
+  const attachImages = async (files: File[]) => {
+    for (const file of files) {
       try {
         const saved = await uploadImage(file);
         setImages((current) => [...current, { id: saved.id, name: file.name }]);
@@ -58,14 +68,66 @@ export function Composer(props: ComposerProps) {
     }
   };
 
+  /** Images go to the vision model when it is there; every other file is read and indexed. */
+  const attach = (list: FileList | null) => {
+    const files = Array.from(list ?? []);
+    const isImage = (f: File) => model?.vision === true && f.type.startsWith("image/");
+    if (files.some(isImage)) void attachImages(files.filter(isImage));
+    const documents = files.filter((f) => !isImage(f));
+    if (documents.length > 0) props.onAttachFiles(documents);
+  };
+
+  const onDrop = (event: DragEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setDragging(false);
+    attach(event.dataTransfer.files);
+  };
+
   return (
     <form
-      className="rounded-sheet border border-line bg-raised focus-within:border-ink/40"
+      data-dragging={dragging}
+      className="rounded-sheet border border-line bg-raised focus-within:border-ink/40 data-[dragging=true]:border-dashed data-[dragging=true]:border-accent data-[dragging=true]:bg-accent-wash"
       onSubmit={(event) => {
         event.preventDefault();
         submit();
       }}
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+      }}
+      onDrop={onDrop}
     >
+      {(props.attachments.length > 0 || props.uploading.length > 0) && (
+        <ul className="flex flex-wrap gap-2 px-3 pt-3" aria-label="Files in this conversation">
+          {props.attachments.map((file) => (
+            <li key={file.id} className="flex items-center gap-1.5 rounded-control border border-line pl-2 text-caption">
+              <FileText aria-hidden className="size-3.5 shrink-0 text-muted" strokeWidth={1.75} />
+              <span className="max-w-48 truncate font-medium">{file.name}</span>
+              <span className="text-muted">
+                {file.state !== "indexed" ? `not read: ${file.reason ?? "unknown reason"}` : props.readWhole ? "read whole" : "searched per question"}
+              </span>
+              <IconButton
+                label={`Remove ${file.name}`}
+                onClick={() => {
+                  props.onRemoveAttachment(file.id);
+                }}
+              >
+                <X className="size-4" strokeWidth={1.75} />
+              </IconButton>
+            </li>
+          ))}
+          {props.uploading.map((name) => (
+            <li key={`up-${name}`} className="flex min-h-11 items-center gap-1.5 rounded-control border border-dashed border-line px-2 text-caption text-muted" aria-live="polite">
+              <FileText aria-hidden className="size-3.5 shrink-0" strokeWidth={1.75} />
+              Reading {name}…
+            </li>
+          ))}
+        </ul>
+      )}
       {images.length > 0 && (
         <ul className="flex flex-wrap gap-2 px-3 pt-3" aria-label="Attached images">
           {images.map((image) => (
@@ -125,30 +187,27 @@ export function Composer(props: ComposerProps) {
             Think {thinking ? "on" : "off"}
           </button>
         )}
-        {model?.vision && (
-          <>
-            <IconButton
-              label="Attach an image"
-              onClick={() => {
-                fileInput.current?.click();
-              }}
-            >
-              <ImagePlus className="size-5" strokeWidth={1.75} />
-            </IconButton>
-            <input
-              ref={fileInput}
-              type="file"
-              accept="image/png,image/jpeg,image/gif,image/webp"
-              className="hidden"
-              tabIndex={-1}
-              aria-hidden
-              onChange={(event) => {
-                void attach(event.target.files);
-                event.target.value = "";
-              }}
-            />
-          </>
-        )}
+        <IconButton
+          label={model?.vision ? "Attach a file or image" : "Attach a file"}
+          onClick={() => {
+            fileInput.current?.click();
+          }}
+        >
+          <Paperclip className="size-5" strokeWidth={1.75} />
+        </IconButton>
+        <input
+          ref={fileInput}
+          type="file"
+          multiple
+          accept={model?.vision ? `${DOCUMENTS},${IMAGES}` : DOCUMENTS}
+          className="hidden"
+          tabIndex={-1}
+          aria-hidden
+          onChange={(event) => {
+            attach(event.target.files);
+            event.target.value = "";
+          }}
+        />
         <div className="ml-auto">
           {streaming ? (
             <IconButton label="Stop answering" onClick={onStop} className="bg-ink text-on-ink hover:bg-ink hover:text-on-ink">

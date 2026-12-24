@@ -120,6 +120,12 @@ MIGRATIONS: tuple[str, ...] = (
     END;
     ALTER TABLE memories ADD COLUMN embedding BLOB;
     """,
+    # 3: files dropped into a conversation live in a folder of kind 'attachment', removed with it
+    """
+    ALTER TABLE folders ADD COLUMN kind TEXT NOT NULL DEFAULT 'user';
+    ALTER TABLE folders ADD COLUMN conversation_id TEXT REFERENCES conversations(id) ON DELETE CASCADE;
+    CREATE INDEX folders_by_conversation ON folders(conversation_id);
+    """,
 )
 
 

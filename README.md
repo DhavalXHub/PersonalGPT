@@ -133,6 +133,8 @@ This runs ruff, pyright (strict), pytest, vitest, Playwright with axe in both th
 - Browser tests run in Chromium (Edge) only. Firefox and WebKit are untested, and the OWASP ZAP baseline has not run.
 - Style tuning brought answers closer to the invented writer but made them worse at maths, instruction following and other languages, so the adapter turned itself off (`runs/style/invented/result.json`, decision 30).
 - There is no shell or code-execution tool (decision 9).
+- Files that live only in OneDrive's cloud are listed as "online only" and not read, because opening one would download it. To include one, right-click it in File Explorer and choose "Always keep on this device".
+- The find-and-fix loop ran its six allowed rounds without two clean rounds in a row: every round found at least one medium or higher problem, all fixed. More problems are likely; what is left is listed at the end of [`docs/AUDIT.md`](docs/AUDIT.md).
 
 The current state and anything still open are in [`docs/PROGRESS.md`](docs/PROGRESS.md).
 

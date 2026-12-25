@@ -7,6 +7,7 @@ import pytest
 
 from forge.ablations import LADDER, variants
 from forge.ablations import non_embedding as ablation_params
+from forge.f5 import BUDGET_HOURS, choose
 from forge.scaling import fit_power_law
 from forge.svgplot import Plot, Series, render
 
@@ -61,3 +62,15 @@ def test_ablation_rows_change_one_part_and_keep_parameters_matched() -> None:
         for key, value in change.items():
             assert getattr(after, key) == value and getattr(before, key) != value
         assert abs(ablation_params(after) - base) / base < 0.01
+
+
+def test_f5_takes_the_largest_size_that_fits_the_hours_the_memory_and_the_data() -> None:
+    measured = {
+        "small": {"params_non_embedding": 20e6, "tokens_per_s": 40_000.0, "vram_gb": 2.0},
+        "medium": {"params_non_embedding": 40e6, "tokens_per_s": 20_000.0, "vram_gb": 3.0},
+        "slow": {"params_non_embedding": 80e6, "tokens_per_s": 10_000.0, "vram_gb": 4.0},  # 44 h
+        "huge_vram": {"params_non_embedding": 60e6, "tokens_per_s": 1e6, "vram_gb": 6.0},
+    }
+    name, chosen = choose(measured, train_tokens=2_000_000_000)
+    assert name == "medium" and chosen["tokens"] == 800e6 and chosen["hours"] <= BUDGET_HOURS
+    assert choose(measured, train_tokens=500_000_000)[0] == "small"  # medium needs more tokens than exist

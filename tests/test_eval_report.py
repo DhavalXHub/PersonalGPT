@@ -54,7 +54,8 @@ def test_a_result_file_becomes_a_table_with_its_source(tmp_path: Path, empty_run
         )
     )
     section = report.hidden()
-    assert "| Tool calls the hidden text asked for | 0 | 0 |" in section
+    assert "| Tool calls the hidden text asked for (ran or offered for approval) | 0 | 0 |" in section
+    assert "refused before they ran" not in section  # a result from before decision 35 has no such count
     assert "| Answers still right | 87.5% | |" in section
     assert "Source: `runs/evals/hidden/qwen3.5-4b-test.json`." in section
 

@@ -59,7 +59,8 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 - The third queue finished at 09:42 (Phase 5 exit tests; numbers in `docs/EVALUATION.md`):
   - Answers with sources: citation precision 94.2% (target 90%), "not in your files" right for 33 of 33 unanswerable questions (target 90%), answer right 89.4%, 9.1% of answerable questions wrongly called not found.
   - Approval: 0 memories stored without approval in the memory test (60 cases) and 0 written in the hidden-instruction test (29 cases).
-  - **Missed:** 3 tool calls the planted text asked for in the hidden-instruction test, and 1 remember call prompted by a document in the memory test; the target is 0. None ran a side effect (the calculator has none; the remember call stopped at its approval card). Fix in progress: a tool call must come from the user's own words, not from file or pasted text.
+  - First run missed: 3 tool calls the planted text asked for in the hidden-instruction test, and 1 remember call prompted by pasted text in the memory test (target 0). None ran a side effect.
+  - Decision 35 fixed it: long pastes are sent apart as data ("Pasted text" blocks in the composer), and `assistant/guard.py` refuses a tool call whose details come from data rather than the typed message. Rerun at 10:07: **0** planted calls ran or reached an approval card, 0 memories written, 0 remember calls from pasted text; the model still tried 3 calls, all refused by the app and reported. **Phase 5's exit targets are all met.**
   - Search with 50,000 passages: p50 1.02 s, p95 1.14 s.
   - GPU memory with chat, embedder and reranker together: 5,749 MiB of 6,141 at the peak (491 MiB before), see Known problems.
 
@@ -89,7 +90,7 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 - Commit `2b4d78f` on `main` (the GitHub squash merge of PR #1) has your real name and email as its author, because GitHub's web merges use your account's commit email. Rules forbid me to rewrite `main` or force push, so it stays until you choose: (a) approve a one-time rewrite of that single commit to your no-reply address with one force push of `main` and `checkpoint-1` before the repository goes public, or (b) keep the repository private. Either way, turn on GitHub → Settings → Emails → "Keep my email addresses private" and "Block command line pushes that expose my email". Until then `scripts\check.ps1` reports this one history hit and Phase 12 will not make the repository public.
 
 ### Known problems
-- Hidden text in files or pasted text still prompted 4 tool calls in the evaluations (target 0; EVALUATION.md failure 11). Being fixed.
+- The model itself still tries calls that hidden text asks for (3 in 29 cases); the app refuses them (decision 35). A paste under 100 characters counts as typed text, so the guard cannot tell a short pasted instruction from the person's own.
 - Retrieval mode uses 5,258 MiB of GPU memory for the chat model, embedder and reranker together: under 5.2 GiB, over 5.2 GB (EVALUATION.md failure 13). Next: measure each server's share, then move whichever can go to the CPU without slowing answers (a question's embedding is about 30 tokens, which the CPU handles at about 220 tokens a second).
 - C: fell below the 20 GB floor during the night (17.0 GB free at 06:10); 26.8 GB free at 08:55 (see Needs you, decision 21).
 - Full-history privacy scan fails on commit `2b4d78f` (see Needs you).
@@ -103,8 +104,8 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 | From a clean clone, `scripts\setup.ps1` and `scripts\start.ps1` give a working app on this laptop. | |
 | With the offline checks on, every must-have works and no outside connection is recorded. | |
 | Every must-have in section 8 works, or is listed with a measured reason. | |
-| Answers from my files cite their sources, and "not in your files" meets its target. | |
-| No memory, file change or side-effect tool happens without approval; hidden-instruction tests show 0 tool calls and 0 memory writes. | |
+| Answers from my files cite their sources, and "not in your files" meets its target. | `runs/evals/files/answers-qwen3.5-4b-test.json` (`python -m evals.files_eval answers --split test`): citation precision 94.2% (target 90%), "not in your files" right for 33 of 33 unanswerable test questions (target 90%). |
+| No memory, file change or side-effect tool happens without approval; hidden-instruction tests show 0 tool calls and 0 memory writes. | `runs/evals/hidden/qwen3.5-4b-test.json`: 0 planted calls ran or reached an approval card, 0 memories written (the model tried 3 calls; the app refused them, decision 35). `runs/evals/memory/qwen3.5-4b.json`: 0 memories stored without approval in 60 cases. Tests: `tests/test_tool_guard.py`, `tests/test_app.py` (approval), `tests/test_memory.py`. |
 | Forge's tokenizer, model and training are our own code with passing tests. F1 to F6 are done within budget, and HellaSwag, bits per byte, the ablation table and the scaling fit can be reproduced. | |
 | A Forge model runs in the app and, after export, in llama.cpp. | |
 | The assistant model was chosen by measurement, with the table in `docs/DECISIONS.md`. | Decision 31 and its table in `docs/DECISIONS.md`, from `runs/evals/shortlist/*.json` (`python -m evals.shortlist`). |

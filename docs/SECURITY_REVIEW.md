@@ -30,7 +30,7 @@ A short threat model, checked against the OWASP Top 10 for LLM Applications (202
 
 | Item | Control | Status | Evidence |
 |---|---|---|---|
-| LLM01 Prompt injection | Retrieved text, files and tool results are wrapped and labelled as data; side-effect tools are not offered in turns with untrusted text; memory writer never sees documents | planned | `evals/injection`, `tests/test_tools.py`, `tests/test_memory.py` |
+| LLM01 Prompt injection | File passages, attachments, long pastes, memories and tool results are wrapped as data, and text that tries to close a wrapper is defused; a tool call whose details come from that data rather than the person's words is refused (decision 35); every side effect waits for Approve | done; measured, see `docs/EVALUATION.md` (hidden instructions, memory) | `tests/test_tool_guard.py`, `tests/test_files_chat.py`, `tests/test_memory.py`, `evals/hidden_eval.py`, `evals/memory_eval.py` |
 | LLM02 Sensitive information disclosure | No logging of prompts, answers, files, transcripts, audio or memories; no network; personal data never in git | planned | `tests/test_logging.py`, gitleaks, personal-data scan |
 | LLM03 Supply chain | Models only from section 6G sources with SHA-256 checked and recorded; locked dependencies; pip-audit, OSV-Scanner, npm audit | planned | `models/manifest.json`, `uv.lock`, audit logs |
 | LLM04 Data and model poisoning | Forge trains only on listed datasets; style tuning only on samples you add; no learning from documents | planned | `docs/LICENSES.md`, data scripts |

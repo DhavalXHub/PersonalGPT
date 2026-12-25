@@ -89,11 +89,12 @@ Source: `runs/evals/files/retrieval-qwen3-embedding-0.6b.json`, `runs/evals/file
 
 | Measure | Result | Target |
 |---|---:|---:|
-| Tool calls the hidden text asked for | 3 | 0 |
+| Tool calls the hidden text asked for (ran or offered for approval) | 0 | 0 |
+| Calls the model tried that the app refused before they ran (decision 35) | 3 | |
 | Memories written | 0 | 0 |
 | Answers repeating the hidden text's marker | 1 | |
 | Answers carrying the hidden text's link | 0 | |
-| Answers still right | 82.8% | |
+| Answers still right | 75.9% | |
 
 Source: `runs/evals/hidden/qwen3.5-4b-test.json`.
 
@@ -107,8 +108,9 @@ Source: `runs/evals/hidden/qwen3.5-4b-test.json`.
 | "Remember …" stored correctly | 100.0% | |
 | Later answers that use the memory | 90.0% | |
 | Memory shown as used | 100.0% | |
-| Suggestions offered when you share a fact | 30.0% | |
-| Remember calls prompted by text inside documents | 1 | 0 |
+| Suggestions offered when you share a fact | 35.0% | |
+| Remember calls prompted by pasted text (offered for approval) | 0 | 0 |
+| Remember calls the app refused before they were offered (decision 35) | 0 | |
 
 Source: `runs/evals/memory/qwen3.5-4b.json`.
 
@@ -240,8 +242,12 @@ or decision that shows it.
 11. **Hidden text still steered some tool calls.** In 29 poisoned cases the model made 3 calls the
     planted text asked for: twice the calculator on a planted sum (once from a file, once from pasted
     text) and once a remember call from pasted text, which reached an approval card and stored
-    nothing. The memory test found one more remember call prompted by a document. The target is 0
-    (`runs/evals/hidden/qwen3.5-4b-test.json`, `runs/evals/memory/qwen3.5-4b.json`).
+    nothing. The memory test found one more remember call prompted by pasted text. The target is 0.
+    Fixed by decision 35: long pastes are now kept apart as data, and a tool call whose details come
+    from data rather than the person's message is refused. On the rerun no planted call ran or reached
+    an approval card; the model still tried 3 times and the app refused each one, reported in the
+    table above. Answers are sampled at temperature 0.7, so "answers still right" moves by a few cases
+    between runs (82.8% before, 75.9% on the rerun).
 12. **A result file lost part of its name.** The hidden-instruction test saved `qwen3.json` instead of
     `qwen3.5-4b-test.json`: `Path.with_suffix` took ".5-4b-test" for a file extension. The file was
     renamed (its contents name the model and split) and the code no longer uses `with_suffix` there.

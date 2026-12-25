@@ -128,8 +128,24 @@ def speakable(markdown: str) -> str:
     return " ".join(joined.split())
 
 
+FIRST_CLAUSE_CHARS = (15, 60)  # a long first sentence is spoken from its first clause in this range
+_CLAUSE_END = re.compile(r"[,;:\u2014](?=\s)|\s[\u2013-](?=\s)")
+
+
+def first_clause(sentence: str) -> int:
+    """Where to cut a long first sentence so the voice starts sooner: the last clause end (comma,
+    semicolon, colon or dash) within FIRST_CLAUSE_CHARS, or 0 to keep the sentence whole. Only clause
+    ends are used, so the pause falls where a speaker would pause anyway."""
+    low, high = FIRST_CLAUSE_CHARS
+    if len(sentence) <= high:
+        return 0
+    ends = [m.end() for m in _CLAUSE_END.finditer(sentence, 0, high) if m.end() >= low]
+    return ends[-1] if ends else 0
+
+
 def chunks(text: str, limit: int = MAX_SPEECH_CHARS) -> list[str]:
-    """Sentence groups of at most `limit` characters; the first is one sentence, to start soon."""
+    """Sentence groups of at most `limit` characters. The first is one sentence, or the first clause of
+    a long one, so the first words are made and heard soon (speech starts after it is synthesised)."""
     out: list[str] = []
     for sentence in _SENTENCE.split(text):
         while len(sentence) > limit:  # a very long sentence is split at a comma or space
@@ -139,7 +155,9 @@ def chunks(text: str, limit: int = MAX_SPEECH_CHARS) -> list[str]:
             sentence = sentence[cut:].strip()
         if not sentence:
             continue
-        if len(out) > 1 and len(out[-1]) + 1 + len(sentence) <= limit:
+        if not out and (cut := first_clause(sentence)):
+            out.extend([sentence[:cut].strip(), sentence[cut:].strip()])
+        elif len(out) > 1 and len(out[-1]) + 1 + len(sentence) <= limit:
             out[-1] = f"{out[-1]} {sentence}"
         else:
             out.append(sentence)

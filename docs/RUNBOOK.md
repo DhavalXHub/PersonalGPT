@@ -143,7 +143,10 @@ closer to your style and no worse at anything else. Settings → Writing style s
 2. Stop the app.
 3. Delete the project folder. That removes the app, its environment, the models, every cache and
    `personal\`. To keep your data, move `personal\` somewhere else first.
-4. Optional: `winget uninstall --id=astral-sh.uv -e` if you installed uv only for this.
+4. Optional, for each tool you installed only for this: `winget uninstall --id=astral-sh.uv -e`
+   (uv). Developers' tools, used for checks and pushes only: `Gitleaks.Gitleaks`, `Google.OSVScanner`,
+   `GitHub.cli`, and `OpenJS.NodeJS.22` and `Git.Git` if nothing else of yours uses them. Semgrep
+   lives in `.cache\uv-tools`, inside the project folder.
 
-Nothing was installed outside the project folder except uv, Node.js and git, if you installed them
-for it. No services, scheduled tasks, registry entries or startup items are created.
+Nothing else was installed outside the project folder. No services, scheduled tasks, registry
+entries or startup items are created.

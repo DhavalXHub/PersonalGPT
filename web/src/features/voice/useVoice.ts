@@ -155,7 +155,9 @@ export function useVoice({ onError, onHeard }: VoiceOptions) {
     (value: number) => {
       speaker.setSpeed(value);
       setSpeedState(value);
-      void sendJson("PUT", "/api/settings", { values: { speech_rate: value } }).catch(() => undefined);
+      void sendJson("PUT", "/api/settings", { values: { speech_rate: value } }).catch(() => {
+        setSpeechError("The reading speed is used now but could not be saved for next time.");
+      });
     },
     [speaker],
   );

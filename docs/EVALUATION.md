@@ -129,7 +129,7 @@ Recorded clips: FLEURS dev (CC-BY-4.0). Synthetic clips: invented questions read
 | whisper-small | cpu | recorded-gu (25) | 114.4% | 111.5% | 0.492 |
 | whisper-small | cpu | synthetic-en (24) | 3.6% | 1.5% | 0.492 |
 
-End of speech to first spoken word (qwen3.5-4b, 24 questions): p50 3.42 s, p95 6.333 s; cold 18.463 s.
+End of speech to first spoken word (qwen3.5-4b, 24 questions): p50 2.75 s, p95 4.78 s; cold 17.803 s.
 
 Source: `runs/evals/speech`.
 

@@ -68,10 +68,10 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 - **Done:** the shortlist table is in `docs/DECISIONS.md` (decision 31): Qwen3.5 4B is the default, Qwen3.5 0.8B the small model; the four losers' files are deleted. The vision projector now loads only for a turn with an image (it had loaded with every chat model), as section 6C asks; a test checks it.
 - **Done:** runtime settings and speed through the app (decision 32): flash attention on, KV cache q8_0; through the app with the network guard on, first word 0.10 s warm at p50 (0.75 s p95, 3.11 s cold) and 53.1 tokens a second, inside section 10's targets.
 - **Done:** embeddings (decision 33): Qwen3-Embedding 0.6B stays, with the Qwen3 reranker; "not in your files" below a reranker score of 0.97. Hybrid search with the reranker finds the right passage in the top five for 91.7% of test questions. EmbeddingGemma's lead was within noise and its licence is custom, so its files are deleted. Vectors now record which model made them, in files and in memories: search compares only like with like, and a change of model re-embeds at the next scan.
-- **Done:** speech (decision 34): Whisper large-v3 turbo on the GPU (English 3.2% word error rate), Whisper small on the CPU (3.4%). Hindi (30.9%) and Gujarati (66.5%) miss the 25% rule, so speech input stays English only. End of speech to the first spoken word: 3.42 s at p50.
+- **Done:** speech (decision 34): Whisper large-v3 turbo on the GPU (English 3.2% word error rate), Whisper small on the CPU (3.4%). Hindi (30.9%) and Gujarati (66.5%) miss the 25% rule, so speech input stays English only. End of speech to the first spoken word: 3.42 s at p50, then 2.75 s after the Phase 9 change below.
 - **Done:** images: Qwen3.5 4B's projector answered 24 of 26 synthetic picture questions; both misses were counting dots.
 - When F3 finishes: ablation table, layout choice, then F4 scaling runs and fit, then F5.
-- **Done:** VRAM of each model and mode (decision 36), the answers test, the memory test and the hidden-instruction run (Phase 5 exit). Spoken answers start 3.4 s after speech ends, mostly the CPU text-to-speech of the first sentence group: try a shorter first group in Phase 9.
+- **Done:** VRAM of each model and mode (decision 36), the answers test, the memory test and the hidden-instruction run (Phase 5 exit). **Done (Phase 9):** a long first sentence is spoken from its first clause; end of speech to first spoken word p50 3.42 → 2.75 s, p95 6.33 → 4.78 s (`runs/evals/speech/latency-qwen3.5-4b.json`; part of the gain is run-to-run noise, see decision 34).
 - In a gap with the GPU free and nothing else running: the full offline check (`scripts\check-offline.ps1`).
 
 - **First offline check** (`runs/offline-check/20261225-081241.json`, run while an evaluation held the GPU, so the app answered with Qwen3.5 0.8B on the CPU): 0 outside connections recorded, but the watcher stopped partway through, when Windows ran out of commit memory ("the paging file is too small"). So this run does not prove the whole session. Chat, "not in your files", speech in and out, and export passed. The image check could not pass on the CPU, which has no vision projector. The files and memory failures were mistakes in the check script, now fixed. The tool check failed because the 0.8B model answered without calling the calculator. The watcher now keeps going after such an error and counts it, and a run with any failed look fails. The full run waits for a gap with the GPU free (after F3), and runs alone, because running the app's CPU models beside an evaluation used too much memory.
@@ -85,6 +85,7 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 - Run `scripts\check-offline.ps1` once with Wi-Fi off (written in Phase 9).
 - Run the OWASP ZAP baseline against the app, which I could not do: ZAP needs Java, and both install only with admin rights. With the app running (`scripts\start.ps1`), install ZAP from zaproxy.org, then run `zap-baseline` against `http://127.0.0.1:8765` only, or ZAP's desktop app → Automated Scan → that URL. Fix or report what it finds (section 13).
 - Check the `ai_drafted` evaluation labels.
+- Firefox and WebKit browser checks (section 14, Phase 9): Playwright drives only its own builds of them, downloaded from Playwright's host, which section 6G does not list (decision 22). If you approve that source, run `npx playwright install firefox webkit` in `web\` and add both projects to `web\playwright.config.ts`; until then only Chromium (Edge) is tested.
 - Add your own folders in the app.
 - Run style tuning on your own writing in `personal\writing\`.
 - HellaSwag's GitHub home was removed by a wikiHow DMCA notice (September 2026). The F5 HellaSwag score uses the authors' Hugging Face copy for local evaluation only. Decide whether HellaSwag numbers may stay in the public README (decision 13).
@@ -100,6 +101,7 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 - Hindi and Gujarati speech output is not offered (decision 4), and neither is Hindi or Gujarati speech input: Whisper's word error rates on recorded clips were 30.9% and 66.5%, above the 25% rule (decision 34).
 - No shell or code-execution tool (decision 9).
 - Only 70.5% of answers drawn from your files carry a citation (citation precision is 95.7%). An answer without a citation now lists the passages it was written from, so it can still be checked (`web/e2e/app.spec.ts`).
+- Browser tests run in Chromium (Edge) only; Firefox and WebKit are untested (see Needs you).
 - The OWASP ZAP baseline has not run (see Needs you). Every other check in section 13 has run: see `docs/SECURITY_REVIEW.md`.
 
 ## Definition of done (section 15)

@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+import httpx
+
 from assistant import logs
 from assistant.catalog import CATALOG, ModelEntry, entry
 from assistant.config import Settings
@@ -55,6 +57,15 @@ def forge_runs(runs: Path) -> list[dict[str, Any]]:
                 continue
             found.append({"id": f"forge:{name}", "label": f"Forge {name}", "kind": "forge", "role": "chat"})
     return found
+
+
+async def _stop(closing: Awaitable[None]) -> None:
+    """Close a model server during cleanup. One that already died may raise while closing: that is
+    logged, and the cleanup goes on to the next one."""
+    try:
+        await closing
+    except (OSError, RuntimeError, TimeoutError, httpx.HTTPError) as exc:  # a dead process, a closed client
+        logs.event("close_failed", logging.WARNING, error=type(exc).__name__, where=logs.frames(exc)[-1:])
 
 
 class ModelManager:
@@ -212,8 +223,7 @@ class ModelManager:
             if value is engine:
                 del self._engines[key]
                 self._vision.discard(key[0])
-        with contextlib.suppress(Exception):
-            await engine.close()
+        await _stop(engine.close())
 
     async def _get(self, model_id: str, device: Device) -> Engine:
         async with self._loading:
@@ -222,8 +232,7 @@ class ModelManager:
             if server is not None and not getattr(server, "running", True):
                 logs.event("engine_restarted", logging.WARNING, model=model_id, device=device)
                 dead = self._engines.pop(key)
-                with contextlib.suppress(Exception):
-                    await dead.close()
+                await _stop(dead.close())
             if key not in self._engines:
                 started = time.perf_counter()
                 self._engines[key] = await self.factory(model_id, device)
@@ -254,8 +263,7 @@ class ModelManager:
         async with self._retrieval_lock:
             current = self._query_embedder
             if current is not None and getattr(current, "model_id", None) != self.embed_model:
-                with contextlib.suppress(Exception):
-                    await current.server.stop()
+                await _stop(current.server.stop())
                 current = self._query_embedder = None
             if current is None:
                 current = self._query_embedder = await self._start_retrieval(
@@ -275,8 +283,7 @@ class ModelManager:
                 async with self._retrieval_lock:
                     found = self._retrieval.pop((self.embed_model, "gpu"), None)
                 if found is not None:
-                    with contextlib.suppress(Exception):
-                        await found.server.stop()
+                    await _stop(found.server.stop())
                     if not self._gpu_in_use():
                         self.lock.release()
 
@@ -304,8 +311,7 @@ class ModelManager:
             if (model_id, device) in self._retrieval:
                 return self._retrieval[(model_id, device)]
             for other in [k for k in self._retrieval if k[0] == model_id]:
-                with contextlib.suppress(Exception):
-                    await self._retrieval.pop(other).server.stop()
+                await _stop(self._retrieval.pop(other).server.stop())
             try:
                 found = await self._start_retrieval(model_id, mode, device)
             except ModelUnavailableError:
@@ -402,26 +408,21 @@ class ModelManager:
 
     async def unload(self, device: Device | None = None) -> None:
         if self._stt is not None and (device is None or self._stt.device == device):
-            with contextlib.suppress(Exception):
-                await self._stt.close()
+            await _stop(self._stt.close())
             self._stt = None
         if self._tts is not None and device in (None, "cpu"):
-            with contextlib.suppress(Exception):
-                await self._tts.close()
+            await _stop(self._tts.close())
             self._tts = None
         for key in list(self._engines):
             if device is None or key[1] == device:
-                with contextlib.suppress(Exception):
-                    await self._engines.pop(key).close()
+                await _stop(self._engines.pop(key).close())
         if device in (None, "gpu"):
             self._vision.clear()
         for key in list(self._retrieval):
             if device is None or key[1] == device:
-                with contextlib.suppress(Exception):
-                    await self._retrieval.pop(key).server.stop()
+                await _stop(self._retrieval.pop(key).server.stop())
         if device in (None, "cpu") and self._query_embedder is not None:
-            with contextlib.suppress(Exception):
-                await self._query_embedder.server.stop()
+            await _stop(self._query_embedder.server.stop())
             self._query_embedder = None
         if device in (None, "gpu") and not self._gpu_in_use():
             self.lock.release()
@@ -433,8 +434,7 @@ class ModelManager:
         """Close a chat model's servers so the next answer starts it again (after the style changes)."""
         async with self._loading:
             for key in [k for k in self._engines if k[0] == model_id]:
-                with contextlib.suppress(Exception):
-                    await self._engines.pop(key).close()
+                await _stop(self._engines.pop(key).close())
 
     # -- real engines ------------------------------------------------------------------------------
     async def _default_factory(self, model_id: str, device: Device) -> Engine:

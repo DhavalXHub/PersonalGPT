@@ -153,6 +153,21 @@ def test_chunks_start_with_one_sentence_and_respect_the_limit() -> None:
     assert " ".join(parts) == text
 
 
+def test_a_long_first_sentence_starts_with_its_first_clause() -> None:
+    text = "Runner beans climb best on canes, so set them in before sowing, and water the base. Done."
+    parts = voice.chunks(text)
+    assert parts[0] == "Runner beans climb best on canes,"  # the last clause end within 60 characters
+    assert parts[1] == "so set them in before sowing, and water the base. Done."
+    assert " ".join(parts) == text
+    # Short first sentences, and long ones without a clause end in reach, stay whole.
+    assert voice.chunks("12 times 7 is 84. That is all.")[0] == "12 times 7 is 84."
+    long_plain = "The shed shelf is eighty four centimetres wide and holds the seed trays in winter."
+    assert voice.chunks(long_plain)[0] == long_plain
+    assert voice.chunks("Yes, the troughs close in November once the frost arrives at the allotment.")[0] == (
+        "Yes, the troughs close in November once the frost arrives at the allotment."
+    )  # the only comma is too early to be worth a pause
+
+
 def test_a_very_long_sentence_is_split_at_spaces() -> None:
     text = "word " * 400
     parts = voice.chunks(text.strip(), limit=100)

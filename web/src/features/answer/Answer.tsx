@@ -176,7 +176,7 @@ function Uncited({ sources, onOpen }: { sources: Source[]; onOpen: (source: Sour
             <li key={source.n}>
               <button
                 type="button"
-                className="inline-flex max-w-72 items-baseline gap-1.5 rounded-control border border-line bg-paper px-2 py-1 text-left text-caption hover:border-accent/60 focus-visible:border-accent"
+                className="inline-flex min-h-11 max-w-72 items-center gap-1.5 rounded-control border border-line bg-paper px-2.5 text-left text-caption hover:border-accent/60 focus-visible:border-accent"
                 onClick={() => {
                   onOpen(source);
                 }}

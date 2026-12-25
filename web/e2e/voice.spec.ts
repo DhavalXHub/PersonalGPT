@@ -34,9 +34,11 @@ test("a spoken question gets a spoken answer, with speed and stop", async ({ pag
   await expect(page.locator(".conversation").getByText("Why do runner beans need support?")).toBeVisible();
   const bar = page.getByRole("group", { name: "Reading aloud" });
   await expect(bar).toBeVisible();
-  await expect.poll(() => said.length).toBeGreaterThan(0);
-  // Markdown marks are not read out; the first piece is one sentence, sent while the answer streams.
-  expect(said[0]?.text).toBe("Runner beans climb because their stems twine: the growing tip circles until it touches something, then wraps around it.");
+  await expect.poll(() => said.length).toBeGreaterThan(1);
+  // Markdown marks are not read out. The first piece is sent while the answer streams; a long first
+  // sentence starts with its first clause, so the voice starts sooner, and the rest follows next.
+  expect(said[0]?.text).toBe("Runner beans climb because their stems twine:");
+  expect(said[1]?.text.startsWith("the growing tip circles until it touches something, then wraps around it.")).toBe(true);
   expect(said.every((s) => !s.text.includes("**"))).toBe(true);
 
   // Once written, the answer's own button stops the reading too.

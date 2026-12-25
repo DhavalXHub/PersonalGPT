@@ -309,7 +309,10 @@ export function AskScreen({ conversationId, thinkingDefault }: AskScreenProps) {
             }}
             onSend={(d) => void send(d)}
             onStop={() => {
-              if (conversationId) void stop(conversationId).catch(() => undefined);
+              if (conversationId)
+                void stop(conversationId).catch(() => {
+                  onError("The answer could not be stopped. It ends on its own, or reload the page.");
+                });
             }}
             onError={onError}
           />

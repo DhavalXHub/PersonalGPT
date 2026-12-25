@@ -41,6 +41,8 @@ export function App() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   useTheme(theme);
 
+  // Saved choices are a convenience. If they cannot be read or saved, the defaults or the new choice
+  // still apply in this window, and each screen reports a server it cannot reach on its own.
   useEffect(() => {
     getJson<SavedSettings>("/api/settings").then(
       (saved) => {

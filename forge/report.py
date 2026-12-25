@@ -26,10 +26,16 @@ from forge.tokenizer import load_tokenizer
 from forge.train import TrainConfig, evaluate, resolve, token_byte_lengths
 
 
-def run_table() -> list[dict[str, Any]]:
+def run_table(runs: Path = RUNS) -> list[dict[str, Any]]:
+    """Every finished training run. Skipped: folders that are not training runs (the Lighthouse scores
+    keep a summary.json too), throughput tests, and runs stopped before their first evaluation."""
     rows = []
-    for summary in sorted(RUNS.glob("*/summary.json")):
+    for summary in sorted(runs.glob("*/summary.json")):
+        if not (summary.parent / "config.json").exists() or summary.parent.name.endswith("throughput-test"):
+            continue
         data = json.loads(summary.read_text())
+        if data.get("final") is None:
+            continue
         config = json.loads((summary.parent / "config.json").read_text())
         model = config["model"]
         rows.append(
@@ -47,7 +53,7 @@ def run_table() -> list[dict[str, Any]]:
                 "best_val_loss": data["best_val_loss"],
             }
         )
-    (RUNS / "report.json").write_text(json.dumps(rows, indent=1))
+    (runs / "report.json").write_text(json.dumps(rows, indent=1))
     return rows
 
 

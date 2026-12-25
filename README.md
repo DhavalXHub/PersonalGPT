@@ -80,6 +80,9 @@ The model was chosen by measurement from five candidates (decision 31). Qwen3.5 
 | F2 | TinyStories, own 4,096-token BPE | 25.7 M parameters, 295 M tokens, 1.47 GPU hours, 0.440 bits per byte on the whole validation file | `runs/f2-tinystories/bpb_full.json` |
 | F2 in llama.cpp | the GGUF export | the same greedy tokens as PyTorch, log-probabilities within 3.5e-5 | `runs/f2-tinystories/llamacpp_check.json` |
 | F3 | five modern changes added one at a time to a GPT-2 layout, same parameters and tokens, three seeds each | RoPE −0.021 and QK-norm −0.008 bits per byte, both well past the seed spread; RMSNorm, SwiGLU and GQA within noise | `runs/f3-table.json` |
+| F4 | five sizes, 0.35 M to 12.6 M non-embedding parameters, 20 tokens per parameter | validation bits per byte from 1.167 to 0.459; fitted `L = 0.365 + 1522.7 × N^−0.591`, largest residual 0.005 (about the seed spread) | `runs/f4-fit.json` |
+
+![F4: validation bits per byte against model size, with the fitted power law](docs/figures/f4-scaling.svg)
 
 The full story of the runs, including what went wrong, is in [`docs/FORGE.md`](docs/FORGE.md).
 

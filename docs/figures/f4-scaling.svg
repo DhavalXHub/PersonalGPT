@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" width="640" height="400" font-family="system-ui, sans-serif" font-size="12">
+<rect width="640" height="400" fill="#ffffff"/>
+<text x="72" y="24" font-size="14" font-weight="600" fill="#111827">F4: validation bits per byte vs model size (20 tokens per parameter)</text>
+<line x1="169.3" y1="60" x2="169.3" y2="312" stroke="#e5e7eb"/>
+<text x="169.3" y="328" text-anchor="middle" fill="#374151">500k</text>
+<line x1="254.4" y1="60" x2="254.4" y2="312" stroke="#e5e7eb"/>
+<text x="254.4" y="328" text-anchor="middle" fill="#374151">1M</text>
+<line x1="339.5" y1="60" x2="339.5" y2="312" stroke="#e5e7eb"/>
+<text x="339.5" y="328" text-anchor="middle" fill="#374151">2M</text>
+<line x1="452.0" y1="60" x2="452.0" y2="312" stroke="#e5e7eb"/>
+<text x="452.0" y="328" text-anchor="middle" fill="#374151">5M</text>
+<line x1="537.1" y1="60" x2="537.1" y2="312" stroke="#e5e7eb"/>
+<text x="537.1" y="328" text-anchor="middle" fill="#374151">10M</text>
+<line x1="72" y1="278.2" x2="620" y2="278.2" stroke="#e5e7eb"/>
+<text x="66" y="282.2" text-anchor="end" fill="#374151">0.5</text>
+<line x1="72" y1="122.6" x2="620" y2="122.6" stroke="#e5e7eb"/>
+<text x="66" y="126.6" text-anchor="end" fill="#374151">1</text>
+<rect x="72" y="60" width="548" height="252" fill="none" stroke="#9ca3af"/>
+<text x="346.0" y="348" text-anchor="middle" fill="#111827">non-embedding parameters (log scale)</text>
+<text transform="translate(18 186.0) rotate(-90)" text-anchor="middle" fill="#111827">validation bits per byte (log scale)</text>
+<circle cx="126.6" cy="88.0" r="3.5" fill="#257de0"/>
+<circle cx="310.2" cy="205.5" r="3.5" fill="#257de0"/>
+<circle cx="404.8" cy="246.0" r="3.5" fill="#257de0"/>
+<circle cx="483.4" cy="272.5" r="3.5" fill="#257de0"/>
+<circle cx="565.4" cy="297.3" r="3.5" fill="#257de0"/>
+<polyline points="104.2,71.0 112.4,77.2 120.6,83.4 128.8,89.5 137.0,95.5 145.2,101.5 153.4,107.4 161.6,113.2 169.8,118.9 178.0,124.5 186.2,130.1 194.4,135.6 202.6,141.0 210.8,146.3 219.0,151.5 227.2,156.7 235.4,161.7 243.5,166.7 251.7,171.6 259.9,176.4 268.1,181.1 276.3,185.7 284.5,190.2 292.7,194.7 300.9,199.1 309.1,203.3 317.3,207.5 325.5,211.6 333.7,215.6 341.9,219.6 350.1,223.4 358.3,227.2 366.5,230.8 374.7,234.4 382.9,237.9 391.1,241.4 399.3,244.7 407.5,247.9 415.7,251.1 423.9,254.2 432.1,257.2 440.3,260.2 448.5,263.0 456.6,265.8 464.8,268.5 473.0,271.2 481.2,273.7 489.4,276.2 497.6,278.6 505.8,281.0 514.0,283.3 522.2,285.5 530.4,287.7 538.6,289.8 546.8,291.8 555.0,293.8 563.2,295.7 571.4,297.5 579.6,299.3 587.8,301.0" fill="none" stroke="#f47230" stroke-width="1.5" stroke-dasharray="5 4"/>
+<circle cx="80" cy="44" r="3.5" fill="#257de0"/>
+<text x="94" y="48" fill="#111827">measured runs</text>
+<line x1="205" y1="44" x2="221" y2="44" stroke="#f47230" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="227" y="48" fill="#111827">fit</text>
+<text x="72" y="368" fill="#374151">fit: L = 0.365 + 1522.66 * N^-0.591   max |residual| 0.0050, RMSE 0.0033 bits per byte</text>
+<text x="72" y="384" fill="#374151">data: TinyStories validation set, own 4,096-token BPE; source: runs/f4-*/summary.json</text>
+</svg>

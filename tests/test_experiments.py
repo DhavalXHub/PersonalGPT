@@ -10,7 +10,7 @@ import pytest
 from forge.ablations import LADDER, variants
 from forge.ablations import non_embedding as ablation_params
 from forge.f5 import BUDGET_HOURS, choose
-from forge.report import gpu_hours
+from forge.report import gpu_hours, run_table
 from forge.scaling import fit_power_law
 from forge.svgplot import Plot, Series, render
 
@@ -101,3 +101,30 @@ def test_gpu_hours_count_a_paused_job_once_at_its_largest_total(tmp_path: Path) 
     assert totals["jobs"]["f3-a"] == {"stage": "F3", "outcome": "done", "gpu_hours": 1.0}
     assert totals["stages"] == {"F3": 1.0, "F4": 0.5, "eval": 2.0}
     assert (totals["pretraining"], totals["other"]) == (1.5, 2.0)
+
+
+def test_the_run_table_lists_only_finished_training_runs(tmp_path: Path) -> None:
+    """`forge.report runs` failed on the Lighthouse scores' summary.json, which has no config."""
+    model = {"n_layer": 2, "d_model": 64}
+    final = {"val_loss": 1.0, "val_bpb": 0.5}
+    summary = {
+        "run_id": "",
+        "stage": "F2",
+        "params_non_embedding": 1,
+        "tokens": 2,
+        "gpu_hours": 0.1,
+        "train_flops": 3.0,
+        "final": final,
+        "best_val_loss": 1.0,
+    }
+    for name, has_config, last in [
+        ("f2-done", True, final),
+        ("lighthouse", False, final),
+        ("f5-m1-throughput-test", True, final),
+        ("f5-stopped", True, None),
+    ]:
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "summary.json").write_text(json.dumps(summary | {"run_id": name, "final": last}))
+        if has_config:
+            (tmp_path / name / "config.json").write_text(json.dumps({"model": model}))
+    assert [row["run_id"] for row in run_table(tmp_path)] == ["f2-done"]

@@ -61,7 +61,10 @@ def _fmt(v: float) -> str:
 
 
 def render(plot: Plot) -> str:
-    left, right, top, bottom = 72, 20, 40, 56 + 16 * len(plot.notes)
+    # One series is named by the title and axis; a legend would only repeat it. A legend for more sits
+    # in a row of its own above the plot, where it can never cover a point.
+    legend = plot.series if len(plot.series) > 1 else []
+    left, right, top, bottom = 72, 20, 40 + (20 if legend else 0), 56 + 16 * len(plot.notes)
     w, h = plot.width - left - right, plot.height - top - bottom
     xs = [x for s in plot.series for x in s.xs]
     ys = [y for s in plot.series for y in s.ys]
@@ -109,7 +112,7 @@ def render(plot: Plot) -> str:
         f'<text transform="translate(18 {top + h / 2}) rotate(-90)" text-anchor="middle" fill="#111827">'
         f"{escape(plot.y_label)}</text>"
     )
-    for i, s in enumerate(plot.series):
+    for s in plot.series:
         pts = list(zip(s.xs, s.ys, strict=True))
         if s.line and len(pts) > 1:
             path = " ".join(f"{tx(x):.1f},{ty(y):.1f}" for x, y in pts)
@@ -117,18 +120,22 @@ def render(plot: Plot) -> str:
             out.append(f'<polyline points="{path}" fill="none" stroke="{s.color}" stroke-width="1.5"{dash}/>')
         if s.points:
             out += [f'<circle cx="{tx(x):.1f}" cy="{ty(y):.1f}" r="3.5" fill="{s.color}"/>' for x, y in pts]
-        if len(plot.series) == 1:
-            continue  # one series is named by the title and axis; a legend would only repeat it
-        ly = top + 14 + 16 * i
-        marker = (
-            f'<circle cx="{left + w - 150}" cy="{ly - 4}" r="3.5" fill="{s.color}"/>'
-            if s.points
-            else f'<line x1="{left + w - 158}" y1="{ly - 4}" x2="{left + w - 142}" y2="{ly - 4}" '
-            f'stroke="{s.color}" stroke-width="1.5"{' stroke-dasharray="5 4"' if s.dashed else ""}/>'
-        )
-        out.append(marker)
-        out.append(f'<text x="{left + w - 136}" y="{ly}" fill="#111827">{escape(s.label)}</text>')
+    out += _legend(legend, left, 48)
     for i, note in enumerate(plot.notes):
         out.append(f'<text x="{left}" y="{top + h + 56 + 16 * i}" fill="#374151">{escape(note)}</text>')
     out.append("</svg>")
     return "\n".join(out) + "\n"
+
+
+def _legend(series: Sequence[Series], x: float, y: float) -> list[str]:
+    out: list[str] = []
+    for s in series:
+        if s.points:
+            out.append(f'<circle cx="{x + 8}" cy="{y - 4}" r="3.5" fill="{s.color}"/>')
+        else:
+            dash = ' stroke-dasharray="5 4"' if s.dashed else ""
+            ends = f'x1="{x}" y1="{y - 4}" x2="{x + 16}" y2="{y - 4}"'
+            out.append(f'<line {ends} stroke="{s.color}" stroke-width="1.5"{dash}/>')
+        out.append(f'<text x="{x + 22}" y="{y}" fill="#111827">{escape(s.label)}</text>')
+        x += 22 + 7 * len(s.label) + 20  # about 7 px a character at 12 px
+    return out

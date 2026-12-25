@@ -1,0 +1,205 @@
+"""Phase 9 failure tests: what the app does when a model is missing, damaged or crashes, when the GPU is
+short, when the window closes mid-answer, when two tabs ask at once, and with huge files and folders.
+
+Training on battery, overheating and a nearly full disk are in tests/test_guard.py; a crashing file
+reader is in tests/test_files.py.
+"""
+
+import asyncio
+import time
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, cast
+
+import httpx
+import pytest
+
+from assistant.app import Services, build_services
+from assistant.chat import BUSY, TurnOptions
+from assistant.config import Settings
+from assistant.engines.base import Engine, Event, GenerationParams, Message, TextDelta, ToolSpec
+from assistant.engines.mock import MockEngine, MockReply
+from assistant.models import ModelManager
+from forge.gpulock import GpuLock
+from tests.test_app import app_settings
+from tests.test_file_index import make_index
+
+
+@pytest.fixture
+def settings(tmp_path: Path) -> Settings:
+    return app_settings(tmp_path)
+
+
+def services_with(settings: Settings, factory: Any) -> Services:
+    return build_services(
+        settings, models=ModelManager(settings, factory=factory, lock=GpuLock(settings.runs))
+    )
+
+
+async def collect(stream: AsyncIterator[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [event async for event in stream]
+
+
+def text_of(events: list[dict[str, Any]]) -> str:
+    return "".join(e["text"] for e in events if e["type"] == "text")
+
+
+@dataclass
+class CrashingEngine(MockEngine):
+    """Streams a few words, then the connection to its server breaks, as when llama-server dies."""
+
+    crash_after: int = 2
+
+    async def chat(
+        self, messages: Sequence[Message], params: GenerationParams, tools: Sequence[ToolSpec] = ()
+    ) -> AsyncIterator[Event]:
+        for i, word in enumerate(["Runner", " beans", " twine", " around"]):
+            if i == self.crash_after:
+                raise httpx.RemoteProtocolError("server disconnected without sending a response")
+            yield TextDelta(word)
+
+
+class Factory:
+    """Builds engines and counts them. `broken` devices fail to load (a damaged file, a full GPU)."""
+
+    def __init__(self, broken: Sequence[str] = (), crash: bool = False) -> None:
+        self.broken, self.crash, self.made = set(broken), crash, []  # type: ignore[var-annotated]
+
+    async def __call__(self, model_id: str, device: str) -> Engine:
+        if device in self.broken:
+            raise RuntimeError(f"llama-server exited with code 1 while loading {model_id}")
+        engine: MockEngine
+        if self.crash and not self.made:
+            engine = CrashingEngine()
+        else:
+            engine = MockEngine(lambda messages, tools: MockReply("Twining stems need something to climb."))
+        self.made.append((model_id, device))
+        return engine
+
+
+def test_a_missing_model_says_how_to_get_it(settings: Settings) -> None:
+    s = services_with(settings, Factory())
+    cid = s.conversations.create(model_id="gemma-4-e4b")["id"]  # in the catalogue, never downloaded here
+    events = asyncio.run(collect(s.chat.send(cid, "Hello", TurnOptions())))
+    [error] = [e for e in events if e["type"] == "error"]
+    assert "not downloaded" in error["message"] and "scripts\\setup.ps1" in error["message"]
+
+
+def test_a_model_that_does_not_fit_on_the_gpu_runs_on_the_cpu_and_says_so(settings: Settings) -> None:
+    factory = Factory(broken=["gpu"])  # out of memory, or any other load failure on the GPU
+    s = services_with(settings, factory)
+    cid = s.conversations.create()["id"]
+    events = asyncio.run(collect(s.chat.send(cid, "Why do beans climb?", TurnOptions())))
+    notices = [e["message"] for e in events if e["type"] == "notice"]
+    assert any("did not fit on the GPU" in n for n in notices)
+    assert text_of(events) == "Twining stems need something to climb."
+    assert ("qwen3.5-4b", "cpu") in factory.made
+
+
+def test_a_damaged_model_is_reported_not_raised(settings: Settings) -> None:
+    s = services_with(settings, Factory(broken=["gpu", "cpu"]))  # llama-server refuses the file anywhere
+    cid = s.conversations.create()["id"]
+    events = asyncio.run(collect(s.chat.send(cid, "Hello", TurnOptions())))
+    assert [e["type"] for e in events] == ["error"]
+    assert "exited with code 1" in events[0]["message"]
+    assert [m.role for m in s.conversations.messages(cid)] == ["user"]  # the question is kept
+
+
+def test_a_crash_mid_answer_keeps_the_words_and_the_next_question_restarts_the_model(
+    settings: Settings,
+) -> None:
+    factory = Factory(crash=True)
+    s = services_with(settings, factory)
+    cid = s.conversations.create()["id"]
+    events = asyncio.run(collect(s.chat.send(cid, "Why do beans climb?", TurnOptions())))
+    [error] = [e for e in events if e["type"] == "error"]
+    assert "stopped while answering" in error["message"]
+    assert events[-1]["type"] in ("done", "title")
+    saved = s.conversations.messages(cid)
+    assert saved[-1].role == "assistant" and saved[-1].content == "Runner beans"  # what arrived is kept
+
+    again = asyncio.run(collect(s.chat.send(cid, "And peas?", TurnOptions())))
+    assert text_of(again) == "Twining stems need something to climb."
+    assert factory.made.count(("qwen3.5-4b", "gpu")) == 2  # a fresh engine, not the dead one
+
+
+def test_closing_the_window_mid_answer_keeps_what_was_written(settings: Settings) -> None:
+    s = services_with(settings, Factory())
+    cid = s.conversations.create()["id"]
+
+    async def leave_early() -> None:
+        stream = cast(
+            "AsyncGenerator[dict[str, Any]]", s.chat.send(cid, "Why do beans climb?", TurnOptions())
+        )
+        async for event in stream:
+            if event["type"] == "text":
+                break  # the browser went away after the first words
+        await stream.aclose()
+
+    asyncio.run(leave_early())
+    saved = s.conversations.messages(cid)
+    assert [m.role for m in saved] == ["user", "assistant"] and saved[-1].content == "Twining"
+    # The conversation is not left busy: the next question is answered.
+    events = asyncio.run(collect(s.chat.send(cid, "And peas?", TurnOptions())))
+    assert text_of(events) == "Twining stems need something to climb."
+
+
+def test_two_tabs_cannot_write_two_answers_at_once(settings: Settings) -> None:
+    async def slow(model_id: str, device: str) -> Engine:
+        return MockEngine(lambda messages, tools: MockReply("one two three four five six"), delay_s=0.05)
+
+    s = services_with(settings, slow)
+    cid = s.conversations.create()["id"]
+
+    async def both() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        first = asyncio.create_task(collect(s.chat.send(cid, "First tab", TurnOptions())))
+        await asyncio.sleep(0.12)  # the first answer is streaming
+        second = await collect(s.chat.send(cid, "Second tab", TurnOptions()))
+        return await first, second
+
+    first, second = asyncio.run(both())
+    assert text_of(first) == "one two three four five six"
+    assert second == [{"type": "error", "message": BUSY}]
+    assert [m.content for m in s.conversations.messages(cid)] == ["First tab", "one two three four five six"]
+    # Afterwards the conversation takes questions again, and Stop still reaches a running answer.
+    assert (
+        text_of(asyncio.run(collect(s.chat.send(cid, "Later", TurnOptions()))))
+        == "one two three four five six"
+    )
+
+
+def test_a_500_mb_file_is_skipped_with_its_reason(tmp_path: Path) -> None:
+    folder = tmp_path / "big"
+    folder.mkdir()
+    with (folder / "huge.txt").open("wb") as fh:  # sparse: no 500 MB written to the disk
+        fh.truncate(500 * 1024 * 1024)
+    (folder / "small.txt").write_text("The shed shelf is 84 cm wide.")
+    index = make_index(tmp_path)
+    fid = index.add_folder(str(folder))["id"]
+    counts = asyncio.run(index.scan(fid))
+    assert counts["indexed"] == 1 and counts["errors"] == 1
+    [problem] = index.problems(fid)
+    assert problem["reason"] == "larger than 50 MB"
+
+
+@pytest.mark.slow  # about 4.5 minutes on this laptop; CI runs it too
+def test_a_folder_of_20000_files_is_read_and_searched(tmp_path: Path) -> None:
+    folder = tmp_path / "many"
+    for d in range(20):
+        sub = folder / f"box-{d:02d}"
+        sub.mkdir(parents=True)
+        for n in range(1000):
+            (sub / f"note-{n:04d}.txt").write_text(f"Seed packet {d}-{n}: sow the beans in row {n % 40}.")
+    (folder / "box-07" / "note-0420.txt").write_text("The spare key hangs behind the blue watering can.")
+    index = make_index(tmp_path)  # the same reader as the app, without one process per file
+    fid = index.add_folder(str(folder))["id"]
+    started = time.monotonic()
+    counts = asyncio.run(index.scan(fid))
+    took = time.monotonic() - started
+    assert counts["indexed"] == 20_000 and counts["errors"] == 0
+    hit = asyncio.run(index.search("Where is the spare key?")).hits[0]
+    assert Path(hit.path) == Path("box-07", "note-0420.txt")
+    rescan = asyncio.run(index.scan(fid))
+    assert rescan["unchanged"] == 20_000 and rescan["indexed"] == 0
+    print(f"20,000 files indexed in {took:.0f} s")  # noqa: T201  (shown with -s)

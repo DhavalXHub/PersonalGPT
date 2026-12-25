@@ -201,9 +201,24 @@ class ModelManager:
     async def small_engine(self) -> Engine:
         return await self._get(SMALL_MODEL, "cpu")
 
+    async def discard(self, engine: Engine) -> None:
+        """Drop an engine that failed (its process died, say), so the next request starts a fresh one."""
+        for key, value in list(self._engines.items()):
+            if value is engine:
+                del self._engines[key]
+                self._vision.discard(key[0])
+        with contextlib.suppress(Exception):
+            await engine.close()
+
     async def _get(self, model_id: str, device: Device) -> Engine:
         async with self._loading:
             key = (model_id, device)
+            server = getattr(self._engines.get(key), "server", None)
+            if server is not None and not getattr(server, "running", True):
+                logs.event("engine_restarted", logging.WARNING, model=model_id, device=device)
+                dead = self._engines.pop(key)
+                with contextlib.suppress(Exception):
+                    await dead.close()
             if key not in self._engines:
                 started = time.perf_counter()
                 self._engines[key] = await self.factory(model_id, device)

@@ -11,11 +11,13 @@ import asyncio
 import contextlib
 import dataclasses
 import json
+import logging
 import time
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from assistant import logs
 from assistant.conversations import Conversations, Personas, StoredMessage
 from assistant.engines.base import (
     Done,
@@ -39,6 +41,9 @@ BASE_SYSTEM = (
 )
 MAX_TOOL_STEPS = 5
 MAX_TURN_SECONDS = 300.0
+BUSY = (
+    "An answer is still being written in this conversation, perhaps in another tab. Wait for it or stop it."
+)
 RECENT_KEPT = 4  # the newest messages are never summarised
 SUMMARY_PROMPT = (
     "Summarise the conversation below in at most 150 words for the assistant's own reference. "
@@ -123,38 +128,78 @@ class ChatService:
         event.set()
         return True
 
+    def _claim(self, cid: str) -> asyncio.Event | None:
+        """One answer at a time in a conversation (a second tab must not interleave a second one)."""
+        if cid in self._stops:
+            return None
+        event = self._stops[cid] = asyncio.Event()
+        return event
+
+    def _release(self, cid: str, event: asyncio.Event) -> None:
+        if self._stops.get(cid) is event:
+            del self._stops[cid]
+
     # -- entry points ------------------------------------------------------------------------------
     async def send(self, cid: str, text: str, opts: TurnOptions) -> AsyncIterator[dict[str, Any]]:
-        saved = self.conversations.add_message(
-            cid, "user", text, meta={"images": len(opts.images)} if opts.images else None
-        )
-        async for event in self._turn(cid, text, opts, user_message_id=saved.id):
-            yield event
+        stop = self._claim(cid)
+        if stop is None:
+            yield {"type": "error", "message": BUSY}
+            return
+        try:
+            saved = self.conversations.add_message(
+                cid, "user", text, meta={"images": len(opts.images)} if opts.images else None
+            )
+            async for event in self._turn(cid, text, opts, stop, user_message_id=saved.id):
+                yield event
+        finally:
+            self._release(cid, stop)
 
     async def regenerate(self, cid: str, opts: TurnOptions) -> AsyncIterator[dict[str, Any]]:
-        messages = self.conversations.messages(cid)
-        last_user = next((m for m in reversed(messages) if m.role == "user"), None)
-        if last_user is None:
-            yield {"type": "error", "message": "There is no question to answer again."}
+        stop = self._claim(cid)
+        if stop is None:
+            yield {"type": "error", "message": BUSY}
             return
-        self.conversations.truncate_from(cid, last_user.position + 1)
-        async for event in self._turn(cid, last_user.content, opts):
-            yield event
+        try:
+            messages = self.conversations.messages(cid)
+            last_user = next((m for m in reversed(messages) if m.role == "user"), None)
+            if last_user is None:
+                yield {"type": "error", "message": "There is no question to answer again."}
+                return
+            self.conversations.truncate_from(cid, last_user.position + 1)
+            async for event in self._turn(cid, last_user.content, opts, stop):
+                yield event
+        finally:
+            self._release(cid, stop)
 
     async def edit(
         self, cid: str, message_id: str, text: str, opts: TurnOptions
     ) -> AsyncIterator[dict[str, Any]]:
-        target = next((m for m in self.conversations.messages(cid) if m.id == message_id), None)
-        if target is None or target.role != "user":
-            yield {"type": "error", "message": "That message can no longer be edited."}
+        stop = self._claim(cid)
+        if stop is None:
+            yield {"type": "error", "message": BUSY}
             return
-        self.conversations.truncate_from(cid, target.position)
-        async for event in self.send(cid, text, opts):
-            yield event
+        try:
+            target = next((m for m in self.conversations.messages(cid) if m.id == message_id), None)
+            if target is None or target.role != "user":
+                yield {"type": "error", "message": "That message can no longer be edited."}
+                return
+            self.conversations.truncate_from(cid, target.position)
+            saved = self.conversations.add_message(
+                cid, "user", text, meta={"images": len(opts.images)} if opts.images else None
+            )
+            async for event in self._turn(cid, text, opts, stop, user_message_id=saved.id):
+                yield event
+        finally:
+            self._release(cid, stop)
 
     # -- the turn ----------------------------------------------------------------------------------
     async def _turn(
-        self, cid: str, text: str, opts: TurnOptions, user_message_id: str | None = None
+        self,
+        cid: str,
+        text: str,
+        opts: TurnOptions,
+        stop: asyncio.Event,
+        user_message_id: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """Stream one answer. `start` and `done` carry the ids of the messages saved for it, so the
         interface can swap its live copy for the stored one without showing both."""
@@ -164,7 +209,6 @@ class ChatService:
             return
         if opts.mode is None:
             opts = dataclasses.replace(opts, mode=conv.get("mode") or "chat")
-        stop = self._stops[cid] = asyncio.Event()
         started = time.monotonic()
         try:
             choice = await self.models.chat_engine(
@@ -172,7 +216,6 @@ class ChatService:
             )
         except Exception as exc:  # noqa: BLE001  (shown to the user as the reason no answer came)
             yield {"type": "error", "message": str(exc)}
-            self._stops.pop(cid, None)
             return
         engine = choice.engine
         yield {
@@ -204,7 +247,6 @@ class ChatService:
             saved = self.conversations.add_message(cid, "assistant", ctx.answer_override, meta=ctx.meta)
             yield {"type": "text", "text": ctx.answer_override}
             yield {"type": "done", "stopped": False, "meta": ctx.meta, "message_id": saved.id}
-            self._stops.pop(cid, None)
             return
 
         tools = ctx.tools if engine.info.supports_tools else []
@@ -246,8 +288,16 @@ class ChatService:
                 state.answer = ""
         except ContextTooLongError as exc:
             yield {"type": "error", "message": str(exc)}
+        except Exception as exc:  # noqa: BLE001  (the model process died or stopped answering)
+            logs.event("engine_failed", logging.ERROR, model=engine.info.id, error=type(exc).__name__)
+            await self.models.discard(engine)  # the next question starts it again
+            ctx.meta["error"] = type(exc).__name__
+            yield {
+                "type": "error",
+                "message": f"{engine.info.label} stopped while answering. Ask again to restart it.",
+            }
         finally:
-            self._stops.pop(cid, None)
+            self._release(cid, stop)
             meta = {
                 **ctx.meta,
                 "model": engine.info.id,

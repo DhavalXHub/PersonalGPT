@@ -246,6 +246,26 @@ def forge() -> str:
     return "\n".join(parts)
 
 
+def interface() -> str:
+    path = RUNS / "lighthouse" / "summary.json"
+    lh = load(path)
+    if lh is None:
+        return "Lighthouse: " + missing("cd web; node scripts/lighthouse.mjs")
+    rows = [
+        f"Lighthouse {lh['lighthouse']}, {lh['preset']} preset, on the test server with invented data. "
+        "Targets: performance 90+, accessibility 95+.",
+        "",
+        "| Screen | Performance | Accessibility | Best practices | Largest paint | Blocking time |",
+        "|---|---|---|---|---|---|",
+    ]
+    for name, r in lh["screens"].items():
+        rows.append(
+            f"| {name.title()} | {r['performance']} | {r['accessibility']} | {r['best_practices']} "
+            f"| {r['lcp_ms']} ms | {r['tbt_ms']} ms |"
+        )
+    return "\n".join([*rows, "", source(path)])
+
+
 SECTIONS: list[tuple[str, Callable[[], str]]] = [
     ("Assistant models", assistant_models),
     ("Speed and runtime settings", runtime),
@@ -256,6 +276,7 @@ SECTIONS: list[tuple[str, Callable[[], str]]] = [
     ("Images", images),
     ("Style tuning", style),
     ("Forge", forge),
+    ("Interface speed and accessibility", interface),
 ]
 
 

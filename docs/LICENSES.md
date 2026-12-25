@@ -40,6 +40,7 @@ Forge weights trained on TinyStories inherit CDLA-Sharing 1.0's share-alike term
 | llama.cpp (build b13703) | MIT | github.com/ggml-org/llama.cpp |
 | PyTorch | BSD-3-Clause | download.pytorch.org |
 | Fonts | Recorded in Phase 4 with the design choice | npm (`@fontsource/*`) |
+| Lighthouse 13.9.1 (development only: interface speed and accessibility checks, never shipped with the app) | Apache 2.0 | npm (`lighthouse`) |
 
 ## Licence notes
 

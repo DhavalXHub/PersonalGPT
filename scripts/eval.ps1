@@ -3,7 +3,7 @@
 #
 #   scripts\eval.ps1                          # everything (GPU, a few hours)
 #   scripts\eval.ps1 -Only files,hidden       # some groups: models, runtime, files, hidden, memory,
-#                                             # speech, images, style, forge
+#                                             # speech, images, style, forge, interface
 #   scripts\eval.ps1 -Limit 10                # a quick smoke run: the first 10 items of each test
 #   scripts\eval.ps1 -Shortlist               # also the models compared in the shortlist (setup.ps1 -Shortlist first)
 #
@@ -53,6 +53,15 @@ Step 'runtime-app' @('-m', 'evals.runtime', 'app')
 GpuStep 'files-retrieval' (@('evals.files_eval', 'retrieval', '--embed', $embed) + $lim)
 GpuStep 'files-answers' (@('evals.files_eval', 'answers', '--model', $model, '--split', 'test') + $lim)
 GpuStep 'files-scale' @('evals.search_scale', '--pieces', '50000', '--queries', '100')
+
+# Interface: Lighthouse on every main screen (no GPU; needs web\dist, from npm run build).
+if ($Only.Count -eq 0 -or $Only -contains 'interface') {
+    Write-Host '== interface' -ForegroundColor Cyan
+    Push-Location web
+    node scripts/lighthouse.mjs
+    if ($LASTEXITCODE -ne 0) { $failed += 'interface' }
+    Pop-Location
+}
 
 # Safety: hidden instructions and memory.
 GpuStep 'hidden' (@('evals.hidden_eval', '--model', $model, '--split', 'test') + $lim)

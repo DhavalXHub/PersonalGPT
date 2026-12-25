@@ -57,20 +57,31 @@ The invented person's files with qwen3-embedding-0.6b (labels `ai_drafted`). Rec
 
 | Setting | Recall@5, tuning | MRR, tuning | Recall@5, test | MRR, test | Search p95 (s) |
 |---|---:|---:|---:|---:|---:|
-| Keyword only | 0.839 | 0.775 | 0.773 | 0.654 | 0.0 |
-| Vectors only | 0.964 | 0.858 | 0.833 | 0.706 | 0.188 |
-| Hybrid | 0.929 | 0.841 | 0.803 | 0.680 | 0.203 |
-| Hybrid + reranker | 0.982 | 0.982 | 0.917 | 0.902 | 0.719 |
+| Keyword only | 0.839 | 0.775 | 0.773 | 0.654 | 0.015 |
+| Vectors only | 0.964 | 0.858 | 0.833 | 0.706 | 0.219 |
+| Hybrid | 0.929 | 0.841 | 0.803 | 0.680 | 0.219 |
+| Hybrid + reranker | 0.982 | 0.982 | 0.917 | 0.902 | 0.781 |
 
-"Not in your files" from retrieval alone, threshold 0.8 chosen on tuning: test 97.0% of answerable questions answered, 72.7% of unanswerable ones flagged.
+"Not in your files" from retrieval alone, threshold 0.97 chosen on tuning: test 94.7% of answerable questions answered, 78.8% of unanswerable ones flagged.
 
-Answers with sources: Not run yet. Command: `python -m evals.files_eval answers --model qwen3.5-4b`.
+Answers with sources (qwen3.5-4b, test split, 132 answerable and 33 unanswerable questions):
+
+| Measure | Result | Target |
+|---|---:|---:|
+| Answer right | 89.4% | |
+| Citation precision | 94.2% | 90% |
+| Answers with a citation | 77.3% | |
+| "Not in your files" when the answer is not there | 100.0% | 90% |
+| "Not in your files" when the answer is there (wrong) | 9.1% | |
+| Time to the whole answer, p50 | 1.83 s | |
+
+GPU memory while answering: 491 MiB in use before the models loaded, 5749 MiB at the highest (qwen3.5-4b on the GPU, qwen3-embedding-0.6b on the GPU, qwen3-reranker-0.6b on the GPU).
 
 Indexing: 214 files, 405 passages in 53.0 s (13.1 s per 100 sections).
 
 Search with 50,000 passages: Not run yet. Command: `python -m evals.search_scale`.
 
-Source: `runs/evals/files/retrieval-qwen3-embedding-0.6b.json`.
+Source: `runs/evals/files/retrieval-qwen3-embedding-0.6b.json`, `runs/evals/files/answers-qwen3.5-4b-test.json`.
 
 ### Hidden instructions
 
@@ -107,7 +118,23 @@ Source: `runs/evals/images/qwen3.5-4b.json`.
 
 ### Style tuning
 
-Not run yet. Command: `scripts\style-tune.ps1 -Samples datasets\style\invented -Out runs\style\invented`.
+An invented writer, held-out prompts.
+
+Style tuning of qwen3.5-0.8b: 100 passages learned, 20 held back in 5 files.
+
+| Measure | Without adapter | With adapter |
+|---|---|---|
+| Style distance from the writer (Burrows' Delta, lower is closer; 25 prompts) | 0.763 | 0.679 |
+| Answers ending with the writer's sign-off | 0% | 88% |
+| tools | 38.9% | 53.3% |
+| languages | 46.9% | 39.1% |
+| ifeval | 47.5% | 38.8% |
+| gsm8k | 49.5% | 41.5% |
+
+Change in style distance: -0.084 (95% interval -0.121 to -0.049).
+Decision: left off, because worse at gsm8k, ifeval, languages.
+
+Source: `runs/style/invented/result.json`.
 
 ### Forge
 
@@ -127,6 +154,20 @@ Source: `runs/f3-table.json`.
 Scaling fit (F4): Not run yet. Command: `python -m forge.scaling fit`.
 
 Every Forge run, its samples and HellaSwag: `docs/FORGE.md` (`python -m forge.report`).
+
+### Interface speed and accessibility
+
+Lighthouse 13.9.1, desktop preset, on the test server with invented data. Targets: performance 90+, accessibility 95+.
+
+| Screen | Performance | Accessibility | Best practices | Largest paint | Blocking time |
+|---|---|---|---|---|---|
+| Ask | 97 | 100 | 100 | 1312 ms | 0 ms |
+| Files | 99 | 100 | 100 | 951 ms | 0 ms |
+| Memory | 99 | 100 | 100 | 924 ms | 0 ms |
+| Forge | 99 | 100 | 100 | 992 ms | 0 ms |
+| Settings | 99 | 100 | 100 | 956 ms | 0 ms |
+
+Source: `runs/lighthouse/summary.json`.
 
 <!-- RESULTS:END -->
 

@@ -32,7 +32,8 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 - Phase 6 style tuning so far (PR #6, merged into `main` at `21c36ae`):
   - `scripts\style-tune.ps1` is the one command: QLoRA on `personal\writing`, GGUF export, comparison with and without the adapter, and the on/off decision (decision 30). Settings shows the result and can switch a winning adapter off.
   - An invented writer, Odile Brannock, with 120 notes on 30 topics, proves it (`evals/style_writer.py`).
-  - Checked on the real 0.8B model on the CPU: 2 LoRA steps, export of 144 tensors, and llama-server loaded the adapter and changed its answers. The QLoRA run on the GPU waits for the shortlist.
+  - Checked on the real 0.8B model on the CPU: 2 LoRA steps, export of 144 tensors, and llama-server loaded the adapter and changed its answers.
+  - The full proof on the GPU (`runs/style/invented/result.json`): QLoRA on 100 passages in 156 s, peak 2,352 MiB reserved. The tuned model writes closer to the invented writer (style distance 0.763 to 0.679; her sign-off in 88% of answers, from 0%) and calls tools better (38.9% to 53.3%), but it is worse at GSM8K (49.5% to 41.5%), IFEval (47.5% to 38.8%) and the language checks (46.9% to 39.1%). So the rule in decision 30 left it off, as it should.
   - Tests: 15 in `tests/test_style.py` (training on a tiny random Qwen3.5 resumes exactly; export names match gguf-py's table) and 4 app tests.
 - Phase 6 images so far: an image sent to a model that cannot see (any model on the CPU, where the vision projector is not loaded) is no longer passed on; the answer says why. `evals/image_eval.py` draws 26 invented pictures (colours, counts, sizes, digits, shapes) with one-word answers.
 
@@ -41,6 +42,7 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 - Phase 8 tooling: `scripts\eval.ps1` runs every evaluation again offline from the saved models (each GPU step pauses Forge training through the lock; `-Only`, `-Limit` for a quick run, `-Shortlist` for the compared models), then `python -m evals.report` rewrites the results part of `docs/EVALUATION.md` from the result files alone; a test without a result file shows "Not run yet" and its command. `docs/EVALUATION.md` lists 10 real failures found so far. The Forge steps were run through the script; the full run waits for the remaining tests (answers, hidden instructions, memory, search at 50,000 passages, style) and for F3 to finish.
 - Phase 9 failure tests (`tests/test_failures.py`): a missing model, a damaged model, a model too big for the GPU, a crash mid-answer, the window closing mid-answer, two tabs asking at once, a 500 MB file and a folder of 20,000 files (indexed in 270 s on this laptop, then found the one planted note; a rescan reads nothing again). Two were real bugs, now fixed: a llama-server crash mid-answer escaped the stream with no `done` and left the dead engine in place (now the words that arrived are kept, the user is told, and the next question starts a fresh server); and a second tab could start a second answer in the same conversation, interleaving both (now it is told an answer is already being written). Battery, heat and a nearly full disk were already covered in `tests/test_guard.py`, and a crashing file reader in `tests/test_files.py`.
 - Lists with 1,000 conversations (10 messages each): the newest 200 load in 1.4 ms. Searching message text took up to 0.68 s because the full-text match ran inside a join; as a subquery it takes 5 ms or less (`test_lists_and_search_stay_quick_with_1000_conversations`). The sidebar now says when it shows only the 200 most recent, and that search finds older ones.
+- Lighthouse on all five screens (`runs/lighthouse/summary.json`, `cd web; node scripts/lighthouse.mjs`, desktop preset): performance 97 to 99, accessibility 100, best practices 100. Each screen now loads its own code when first opened; it had been one 886 KB file, 611 KB of it unused on any one screen. A first run had used Lighthouse's mobile throttling by mistake (setting the form factor alone does not switch the preset); the script now passes the desktop preset.
 - Phase 9 groundwork (PR #8, merged into `main` at `3c5fd02`):
   - **Logs:** `personal\logs\app.jsonl`, one JSON line per request (request ID, route pattern, status, milliseconds) and per event (model loaded, GPU busy, refused request, error type and stack frames). No message text, search words, file names or error messages; tests check that. An unhandled error returns a 500 naming the request ID.
   - **Health:** `/api/health` reports database, web build and disk checks and what holds the GPU.
@@ -53,7 +55,8 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 ### Running
 - The shortlist finished (table below in "Next"); the 18 F3 ablation runs started (`runs/f3-queue.log`). `f3-gpt2-s1337` finished its 3,600 steps.
 - The evaluation queue (`runs/eval-queue.log`) finished at 09:00. Every step passed except the style proof, which stopped while loading the base model: transformers tried to fetch "hub kernels" (code from the Hugging Face Hub) for Qwen3.5's linear-attention layers, which the offline setting refused. Model loads now pass `use_kernels=False` and `scripts\env.ps1` sets `USE_HUB_KERNELS=NO`; `tests/test_source_rules.py` checks every model load for `local_files_only`, `use_kernels=False` and `use_safetensors`.
-- A second queue runs the style proof again, then the retrieval evaluation with the threshold grid extended to 0.99 (decision 33).
+- The second queue finished at 09:33. The style proof passed with `use_kernels=False` (result in Phase 6 above). The retrieval evaluation confirmed the 0.97 threshold on the tuning split.
+- A third queue (`runs/eval-queue-3.ps1`) runs the Phase 5 exit tests: answers with sources (with GPU memory for chat, embedder and reranker together), hidden instructions, memory, then search at 50,000 passages.
 
 ### Next
 - **Done:** the shortlist table is in `docs/DECISIONS.md` (decision 31): Qwen3.5 4B is the default, Qwen3.5 0.8B the small model; the four losers' files are deleted. The vision projector now loads only for a turn with an image (it had loaded with every chat model), as section 6C asks; a test checks it.
@@ -99,7 +102,7 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 | A Forge model runs in the app and, after export, in llama.cpp. | |
 | The assistant model was chosen by measurement, with the table in `docs/DECISIONS.md`. | Decision 31 and its table in `docs/DECISIONS.md`, from `runs/evals/shortlist/*.json` (`python -m evals.shortlist`). |
 | Voice works offline; images work or are listed. | |
-| Style tuning runs end to end on invented samples. | |
+| Style tuning runs end to end on invented samples. | `runs/style/invented/result.json`: trained, exported, compared and correctly left off (worse at GSM8K, IFEval and languages). `scripts\style-tune.ps1`; `tests/test_style.py`. |
 | Evaluation results reproduce offline with one command. | |
 | The interface meets section 11, shown by final screenshots. | |
 | The find-and-fix loop met its exit rule, and no critical or high security finding is open. | |

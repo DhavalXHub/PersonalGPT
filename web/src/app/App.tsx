@@ -1,15 +1,10 @@
 import { Bookmark, FlaskConical, FolderOpen, Keyboard, MessageSquare, Settings } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { getJson, sendJson } from "../api/client";
 import type { Settings as SavedSettings } from "../api/types";
-import { AskScreen } from "../features/ask/AskScreen";
-import { FilesScreen } from "../features/files/FilesScreen";
-import { ForgeScreen } from "../features/forge/ForgeScreen";
-import { MemoryScreen } from "../features/memory/MemoryScreen";
 import { CommandPalette } from "../features/palette/CommandPalette";
 import { ShortcutsDialog } from "../features/palette/ShortcutsDialog";
-import { SettingsScreen } from "../features/settings/SettingsScreen";
 import { ResourcesPopover } from "../features/status/ResourcesPopover";
 import type { Command } from "./commands";
 import { useShortcuts } from "./commands";
@@ -18,6 +13,14 @@ import type { Route } from "./route";
 import { useTheme } from "./theme";
 import type { ThemeChoice } from "./theme";
 import { railItem } from "./rail";
+
+// Each screen is its own file, fetched when first opened, so a screen does not wait for the code of
+// the others (the answer renderer with its syntax highlighting is most of the total).
+const AskScreen = lazy(() => import("../features/ask/AskScreen").then((m) => ({ default: m.AskScreen })));
+const FilesScreen = lazy(() => import("../features/files/FilesScreen").then((m) => ({ default: m.FilesScreen })));
+const MemoryScreen = lazy(() => import("../features/memory/MemoryScreen").then((m) => ({ default: m.MemoryScreen })));
+const ForgeScreen = lazy(() => import("../features/forge/ForgeScreen").then((m) => ({ default: m.ForgeScreen })));
+const SettingsScreen = lazy(() => import("../features/settings/SettingsScreen").then((m) => ({ default: m.SettingsScreen })));
 
 const NAV: { screen: Route["screen"]; label: string; icon: LucideIcon }[] = [
   { screen: "ask", label: "Ask", icon: MessageSquare },
@@ -112,11 +115,13 @@ export function App() {
         </div>
       </nav>
       <main id="main" className="min-w-0 flex-1">
-        {route.screen === "ask" && <AskScreen key="ask" conversationId={route.conversationId} thinkingDefault={thinking} />}
-        {route.screen === "files" && <FilesScreen />}
-        {route.screen === "memory" && <MemoryScreen />}
-        {route.screen === "forge" && <ForgeScreen />}
-        {route.screen === "settings" && <SettingsScreen theme={theme} onTheme={chooseTheme} />}
+        <Suspense fallback={null}>
+          {route.screen === "ask" && <AskScreen key="ask" conversationId={route.conversationId} thinkingDefault={thinking} />}
+          {route.screen === "files" && <FilesScreen />}
+          {route.screen === "memory" && <MemoryScreen />}
+          {route.screen === "forge" && <ForgeScreen />}
+          {route.screen === "settings" && <SettingsScreen theme={theme} onTheme={chooseTheme} />}
+        </Suspense>
       </main>
       <CommandPalette
         open={paletteOpen}

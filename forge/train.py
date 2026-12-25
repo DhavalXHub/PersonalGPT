@@ -316,7 +316,10 @@ def train(
     outcome, stop_reason = "done", ""
     try:
         while run.step < stop_at:
-            reason = _should_pause(run, guard, lock)
+            reason, stop = _should_pause(run, guard, lock)
+            if stop:
+                outcome, stop_reason = "stopped", reason
+                break
             if reason:
                 run.save()
                 last_ckpt = time.monotonic()
@@ -431,17 +434,22 @@ def _write_status(run_dir: Path, record: dict[str, Any]) -> None:
     tmp.replace(run_dir / "status.json")
 
 
-def _should_pause(run: Run, guard: TrainingGuard | None, lock: GpuLock | None) -> str:
+def _should_pause(run: Run, guard: TrainingGuard | None, lock: GpuLock | None) -> tuple[str, bool]:
+    """Why the run should pause, and whether it should stop for good instead. A stop goes straight to
+    the final save: pausing first moved model and optimizer state into RAM, which adds to the very
+    commit charge a page-file stop reacts to (round 5, row 5.8)."""
     action = run.control()
-    if action in ("pause", "stop"):
-        return f"{action} requested from the app"
+    if action == "stop":
+        return STOP_REQUESTED, True
+    if action == "pause":
+        return "pause requested from the app", False
     if guard is not None:
         decision = guard.check()
         if decision.action is not Action.RUN:
-            return decision.reason
+            return decision.reason, decision.action is Action.STOP
     if lock is not None and lock.pause_requested():
-        return "another job asked for the GPU"
-    return ""
+        return "another job asked for the GPU", False
+    return "", False
 
 
 PAUSE_POLL_S = 15.0  # how often a paused run looks again at the guard and the GPU

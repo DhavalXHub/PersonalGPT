@@ -155,3 +155,30 @@ def test_measuring_bits_per_byte_on_the_gpu_asks_the_assistant_for_it(
     monkeypatch.setattr(sys, "argv", ["report", "bpb", "--run", str(tmp_path / "f5-x"), "--device", "cuda"])
     report.main()
     assert asked == ["bpb f5-x"]
+
+
+def test_hellaswag_on_the_gpu_asks_the_assistant_for_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The HellaSwag evaluation took the lock without asking too, so with a model loaded in the app it
+    waited an hour and failed (round 5, row 5.4: the 4.16 fix missed this entry point)."""
+    import contextlib
+    import sys
+
+    from forge import hellaswag
+    from forge.gpulock import GpuLock
+
+    asked: list[str] = []
+
+    @contextlib.contextmanager
+    def held(_self: GpuLock, job: str, timeout: float = 0.0) -> Generator[None]:
+        asked.append(job)
+        yield
+
+    monkeypatch.setattr(GpuLock, "held", held)
+    monkeypatch.setattr(GpuLock, "acquire", lambda *_a, **_k: pytest.fail("took the lock without asking"))
+    monkeypatch.setattr(hellaswag, "run_eval", lambda *_a: {"acc": 0.25})
+    monkeypatch.setattr(hellaswag.netguard, "install", lambda: None)
+    monkeypatch.setattr(sys, "argv", ["hellaswag", "--run", str(tmp_path / "f5-x"), "--device", "cuda"])
+    hellaswag.main()
+    assert asked == ["hellaswag f5-x"]

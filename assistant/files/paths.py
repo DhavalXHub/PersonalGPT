@@ -99,15 +99,26 @@ def within(folder: Path, candidate: Path) -> Path | None:
 
 
 def inside(folder: Path, candidate: Path) -> Path | None:
-    """The file's real path if it lies inside `folder` (already resolved), else None."""
+    """The file's real path if it lies inside `folder` (already resolved), else None. A link or junction
+    anywhere on the way is refused before anything follows it: its target could be a network path, and
+    following it would contact that host (round 5, row 5.1). Each step is looked at without following
+    it, and only after the steps before it were found not to be links."""
     lexical = within(folder, candidate)
     if lexical is None:
         return None
+    step = folder
+    for part in lexical.relative_to(folder).parts:
+        step = step / part
+        if step.is_symlink() or step.is_junction():
+            return None
     try:
         real = lexical.resolve(strict=True)
     except OSError:
         return None
     return real if real.is_relative_to(folder) and real.is_file() else None
+
+
+LINK_NOT_FOLLOWED = "a link (links are not followed)"
 
 
 def _is_link(entry: os.DirEntry[str]) -> bool:
@@ -133,12 +144,11 @@ def walk(folder: Path) -> Iterator[tuple[Path, str | None]]:
             continue
         for entry in entries:
             path = Path(entry.path)
-            if entry.is_dir(follow_symlinks=False) or (entry.is_junction() and not entry.is_symlink()):
-                if (
-                    not _is_link(entry)
-                    and entry.name.lower() not in SKIP_DIRS
-                    and not entry.name.startswith(".")
-                ):
+            if _is_link(entry):
+                yield path, LINK_NOT_FOLLOWED  # nothing reads, stats or resolves a link (row 5.1)
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                if entry.name.lower() not in SKIP_DIRS and not entry.name.startswith("."):
                     stack.append(path)
                 continue
             if entry.name.startswith("~$"):
@@ -146,6 +156,6 @@ def walk(folder: Path) -> Iterator[tuple[Path, str | None]]:
             if path.suffix.lower() not in SUPPORTED:
                 yield path, "type not read"
             elif inside(folder, path) is None:
-                yield path, "a link that leads outside the folder"
+                yield path, "could not be opened"  # gone since it was listed, or not a regular file
             else:
                 yield path, None

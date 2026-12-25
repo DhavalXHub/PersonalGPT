@@ -12,7 +12,7 @@ from hypothesis import strategies as st
 from assistant.files import extract as extract_module
 from assistant.files.chunk import MAX_CHUNK_CHARS, MAX_WORDS, chunk_sections
 from assistant.files.extract import ExtractError, Section, decode, extract
-from assistant.files.paths import FolderError, check_folder, inside, walk
+from assistant.files.paths import LINK_NOT_FOLLOWED, FolderError, check_folder, inside, walk
 from assistant.files.worker import IsolatedReader, extract_isolated
 from assistant.winjob import KillOnCloseJob
 from evals.docgen import make_docx, make_pdf
@@ -291,5 +291,74 @@ def test_walk_skips_links_out_of_the_folder(tmp_path: Path) -> None:
     write(folder / "tool.exe", b"MZ")
     _winapi.CreateJunction(str(outside), str(folder / "escape"))
     found = {p.relative_to(folder).as_posix(): reason for p, reason in walk(folder.resolve())}
-    assert found == {"beans.md": None, "sub/shed.txt": None, "tool.exe": "type not read"}
+    assert found == {
+        "beans.md": None, "escape": LINK_NOT_FOLLOWED, "sub/shed.txt": None, "tool.exe": "type not read"
+    }  # fmt: skip
     assert inside(folder.resolve(), folder / "escape" / "secret.txt") is None
+
+
+def _follows(monkeypatch: pytest.MonkeyPatch, links: list[Path]) -> list[str]:
+    """Paths through one of `links` that something resolved or stat()ed, which follows the link."""
+    followed: list[str] = []
+    real_resolve, real_stat = Path.resolve, Path.stat
+
+    def through(path: Path) -> bool:
+        return any(path == link or link in path.parents for link in links)
+
+    def resolve(self: Path, strict: bool = False) -> Path:
+        if through(self):
+            followed.append(str(self))
+        return real_resolve(self, strict=strict)
+
+    def stat(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if follow_symlinks and through(self):
+            followed.append(str(self))
+        return real_stat(self, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    monkeypatch.setattr(Path, "stat", stat)
+    return followed
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")
+def test_a_path_through_a_junction_is_refused_before_it_is_followed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """inside() resolved the path, which follows every link on the way, and only then checked where it
+    ended (round 5, row 5.1)."""
+    import _winapi
+
+    outside = tmp_path / "outside"
+    write(outside / "secret.txt", "not yours")
+    folder = (tmp_path / "notes").resolve()
+    write(folder / "beans.md", "Beans.")
+    _winapi.CreateJunction(str(outside), str(folder / "escape"))
+    followed = _follows(monkeypatch, [folder / "escape"])
+    assert inside(folder, folder / "escape" / "secret.txt") is None
+    assert inside(folder, folder / "beans.md") == folder / "beans.md"
+    assert followed == []
+
+
+def test_links_in_a_folder_are_listed_but_never_followed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A link inside an added folder was resolved and stat()ed on every scan. Its target can be a network
+    path (//host/share), and following it makes Windows contact that host with the person's sign-in,
+    where the socket guard cannot see (round 5, row 5.1). The targets here are local."""
+    outside = tmp_path / "outside"
+    write(outside / "secret.md", "not yours")
+    write(outside / "dir" / "inner.md", "not yours either")
+    folder = (tmp_path / "notes").resolve()
+    write(folder / "beans.md", "Beans.")
+    try:
+        (folder / "notes.md").symlink_to(outside / "secret.md")
+        (folder / "more").symlink_to(outside / "dir", target_is_directory=True)
+    except OSError:
+        pytest.skip("this account cannot make symbolic links (Windows needs Developer Mode)")
+    links = [folder / "notes.md", folder / "more"]
+    followed = _follows(monkeypatch, links)
+    found = {p.relative_to(folder).as_posix(): reason for p, reason in walk(folder)}
+    assert found == {"beans.md": None, "more": LINK_NOT_FOLLOWED, "notes.md": LINK_NOT_FOLLOWED}
+    assert inside(folder, folder / "notes.md") is None
+    assert inside(folder, folder / "more" / "inner.md") is None
+    assert followed == []

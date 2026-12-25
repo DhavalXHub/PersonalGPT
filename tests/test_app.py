@@ -739,6 +739,47 @@ def test_retrieval_models_use_the_gpu_unless_training_holds_it(settings: Setting
     lock.release()
 
 
+def test_moving_a_search_model_off_the_gpu_leaves_a_call_under_way_alone(
+    settings: Settings, world: World
+) -> None:
+    """When a training job asked for the GPU, the next search stopped the reranker's GPU server under a
+    rerank still running on it, and that search failed (round 5, row 5.6). The busy one stays until the
+    hand-over finds it idle; an idle one is still stopped at once."""
+    lock = GpuLock(settings.runs)
+
+    async def scenario() -> None:
+        manager = ModelManager(settings, factory=world.factory, lock=lock)
+        stopped: list[str] = []
+
+        class Server:
+            def __init__(self, name: str) -> None:
+                self.name = name
+
+            async def stop(self) -> None:
+                stopped.append(self.name)
+
+        busy = SimpleNamespace(in_flight=1, server=Server("busy gpu"))
+        idle = SimpleNamespace(in_flight=0, server=Server("idle gpu"))
+        retrieval = manager._retrieval  # pyright: ignore[reportPrivateUsage]
+        retrieval[("qwen3-reranker-0.6b", "gpu")] = busy
+        retrieval[("qwen3-embedding-0.6b", "gpu")] = idle
+        started: list[tuple[str, str]] = []
+
+        async def start(model_id: str, mode: str, device: str) -> Any:
+            started.append((model_id, device))
+            return SimpleNamespace(in_flight=0, server=Server(f"{model_id} {device}"))
+
+        manager._start_retrieval = start  # type: ignore[method-assign]
+        manager._retrieval_device = lambda: "cpu"  # type: ignore[method-assign]
+        await manager._retrieval_server("qwen3-reranker-0.6b", "rerank")  # pyright: ignore[reportPrivateUsage]
+        await manager._retrieval_server("qwen3-embedding-0.6b", "embedding")  # pyright: ignore[reportPrivateUsage]
+        assert stopped == ["idle gpu"]
+        assert retrieval[("qwen3-reranker-0.6b", "gpu")] is busy  # left for the hand-over
+        assert started == [("qwen3-reranker-0.6b", "cpu"), ("qwen3-embedding-0.6b", "cpu")]
+
+    asyncio.run(scenario())
+
+
 def test_only_file_routes_get_the_large_body_limit() -> None:
     from assistant.security import UPLOAD_ROUTES
 

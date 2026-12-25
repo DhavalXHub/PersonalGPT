@@ -431,7 +431,11 @@ class ModelManager:
             if found is not None and _alive(found):
                 return found
             for other in [k for k in self._retrieval if k[0] == model_id]:
-                await _stop(self._retrieval.pop(other).server.stop())
+                # One still embedding or reranking for another request stays until it is idle: stopping
+                # it failed that request (round 5, row 5.6). A GPU one is retired by the hand-over,
+                # which waits for its calls; a CPU one by the next switch that finds it idle.
+                if not getattr(self._retrieval[other], "in_flight", 0):
+                    await _stop(self._retrieval.pop(other).server.stop())
             try:
                 with self._gpu_load() if device == "gpu" else contextlib.nullcontext():
                     found = await self._start_retrieval(model_id, mode, device)

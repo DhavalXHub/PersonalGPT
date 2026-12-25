@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from assistant.db import MIGRATIONS, Database
+from assistant.files import attachments
 from assistant.files.paths import FolderError, check_folder, on_local_drive, overlap, within
 
 FORMAT = 1
@@ -123,6 +124,10 @@ def _check_database(path: Path, app_root: Path, own: tuple[Path, Path]) -> None:
             if {"files", "folders"} <= tables
             else []
         )
+        has_conversations = "conversations" in tables
+        conversation_ids = (
+            [str(r[0]) for r in conn.execute("SELECT id FROM conversations")] if has_conversations else []
+        )
     finally:
         conn.close()
     if version > len(MIGRATIONS):
@@ -136,6 +141,10 @@ def _check_database(path: Path, app_root: Path, own: tuple[Path, Path]) -> None:
             if overlap(Path(folder), added):
                 raise BackupError(f"This export lists folders inside one another: {folder}.")
             added.append(Path(folder))
+    for cid in conversation_ids:  # an id names the folder that deleting the conversation removes
+        if not attachments.CONVERSATION_ID.fullmatch(cid):
+            shown = cid[:40]
+            raise BackupError(f"This export lists a conversation with an id PersonalGPT never makes: {shown}")
     for file, folder in files:  # Remove on a dropped file deletes it: only ever inside its own folder
         if within(Path(folder), Path(file)) is None:
             raise BackupError(f"This export lists a file outside its folder: {file[:200]}.")

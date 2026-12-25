@@ -141,7 +141,7 @@ export function ForgeScreen() {
 
   return (
     <div className="flex h-full min-h-0">
-      <aside aria-label="Runs" className="flex w-80 shrink-0 flex-col border-r border-line">
+      <aside aria-label="Runs" className="flex w-64 shrink-0 flex-col border-r border-line lg:w-80">
         <div className="flex items-center justify-between gap-2 p-4">
           <h1 className="text-h3 font-semibold">Forge studio</h1>
           <Button
@@ -192,7 +192,7 @@ export function ForgeScreen() {
 
       <section className="min-w-0 flex-1 overflow-y-auto">
         <div className="sticky top-0 z-20 border-b border-line bg-paper px-6 pt-4">
-          <div role="tablist" aria-label="Studio views" className="flex gap-1" onKeyDown={onTabKey}>
+          <div role="tablist" aria-label="Studio views" className="flex gap-1 overflow-x-auto" onKeyDown={onTabKey}>
             {TABS.map((t) => (
               <button
                 key={t.id}
@@ -202,7 +202,7 @@ export function ForgeScreen() {
                 aria-selected={tab === t.id}
                 aria-controls="forge-panel"
                 tabIndex={tab === t.id ? 0 : -1}
-                className="min-h-11 rounded-t-control px-3 text-ui text-muted aria-selected:border-b-2 aria-selected:border-accent aria-selected:font-medium aria-selected:text-ink"
+                className="min-h-11 shrink-0 whitespace-nowrap rounded-t-control px-3 text-ui text-muted aria-selected:border-b-2 aria-selected:border-accent aria-selected:font-medium aria-selected:text-ink"
                 onClick={() => {
                   setTab(t.id);
                 }}

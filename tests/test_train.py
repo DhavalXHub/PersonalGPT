@@ -104,6 +104,39 @@ def test_stop_from_the_app_checkpoints_and_exits(
     assert status["state"] == "stopped" and status["reason"] == "stop requested from the app"
 
 
+class LowOnC:
+    """Sensors for a guard stop: C: is below its 12 GB floor from the first look."""
+
+    def read(self) -> Reading:
+        return Reading(True, 50.0, None, None, 80.0, 11.0, 13.2, gpu_used_mib=300.0)
+
+
+def test_a_guard_stop_saves_and_exits_without_moving_state_to_ram(
+    tmp_path: Path,
+    token_files: tuple[Path, Path, Path],
+    tiny_config: ModelConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stop for disk or page file went through the pause path, which first moved model and optimizer
+    state into RAM (about 750 MB for F5), adding to the commit charge the guard was reacting to (round 5,
+    row 5.8). Stop from the app takes the same direct path."""
+    moved: list[str] = []
+    monkeypatch.setattr(Run, "offload", lambda self: moved.append("offload"))
+    run = tmp_path / "run"
+    guard = TrainingGuard(LowOnC(), own_gpu_mib=lambda: 0.0)
+    summary = train(tiny_train_config(token_files, tiny_config), run, guard=guard)
+    assert summary["outcome"] == "stopped" and moved == []
+    status = json.loads((run / "status.json").read_text())
+    assert status["state"] == "stopped" and status["reason"].startswith("C: has 11.0 GB free")
+    assert list((run / "ckpt").glob("step_*.pt"))  # saved before it ended
+
+    run2 = tmp_path / "run2"
+    run2.mkdir()
+    (run2 / "control.json").write_text(json.dumps({"action": "stop"}))
+    assert train(tiny_train_config(token_files, tiny_config), run2)["outcome"] == "stopped"
+    assert moved == []
+
+
 @pytest.mark.parametrize(("step", "expected"), [(0, 1e-3), (9, 1e-2), (10, 1e-2), (100, 1e-3), (500, 1e-3)])
 def test_learning_rate_schedule(step: int, expected: float) -> None:
     cfg = TrainConfig(

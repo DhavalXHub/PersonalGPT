@@ -121,7 +121,7 @@ def main() -> None:
     if args.device == "cuda":
         from forge.gpulock import GpuLock
 
-        lock = GpuLock().acquire(f"hellaswag {args.run.name}")
+        lock = GpuLock().held(f"hellaswag {args.run.name}")  # asks the holder to let go (row 5.4)
     with lock:
         result = run_eval(args.run, args.best, args.device, args.limit)
     shown = {k: v for k, v in result.items() if k != "predictions_norm"}

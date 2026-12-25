@@ -299,7 +299,8 @@ def main() -> None:
     started = time.time()
     up = adapters_up()
     try:
-        with Watcher(server.pid) as watcher, httpx.Client(base_url=url, timeout=60) as client:
+        client = httpx.Client(base_url=url, timeout=60, trust_env=False)  # never through a proxy
+        with Watcher(server.pid) as watcher, client:
             for _ in range(240):
                 with contextlib.suppress(httpx.HTTPError):
                     if client.get("/api/health").status_code == 200:

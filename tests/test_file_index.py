@@ -95,6 +95,20 @@ def test_scan_search_and_passage(tmp_path: Path) -> None:
     assert heading_hit.heading == "Beans"
 
 
+def test_a_folder_no_longer_on_a_local_drive_is_not_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A folder was checked for a local drive only when added. If its drive letter later names a network
+    share, scans read it over the network (round 5, row 5.1)."""
+    index = make_index(tmp_path)
+    folder = index.add_folder(str(garden(tmp_path)))
+    monkeypatch.setattr("assistant.files.index.on_local_drive", lambda path: False, raising=False)
+    assert asyncio.run(index.scan(folder["id"])) == {}
+    [row] = index.folders()
+    assert row["state"] == "error" and "no longer on a drive of this computer" in (row["message"] or "")
+    assert row["indexed_files"] == 0 and row["skipped_files"] == 0
+
+
 def test_nothing_relevant_is_not_found(tmp_path: Path) -> None:
     index = make_index(tmp_path)
     folder = index.add_folder(str(garden(tmp_path)))

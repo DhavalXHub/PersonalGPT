@@ -14,6 +14,17 @@ class AttachmentError(ValueError):
     """Shown to the user as it is."""
 
 
+CONVERSATION_ID = re.compile(r"[0-9a-f]{32}")  # what `new_id` makes
+
+
+def directory(personal: Path, cid: str) -> Path:
+    """Where a conversation's dropped files live. Only an id the app made can name it: on Windows
+    `attachments / "C:"` is the C: drive itself, and a restored export could hold any id (row 5.2)."""
+    if not CONVERSATION_ID.fullmatch(cid):
+        raise ValueError(f"not a conversation id: {cid[:40]!r}")
+    return personal / "attachments" / cid
+
+
 def safe_name(raw: str) -> str:
     """A plain file name: no folders, no characters Windows refuses, no reserved device names."""
     name = re.split(r"[\\/]", raw)[-1]

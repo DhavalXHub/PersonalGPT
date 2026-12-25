@@ -279,6 +279,42 @@ def test_an_export_that_lists_a_system_folder_or_has_a_bad_checksum_is_refused(
     assert [c["title"] for c in client.get("/api/conversations").json()] == ["Bean planting"]
 
 
+@pytest.mark.parametrize("cid", ["C:", "..", "../../x", "a" * 31, "A" * 32])
+def test_an_export_with_a_conversation_id_the_app_never_makes_is_refused(
+    client: TestClient, settings: Settings, tmp_path: Path, cid: str
+) -> None:
+    """Deleting a conversation removes personal/attachments/<id>. On Windows attachments / "C:" is the
+    C: drive itself, and an export's ids were never checked, so a crafted one could make Delete remove
+    files across that drive (round 5, row 5.2)."""
+    import sqlite3
+
+    fill(client, settings)
+    crafted = tmp_path / "crafted.db"
+    crafted.write_bytes(zipfile.ZipFile(io.BytesIO(export(client))).read("personalgpt.db"))
+    conn = sqlite3.connect(crafted)
+    first = "SELECT MIN(rowid) FROM conversations"
+    conn.execute(f"UPDATE conversations SET id = ? WHERE rowid = ({first})", (cid,))
+    conn.commit()
+    conn.close()
+    response = client.post(
+        "/api/privacy/restore",
+        files={"file": ("x.zip", hostile({"personalgpt.db": crafted.read_bytes()}), "application/zip")},
+    )
+    assert response.status_code == 400 and "an id PersonalGPT never makes" in response.json()["detail"]
+    assert [c["title"] for c in client.get("/api/conversations").json()] == ["Bean planting"]
+
+
+def test_attachment_folders_are_named_only_by_ids_the_app_makes(tmp_path: Path) -> None:
+    """The second guard, where the folder is built: a bad id names no folder (row 5.2)."""
+    from assistant.files import attachments
+
+    good = "0123456789abcdef0123456789abcdef"
+    assert attachments.directory(tmp_path, good) == tmp_path / "attachments" / good
+    for bad in ("C:", "..", "", "x/../..", good.upper()):
+        with pytest.raises(ValueError, match="not a conversation id"):
+            attachments.directory(tmp_path, bad)
+
+
 def test_a_restore_that_fails_partway_puts_the_persons_files_back(
     client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -170,6 +170,38 @@ def test_file_tools_search_and_read_inside_added_folders_only(
     assert "north fence" in results[0] and "84 cm" in results[1] and "not for the model" not in results[2]
 
 
+def test_read_file_refuses_a_name_found_in_two_added_folders(
+    client: TestClient, world: World, tmp_path: Path
+) -> None:
+    """With two added folders holding notes.md, read_file opened whichever folder came first, so the
+    model could answer from the wrong document (round 5, row 5.5). The full path still works."""
+    work, home = tmp_path / "work", tmp_path / "home"
+    for folder, text in ((work, "Work: the printer code is 4410."), (home, "Home: the shed key is blue.")):
+        folder.mkdir()
+        (folder / "notes.md").write_text(text)
+        add_and_wait(client, folder)
+    plan = iter([
+        (ToolCall("t1", "read_file", '{"path": "notes.md"}'),),
+        (ToolCall("t2", "read_file", f'{{"path": {str(home / "notes.md")!r}}}'.replace("'", '"')),),
+    ])  # fmt: skip
+    results: list[str] = []
+
+    def script(messages: Sequence[Message], tools: Sequence[ToolSpec]) -> MockReply:
+        if messages[-1].role == "tool":
+            results.append(messages[-1].content)
+        calls = next(plan, None)
+        return MockReply("", tool_calls=calls) if calls else MockReply("Done.")
+
+    world.script = script
+    cid = new_conversation(client)
+    evs = events(client.post(f"/api/conversations/{cid}/messages", json={"text": "read my notes"}))
+    tools = [e for e in evs if e["type"] == "tool"]
+    assert [t["status"] for t in tools] == ["error", "ok"]
+    assert "more than one added folder" in tools[0]["error"]
+    assert str(work / "notes.md") in tools[0]["error"] and str(home / "notes.md") in tools[0]["error"]
+    assert "printer" not in results[0] and "shed key is blue" in results[1]
+
+
 @dataclass
 class BreakableEmbedder(HashEmbedder):
     """Works until `broken`, then fails as a stopped embedding server does."""

@@ -16,7 +16,7 @@ from typing import Any
 from assistant.chat import ToolOutcome, TurnContext, wrap_data
 from assistant.engines.base import ToolCall, ToolSpec
 from assistant.files.index import FileIndex, Hit
-from assistant.files.paths import inside, readable
+from assistant.files.paths import inside, on_local_drive, readable
 from assistant.files.worker import extract_isolated
 from assistant.tools import ToolInputError, check_args
 
@@ -178,14 +178,22 @@ class FilesExtension:
         return ToolOutcome(block, event, extra_events=({"type": "sources", "sources": self._sources(ctx)},))
 
     def _resolve(self, raw: str) -> Path | None:
-        """The file, if it lies inside an added folder (links and junctions resolved)."""
+        """The file, if it lies inside an added folder (never through a link). A name found in more
+        than one folder is refused with their full paths, rather than reading whichever comes first,
+        which could be the wrong document (round 5, row 5.5)."""
+        matches: list[Path] = []
         for folder in self.index.folders():
             root = Path(folder["path"])
+            if not on_local_drive(root):  # its drive letter now names a network share (row 5.1)
+                continue
             candidate = Path(raw)
             found = inside(root, candidate if candidate.is_absolute() else root / candidate)
-            if found is not None and readable(root.resolve(), found):
-                return found
-        return None
+            if found is not None and readable(root, found) and found not in matches:
+                matches.append(found)
+        if len(matches) > 1:
+            listed = "; ".join(str(m) for m in matches[:5])
+            raise ToolInputError(f"that name is in more than one added folder; give the full path: {listed}")
+        return matches[0] if matches else None
 
     async def _read(self, raw: str) -> ToolOutcome:
         path = self._resolve(raw)

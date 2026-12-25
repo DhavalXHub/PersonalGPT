@@ -226,3 +226,64 @@ def test_a_cancelled_load_leaves_no_server_running(tmp_path: Path) -> None:
     pid = asyncio.run(scenario())
     assert server.proc is None
     assert not psutil.pid_exists(pid)
+
+
+_HEALTH_ONLY = """
+import http.server, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200 if self.path == "/health" else 404)
+        self.end_headers()
+    def log_message(self, *a):
+        pass
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+"""
+
+
+class _HealthOnly(ServerSpec):
+    def args(self, port: int, key: str) -> list[str]:
+        return [sys.executable, "-c", _HEALTH_ONLY, str(port)]
+
+
+def test_local_calls_never_go_through_a_system_proxy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """httpx took the Windows system proxy for 127.0.0.1 too: a remote proxy stopped every model from
+    loading, and a local one saw every prompt and the server's key (round 5, row 5.3). The proxy here is
+    a closed port, so a call that goes through it fails."""
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    server = LlamaServer(_HealthOnly(tmp_path / "llama-server.exe", tmp_path / "m.gguf", gpu_layers=0))
+
+    async def scenario() -> None:
+        try:
+            await server.start(timeout_s=20)
+        finally:
+            await server.stop()
+
+    asyncio.run(scenario())
+
+
+def test_every_http_client_ignores_proxy_settings() -> None:
+    """Each httpx client or call in the app, Forge and the scripts passes trust_env=False (row 5.3)."""
+    import ast
+
+    root = Path(__file__).resolve().parents[1]
+    missing: list[str] = []
+    for folder in ("assistant", "forge", "scripts", "evals"):
+        for path in sorted((root / folder).rglob("*.py")):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+                    continue
+                owner = node.func.value
+                if not (isinstance(owner, ast.Name) and owner.id == "httpx"):
+                    continue
+                if node.func.attr not in {"AsyncClient", "Client", "get", "post", "stream", "request", "put"}:
+                    continue
+                off = any(
+                    k.arg == "trust_env" and isinstance(k.value, ast.Constant) and k.value.value is False
+                    for k in node.keywords
+                )
+                if not off:
+                    missing.append(f"{path.relative_to(root).as_posix()}:{node.lineno}")
+    assert missing == []

@@ -8,6 +8,7 @@ import { Modal } from "../../components/Modal";
 import { Notice } from "../../components/Notice";
 import { locationLabel } from "../answer/SourceNote";
 import { SourceSheet } from "../answer/SourceSheet";
+import { folderStatus } from "./folderStatus";
 import { useFolders } from "./useFolders";
 
 export function FilesScreen() {
@@ -163,14 +164,6 @@ function AddFolder({ onAdd }: { onAdd: (path: string) => Promise<"added" | "alre
       )}
     </form>
   );
-}
-
-function folderStatus(folder: Folder): string {
-  if (folder.state === "new") return "Waiting to be read";
-  if (folder.state === "indexing") return folder.message ?? "Reading";
-  if (folder.state === "error") return folder.message ?? "Could not be read";
-  const files = folder.indexed_files === 1 ? "1 file" : `${folder.indexed_files.toLocaleString()} files`;
-  return `${files}, ${folder.passages.toLocaleString()} passages`;
 }
 
 function FolderRow({ folder, onRescan, onRemove }: { folder: Folder; onRescan: () => void; onRemove: () => void }) {

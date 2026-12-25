@@ -131,7 +131,7 @@ class LlamaServer:
     async def _wait_ready(self, timeout_s: float) -> None:
         assert self.proc is not None
         deadline = time.monotonic() + timeout_s
-        async with httpx.AsyncClient(timeout=2) as client:
+        async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
             while True:
                 code = self.proc.poll()
                 if code is not None:
@@ -211,7 +211,10 @@ class LlamaCppEngine:
     def client(self) -> httpx.AsyncClient:
         if self._client is None:
             self._client = httpx.AsyncClient(
-                base_url=self.server.url, headers=self.server.headers, timeout=STREAM_TIMEOUT
+                base_url=self.server.url,
+                headers=self.server.headers,
+                timeout=STREAM_TIMEOUT,
+                trust_env=False,
             )
         return self._client
 
@@ -332,7 +335,7 @@ class LlamaCppEmbedder:
         self.in_flight += 1
         try:
             async with httpx.AsyncClient(
-                base_url=self.server.url, headers=self.server.headers, timeout=120
+                base_url=self.server.url, headers=self.server.headers, timeout=120, trust_env=False
             ) as c:
                 r = await c.post("/v1/embeddings", json={"input": inputs, "encoding_format": "float"})
                 r.raise_for_status()
@@ -355,7 +358,7 @@ class LlamaCppReranker:
         self.in_flight += 1
         try:
             async with httpx.AsyncClient(
-                base_url=self.server.url, headers=self.server.headers, timeout=120
+                base_url=self.server.url, headers=self.server.headers, timeout=120, trust_env=False
             ) as c:
                 r = await c.post(
                     "/v1/rerank", json={"query": query, "documents": list(passages), "top_n": len(passages)}
@@ -380,7 +383,9 @@ class LlamaCppSpeaker:
 
     async def speak(self, text: str, voice: str, speed: float) -> bytes:
         body = {"input": text, "voice": voice, "speed": speed, "response_format": "wav"}
-        async with httpx.AsyncClient(base_url=self.server.url, headers=self.server.headers, timeout=120) as c:
+        async with httpx.AsyncClient(
+            base_url=self.server.url, headers=self.server.headers, timeout=120, trust_env=False
+        ) as c:
             r = await c.post("/v1/audio/speech", json=body)
             r.raise_for_status()
             return r.content
@@ -388,7 +393,7 @@ class LlamaCppSpeaker:
     async def voices(self) -> list[str]:
         if self._voices is None:
             async with httpx.AsyncClient(
-                base_url=self.server.url, headers=self.server.headers, timeout=30
+                base_url=self.server.url, headers=self.server.headers, timeout=30, trust_env=False
             ) as c:
                 r = await c.get("/props")
                 r.raise_for_status()

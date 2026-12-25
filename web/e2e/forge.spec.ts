@@ -111,4 +111,29 @@ test("the studio's views follow the tabs pattern from the keyboard", async ({ pa
     const size = await box.locator("xpath=..").boundingBox();
     expect(Math.min(size?.width ?? 0, size?.height ?? 0)).toBeGreaterThanOrEqual(44);
   }
+  // Every button on the screen, the charts' table toggles included (round 5, row 5.7: they were 26 px).
+  await page.getByRole("tab", { name: "Training" }).click();
+  const buttons = await page.getByRole("main").getByRole("button").all();
+  expect(buttons.length).toBeGreaterThan(0);
+  for (const button of buttons) {
+    if (!(await button.isVisible())) continue;
+    const size = await button.boundingBox();
+    const name = (await button.getAttribute("aria-label")) ?? (await button.innerText());
+    expect(size?.height ?? 0, name).toBeGreaterThanOrEqual(44);
+  }
+});
+
+test("the studio's tabs stay on one line on a 768 px screen", async ({ page }) => {
+  // Round 5's screen critique: "Inside the model" and "Side by side" wrapped onto three lines.
+  await page.setViewportSize({ width: 768, height: 900 });
+  await page.goto("/#/forge");
+  const tabs = page.getByRole("tab");
+  await expect(tabs).toHaveCount(4);
+  for (const tab of await tabs.all()) {
+    const size = await tab.boundingBox();
+    expect(size?.height ?? 0, await tab.innerText()).toBeLessThanOrEqual(48);
+  }
+  await page.getByRole("tab", { name: "Training" }).focus();
+  await page.keyboard.press("End");
+  await expect(page.getByRole("tab", { name: "Side by side" })).toBeInViewport();
 });

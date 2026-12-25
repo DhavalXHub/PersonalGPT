@@ -101,13 +101,13 @@ export function LineChart({ title, series, xLabel, yLabel, format = (y) => y.toP
 
   return (
     <figure className="viz relative rounded-sheet border border-line bg-raised p-4">
-      <div className="flex items-baseline justify-between gap-2">
+      <div className="flex items-center justify-between gap-2">
         <figcaption id={`${id}-t`} className="text-ui font-medium">
           {title}
         </figcaption>
         <button
           type="button"
-          className="rounded-control px-2 py-1 text-caption text-muted hover:bg-surface"
+          className="inline-flex min-h-11 items-center rounded-control px-3 text-caption text-muted hover:bg-surface"
           aria-pressed={table}
           onClick={() => {
             setTable(!table);

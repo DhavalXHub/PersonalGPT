@@ -53,7 +53,7 @@ class Server:
 
     def post(self, path: str, body: Mapping[str, object]) -> dict[str, Any]:
         headers = {"Authorization": f"Bearer {self.key}"}
-        r = httpx.post(self.url + path, json=body, headers=headers, timeout=120)
+        r = httpx.post(self.url + path, json=body, headers=headers, timeout=120, trust_env=False)
         r.raise_for_status()
         return r.json()
 
@@ -74,7 +74,7 @@ def cpu_server(binary: Path, gguf: Path, ctx: int) -> Generator[Server]:
             if proc.poll() is not None:
                 raise RuntimeError(f"llama-server exited with code {proc.returncode}")
             with contextlib.suppress(httpx.HTTPError):
-                if httpx.get(server.url + "/health", timeout=2).status_code == 200:
+                if httpx.get(server.url + "/health", timeout=2, trust_env=False).status_code == 200:
                     break
             if time.monotonic() > deadline:
                 raise TimeoutError("llama-server did not become ready in 60 s")

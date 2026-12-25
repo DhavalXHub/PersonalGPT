@@ -1,5 +1,6 @@
 """Conversations and answers: messages, approvals, and the pictures and files sent with them."""
 
+import contextlib
 import dataclasses
 import shutil
 from collections.abc import AsyncIterator, Sequence
@@ -100,7 +101,8 @@ def routes(s: Services) -> APIRouter:
             raise HTTPException(404, "No such conversation.")
         s.uploads.delete(sent - s.conversations.image_ids())  # keep a picture another chat still uses
         s.files.forget_cached_vectors()  # its dropped files went with it (foreign keys cascade)
-        shutil.rmtree(s.settings.personal / "attachments" / cid, ignore_errors=True)
+        with contextlib.suppress(ValueError):  # an id the app never made names no folder (row 5.2)
+            shutil.rmtree(attachments.directory(s.settings.personal, cid), ignore_errors=True)
         return Response(status_code=204)
 
     @router.get("/api/conversations/{cid}/export.md")
@@ -206,7 +208,7 @@ def routes(s: Services) -> APIRouter:
             data += chunk
             if attachments.too_large(len(data)):
                 raise HTTPException(413, attachments.TOO_LARGE)
-        directory = s.settings.personal / "attachments" / cid
+        directory = attachments.directory(s.settings.personal, cid)
         directory.mkdir(parents=True, exist_ok=True)
         target = attachments.unique_path(directory, name)
         target.write_bytes(bytes(data))

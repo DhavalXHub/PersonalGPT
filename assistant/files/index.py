@@ -25,7 +25,7 @@ from assistant.db import Database, new_id, now
 from assistant.engines.base import Embedder, Reranker, embedder_id
 from assistant.files.chunk import chunk_sections
 from assistant.files.extract import SUPPORTED
-from assistant.files.paths import FolderError, check_folder, inside, overlap, walk, within
+from assistant.files.paths import FolderError, check_folder, inside, on_local_drive, overlap, walk, within
 from assistant.files.worker import Extracted, IsolatedReader, extract_isolated
 
 EMBED_BATCH = 16
@@ -251,6 +251,9 @@ class FileIndex:
         if folder is None:
             return {}
         root = Path(folder["path"])
+        if not on_local_drive(root):  # its drive letter now names a network share (row 5.1)
+            self._set_state(folder_id, "error", "This folder is no longer on a drive of this computer.")
+            return {}
         if not root.is_dir():
             self._set_state(folder_id, "error", "The folder is no longer there.")
             return {}
@@ -263,7 +266,7 @@ class FileIndex:
             key = str(path)
             seen.add(key)
             try:
-                stat = path.stat()
+                stat = path.lstat()  # never follows a link: walk lists links without reading them
             except OSError:
                 continue
             row = known.get(key)
@@ -381,8 +384,8 @@ class FileIndex:
         stat: os.stat_result,
         extract: Extractor | None = None,
     ) -> bool:
-        if inside(root, path) is None:
-            self._record(folder_id, row, path, stat, "skipped", "a link that leads outside the folder")
+        if inside(root, path) is None:  # became a link, or left the folder, since the scan listed it
+            self._record(folder_id, row, path, stat, "skipped", "a link, or outside the folder")
             return False
         result = await asyncio.to_thread(extract or self._extract, path)
         if result.error is not None:

@@ -104,7 +104,7 @@ def _check_members(z: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
     return [m for m in members if not m.is_dir()]
 
 
-def _check_database(path: Path, app_root: Path) -> None:
+def _check_database(path: Path, app_root: Path, own: tuple[Path, Path]) -> None:
     if path.read_bytes()[:16] != b"SQLite format 3\x00":
         raise BackupError("The database in this archive is not an SQLite database.")
     conn = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
@@ -113,22 +113,36 @@ def _check_database(path: Path, app_root: Path) -> None:
             raise BackupError("The database in this archive is damaged.")
         version = int(conn.execute("PRAGMA user_version").fetchone()[0])
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        folders = [r[0] for r in conn.execute("SELECT path FROM folders")] if "folders" in tables else []
+        columns = {r[1] for r in conn.execute("PRAGMA table_info(folders)")}
+        query = "SELECT path, kind FROM folders" if "kind" in columns else "SELECT path, 'user' FROM folders"
+        folders = [(str(r[0]), str(r[1])) for r in conn.execute(query)] if "folders" in tables else []
     finally:
         conn.close()
     if version > len(MIGRATIONS):
         raise BackupError("This export comes from a newer version of PersonalGPT.")
     if not tables >= REQUIRED_TABLES:
         raise BackupError("The database in this archive is missing PersonalGPT's tables.")
-    for folder in folders:  # the same rules as adding a folder; one on another computer may be missing
-        try:
-            check_folder(str(folder), app_root)
-        except FolderError as exc:
-            if "does not exist" not in str(exc):
-                raise BackupError(f"This export lists a folder that cannot be added: {folder}.") from None
+    for folder, kind in folders:
+        _check_folder(folder, kind, app_root, own)
 
 
-def restore_zip(db: Database, personal: Path, archive: Path, app_root: Path) -> dict[str, Any]:
+def _check_folder(folder: str, kind: str, app_root: Path, own: tuple[Path, Path]) -> None:
+    """The rules for adding a folder by hand, except for the two folders the app adds inside its own:
+    the invented demo files, and the folders of files dropped into a conversation."""
+    demo, attachments = (p.resolve() for p in own)
+    path = Path(folder).resolve()
+    if path == demo if kind != "attachment" else path.is_relative_to(attachments):
+        return
+    try:
+        check_folder(folder, app_root)
+    except FolderError as exc:
+        if "does not exist" not in str(exc):  # a folder on another computer may be missing here
+            raise BackupError(f"This export lists a folder that cannot be added: {folder}.") from None
+
+
+def restore_zip(
+    db: Database, personal: Path, archive: Path, app_root: Path, demo_files: Path
+) -> dict[str, Any]:
     """Replace everything with the archive's contents. Nothing changes unless every check passes."""
     try:
         z = zipfile.ZipFile(archive)
@@ -150,7 +164,7 @@ def restore_zip(db: Database, personal: Path, archive: Path, app_root: Path) -> 
                     shutil.copyfileobj(src, dst, 1024 * 1024)
             except (zipfile.BadZipFile, zlib.error, EOFError) as exc:  # a CRC mismatch is BadZipFile
                 raise BackupError("This archive is damaged, so nothing was restored.") from exc
-        _check_database(staged / "personalgpt.db", app_root)
+        _check_database(staged / "personalgpt.db", app_root, (demo_files, personal / "attachments"))
         db.restore_from(staged / "personalgpt.db")
         old = Path(tmp) / "old"
         old.mkdir()

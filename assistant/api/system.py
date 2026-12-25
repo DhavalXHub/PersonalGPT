@@ -154,7 +154,12 @@ def routes(s: Services) -> APIRouter:
                     out.write(chunk)
             try:
                 result = await asyncio.to_thread(
-                    backup.restore_zip, s.db, s.settings.personal, archive, s.settings.root
+                    backup.restore_zip,
+                    s.db,
+                    s.settings.personal,
+                    archive,
+                    s.settings.root,
+                    s.settings.demo_files,
                 )
             except backup.BackupError as exc:
                 raise HTTPException(400, str(exc)) from exc

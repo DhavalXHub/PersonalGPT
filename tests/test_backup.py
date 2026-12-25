@@ -1,9 +1,11 @@
 """Export everything, restore it, delete everything (section 6H), through the API and on hostile archives."""
 
+import contextlib
 import io
 import json
+import time
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -26,13 +28,19 @@ def settings(tmp_path: Path) -> Settings:
     return app_settings(tmp_path)
 
 
-@pytest.fixture
-def client(settings: Settings) -> Iterator[TestClient]:
+@contextlib.contextmanager
+def running(settings: Settings) -> Generator[TestClient]:
     world = World()
     manager = ModelManager(settings, factory=world.factory, lock=GpuLock(settings.runs))
     app = create_app(build_services(settings, models=manager), token=TOKEN)
     with TestClient(app, base_url=BASE) as c:
         c.cookies.set("pgpt_session", TOKEN)
+        yield c
+
+
+@pytest.fixture
+def client(settings: Settings) -> Iterator[TestClient]:
+    with running(settings) as c:
         yield c
 
 
@@ -103,6 +111,27 @@ def test_delete_everything_then_restore_brings_it_all_back(client: TestClient, s
     assert list((settings.personal / "uploads").glob("*.png"))
 
 
+def test_restoring_a_normal_export_over_a_working_install(settings: Settings) -> None:
+    """Every normal export was refused: the demo folder and the dropped-file folders lie inside the app's
+    folder, and restore checked them like folders typed by hand (round 2 review H1)."""
+    settings.demo_files.mkdir(parents=True)
+    (settings.demo_files / "plot.md").write_text("The plot fee is 40 pounds a year.")
+    with running(settings) as client:
+        fill(client, settings)
+        deadline = time.time() + 10
+        while not any(f["path"] == str(settings.demo_files.resolve()) for f in folders(client)):
+            assert time.time() < deadline, "the demo folder was never added"
+            time.sleep(0.05)
+        archive = export(client)
+        restored = client.post("/api/privacy/restore", files={"file": ("e.zip", archive, "application/zip")})
+        assert restored.status_code == 200, restored.text
+        assert restored.json()["restored"]["conversations"] == 1
+
+
+def folders(client: TestClient) -> list[dict[str, Any]]:
+    return client.get("/api/folders").json()["folders"]
+
+
 def hostile(entries: dict[str, bytes], manifest: dict[str, Any] | None = None) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as z:
@@ -149,10 +178,10 @@ def test_a_damaged_or_foreign_database_is_refused(tmp_path: Path, settings: Sett
 
     db = Database(settings.personal / "personalgpt.db")
     with pytest.raises(backup.BackupError, match="missing PersonalGPT's tables"):
-        backup.restore_zip(db, settings.personal, archive, settings.root)
+        backup.restore_zip(db, settings.personal, archive, settings.root, settings.demo_files)
     archive.write_bytes(b"not a zip")
     with pytest.raises(backup.BackupError, match="not a zip"):
-        backup.restore_zip(db, settings.personal, archive, settings.root)
+        backup.restore_zip(db, settings.personal, archive, settings.root, settings.demo_files)
     db.close()
 
 
@@ -176,20 +205,21 @@ def test_an_export_that_lists_a_system_folder_or_has_a_bad_checksum_is_refused(
     fill(client, settings)
     original = export(client)
     db_bytes = zipfile.ZipFile(io.BytesIO(original)).read("personalgpt.db")
-    crafted = tmp_path / "crafted.db"
-    crafted.write_bytes(db_bytes)
-    conn = sqlite3.connect(crafted)
-    conn.execute(
-        "INSERT INTO folders(id, path, added) VALUES ('x', ?, 0)",
-        (os.environ.get("SYSTEMROOT", "C:\\Windows"),),
-    )
-    conn.commit()
-    conn.close()
-    response = client.post(
-        "/api/privacy/restore",
-        files={"file": ("x.zip", hostile({"personalgpt.db": crafted.read_bytes()}), "application/zip")},
-    )
-    assert response.status_code == 400 and "cannot be added" in response.json()["detail"]
+    for kind in ("user", "attachment"):  # a dropped-file folder is accepted only inside the app's own
+        crafted = tmp_path / f"crafted-{kind}.db"
+        crafted.write_bytes(db_bytes)
+        conn = sqlite3.connect(crafted)
+        conn.execute(
+            "INSERT INTO folders(id, path, added, kind) VALUES ('x', ?, 0, ?)",
+            (os.environ.get("SYSTEMROOT", "C:\\Windows"), kind),
+        )
+        conn.commit()
+        conn.close()
+        response = client.post(
+            "/api/privacy/restore",
+            files={"file": ("x.zip", hostile({"personalgpt.db": crafted.read_bytes()}), "application/zip")},
+        )
+        assert response.status_code == 400 and "cannot be added" in response.json()["detail"]
 
     damaged = bytearray(hostile({"personalgpt.db": db_bytes}))
     at = bytes(damaged).index(b"personalgpt.db") + len(b"personalgpt.db") + 40  # inside the compressed data

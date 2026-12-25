@@ -126,6 +126,10 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE folders ADD COLUMN conversation_id TEXT REFERENCES conversations(id) ON DELETE CASCADE;
     CREATE INDEX folders_by_conversation ON folders(conversation_id);
     """,
+    # 4: memories record which embedding model made their vector, so a change of model re-embeds them
+    """
+    ALTER TABLE memories ADD COLUMN embed_model TEXT;
+    """,
 )
 
 

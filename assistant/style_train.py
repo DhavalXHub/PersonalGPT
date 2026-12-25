@@ -110,10 +110,11 @@ def load_base(base_dir: Path, cfg: TuneConfig, quantize: bool) -> tuple[Any, Any
             device_map={"": 0},
             local_files_only=True,
             use_safetensors=True,
+            use_kernels=False,  # no kernel code fetched from the Hub: offline, and nothing unreviewed runs
         )
     else:
         model = AutoModelForCausalLM.from_pretrained(
-            base_dir, dtype=torch.float32, local_files_only=True, use_safetensors=True
+            base_dir, dtype=torch.float32, local_files_only=True, use_safetensors=True, use_kernels=False
         )
     model.config.use_cache = False
     model.activation_checkpointing_enable(activation_checkpointing_kwargs={"use_reentrant": False})

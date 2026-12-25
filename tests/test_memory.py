@@ -1,5 +1,6 @@
 """Memory: stored only on "remember" or an approved suggestion; never from documents; shown when used."""
 
+import asyncio
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Literal
@@ -176,3 +177,29 @@ def test_memory_page_api(client: TestClient) -> None:
     assert client.delete(f"/api/memories/{created['id']}").status_code == 204
     assert client.delete(f"/api/memories/{created['id']}").status_code == 404
     assert client.patch("/api/memories/nope", json={"text": "x"}).status_code == 404
+
+
+def test_memories_are_re_embedded_when_the_embedding_model_changes(tmp_path: Path) -> None:
+    from assistant.db import Database
+    from assistant.engines.base import Embedder
+    from assistant.memory import MemoryStore
+
+    class Named(HashEmbedder):
+        def __init__(self, model_id: str, dimensions: int) -> None:
+            super().__init__(dimensions=dimensions)
+            self.model_id = model_id
+
+    current: list[Embedder] = [Named("old-embedder", 64)]
+
+    async def get() -> Embedder:
+        return current[0]
+
+    store = MemoryStore(Database(tmp_path / "app.db"), get)
+    store.add("Mira waters the beans on Sundays.", "user")
+    assert asyncio.run(store.relevant("When are the beans watered?"))
+    assert store.db.one("SELECT embed_model FROM memories") == {"embed_model": "old-embedder"}
+    current[0] = Named("new-embedder", 48)  # another vector size: comparing old vectors would fail
+    assert [m["text"] for m in asyncio.run(store.relevant("When are the beans watered?"))] == [
+        "Mira waters the beans on Sundays."
+    ]
+    assert store.db.one("SELECT embed_model FROM memories") == {"embed_model": "new-embedder"}

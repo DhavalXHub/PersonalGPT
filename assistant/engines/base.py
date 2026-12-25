@@ -141,3 +141,8 @@ class Speaker(Protocol):
     async def voices(self) -> list[str]: ...
 
     async def close(self) -> None: ...
+
+
+def embedder_id(embedder: object) -> str:
+    """The name stored beside each vector: the model id, or the class for test embedders."""
+    return str(getattr(embedder, "model_id", type(embedder).__name__))

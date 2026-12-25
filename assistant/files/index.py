@@ -20,7 +20,7 @@ from typing import Any, Literal
 import numpy as np
 
 from assistant.db import Database, new_id, now
-from assistant.engines.base import Embedder, Reranker
+from assistant.engines.base import Embedder, Reranker, embedder_id
 from assistant.files.chunk import chunk_sections
 from assistant.files.extract import SUPPORTED
 from assistant.files.paths import check_folder, inside, walk
@@ -31,7 +31,10 @@ RRF_K = 60
 CANDIDATES = 30
 CPU_CANDIDATES = 6  # the CPU reranks about 220 tokens a second, so fewer candidates there (decision 24)
 TOP = 6
-FOUND_SCORE = 0.5  # reranker relevance below which a passage does not count as an answer (tuned in evals)
+# Reranker relevance below which nothing counts as an answer, per reranker model (decision 33). Each model has
+# its own scale; rerankers not tuned here, such as the test one (a share of query words), use the default.
+FOUND_SCORE = {"qwen3-reranker-0.6b": 0.97}
+DEFAULT_FOUND_SCORE = 0.5
 WORDS = re.compile(r"\w+", re.UNICODE)
 
 Extractor = Callable[[Path], Extracted]
@@ -100,8 +103,9 @@ class FileIndex:
         self._embedder, self._reranker = embedder, reranker
         self._extract: Extractor = extractor or self._reader.read
         self._scan_lock = asyncio.Lock()
-        self.candidates, self.found_score = CANDIDATES, FOUND_SCORE  # tuned on the tuning split
-        self._matrix: tuple[np.ndarray[Any, Any], list[int], np.ndarray[Any, Any]] | None = None
+        self.candidates = CANDIDATES
+        self.found_score: float | None = None  # set by the evaluations; None: the reranker's own
+        self._matrix: tuple[str, np.ndarray[Any, Any], list[int], np.ndarray[Any, Any]] | None = None
 
     # -- folders ------------------------------------------------------------------------------------
     def folders(self) -> list[dict[str, Any]]:
@@ -263,10 +267,45 @@ class FileIndex:
             if key not in seen:
                 self.db.execute("DELETE FROM files WHERE id = ?", (row["id"],))
                 counts["removed"] += 1
+        counts["re_embedded"] = await self._refresh_vectors(folder_id)
         self._matrix = None
         self.db.execute("UPDATE folders SET scanned = ? WHERE id = ?", (now(), folder_id))
         self._set_state(folder_id, "ready", None)
         return counts
+
+    async def _refresh_vectors(self, folder_id: str) -> int:
+        """Re-embed passages whose vector came from another embedding model (the default changed), so
+        vector search compares like with like. Until then search uses keywords for those passages."""
+        try:
+            embedder = await self._embedder()
+        except Exception:  # noqa: BLE001  (no embedding model now: try again at the next scan)
+            return 0
+        model = embedder_id(embedder)
+        stale = self.db.all(
+            "SELECT c.id, c.text FROM chunks c JOIN files f ON f.id = c.file_id "
+            "WHERE f.folder_id = ? AND (c.embed_model IS NOT ? OR c.embedding IS NULL) ORDER BY c.id",
+            (folder_id, model),
+        )
+        done = 0
+        for i in range(0, len(stale), EMBED_BATCH):
+            batch = stale[i : i + EMBED_BATCH]
+            if not self._exists(folder_id):
+                break
+            self._set_state(
+                folder_id, "indexing", f"Updating search vectors: {i + len(batch)} of {len(stale)}"
+            )
+            try:
+                vectors = await embedder.embed([r["text"] for r in batch], "document")
+            except Exception:  # noqa: BLE001  (left for the next scan; keyword search still finds them)
+                break
+            with self.db.transaction() as conn:
+                for r, v in zip(batch, vectors, strict=True):
+                    conn.execute(
+                        "UPDATE chunks SET embedding = ?, embed_model = ? WHERE id = ?",
+                        (_blob(v), model, r["id"]),
+                    )
+            done += len(batch)
+        return done
 
     def _exists(self, folder_id: str) -> bool:
         return self.db.one("SELECT 1 AS x FROM folders WHERE id = ?", (folder_id,)) is not None
@@ -324,7 +363,7 @@ class FileIndex:
             )
             return False
         fid = self._record(folder_id, row, path, stat, "indexed", None)
-        model = getattr(embedder, "model_id", type(embedder).__name__)
+        model = embedder_id(embedder)
         with self.db.transaction() as conn:
             conn.execute("UPDATE files SET warnings = ? WHERE id = ?", (json.dumps(result.warnings), fid))
             section_ids: list[int] = []
@@ -338,9 +377,19 @@ class FileIndex:
                 conn.execute(
                     "INSERT INTO chunks(file_id, section_id, ordinal, start, end, page, heading, text, "
                     "embedding, embed_model) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (fid, section_ids[c.section], c.ordinal, c.start, c.end, c.page, c.heading, c.text,
-                     _blob(v), model),
-                )  # fmt: skip
+                    (
+                        fid,
+                        section_ids[c.section],
+                        c.ordinal,
+                        c.start,
+                        c.end,
+                        c.page,
+                        c.heading,
+                        c.text,
+                        _blob(v),
+                        model,
+                    ),
+                )
         return True
 
     # -- search -------------------------------------------------------------------------------------
@@ -369,12 +418,16 @@ class FileIndex:
             if getattr(reranker, "device", "gpu") == "cpu" and candidates is None:
                 rows = rows[:CPU_CANDIDATES]
             scores = await reranker.rerank(query, [_rerank_text(r) for r in rows])
+            threshold = self.found_score
+            if threshold is None:
+                threshold = FOUND_SCORE.get(embedder_id(reranker), DEFAULT_FOUND_SCORE)
         else:  # rank order only, scored so the first result passes the threshold
             scores = [1.0 / (1 + i) for i in range(len(rows))]
+            threshold = 1.0
         ranked = sorted(zip(rows, scores, strict=True), key=lambda p: -p[1])[:top]
         hits = [_hit(r, s) for r, s in ranked]
         best = hits[0].score if hits else None
-        return SearchResult(hits, best is not None and best >= self.found_score, best)
+        return SearchResult(hits, best is not None and best >= threshold, best)
 
     def _searchable(self) -> list[str]:
         """Folders the user added (and the demo folder); files dropped into chats are searched apart."""
@@ -393,33 +446,35 @@ class FileIndex:
         return [int(r["id"]) for r in self.db.all(sql, (match, *folder_ids, limit))]
 
     async def _vector(self, query: str, folder_ids: Sequence[str], limit: int = 50) -> list[int]:
-        matrix, ids, folders = self._load_matrix()
+        embedder = await self._embedder()
+        matrix, ids, folders = self._load_matrix(embedder_id(embedder))
         if not ids:
             return []
         mask = np.isin(folders, list(folder_ids))
         if not mask.any():
             return []
-        embedder = await self._embedder()
         q = np.asarray((await embedder.embed([query], "query"))[0], dtype=np.float32)
         q /= np.linalg.norm(q) or 1.0
         scores = np.where(mask, matrix @ q, -np.inf)
         order = np.argsort(-scores)[: min(limit, int(mask.sum()))]
         return [ids[int(i)] for i in order]
 
-    def _load_matrix(self) -> tuple[np.ndarray[Any, Any], list[int], np.ndarray[Any, Any]]:
-        if self._matrix is None:
+    def _load_matrix(self, model: str) -> tuple[np.ndarray[Any, Any], list[int], np.ndarray[Any, Any]]:
+        """Vectors made by `model` only: another model's vectors live in a different space."""
+        if self._matrix is None or self._matrix[0] != model:
             rows = self.db.all(
                 "SELECT c.id, c.embedding, f.folder_id FROM chunks c JOIN files f ON f.id = c.file_id "
-                "WHERE c.embedding IS NOT NULL ORDER BY c.id"
+                "WHERE c.embedding IS NOT NULL AND c.embed_model = ? ORDER BY c.id",
+                (model,),
             )
             if not rows:
-                self._matrix = (np.zeros((0, 1), dtype=np.float32), [], np.array([], dtype=object))
+                self._matrix = (model, np.zeros((0, 1), dtype=np.float32), [], np.array([], dtype=object))
             else:
                 m = np.stack([np.frombuffer(r["embedding"], dtype=np.float32) for r in rows])
                 m /= np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-12)
                 folders = np.array([r["folder_id"] for r in rows], dtype=object)
-                self._matrix = (m, [int(r["id"]) for r in rows], folders)
-        return self._matrix
+                self._matrix = (model, m, [int(r["id"]) for r in rows], folders)
+        return self._matrix[1:]
 
     def _chunks(self, ids: Sequence[int]) -> list[dict[str, Any]]:
         if not ids:

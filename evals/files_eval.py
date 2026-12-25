@@ -36,7 +36,7 @@ from evals.speed import percentile
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "runs" / "evals" / "files"
 MODES: tuple[SearchMode, ...] = ("keyword", "vector", "hybrid", "rerank")
-THRESHOLDS = (0.01, 0.02, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
+THRESHOLDS = (0.01, 0.02, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.97, 0.98, 0.99)
 CITATION = re.compile(r"\[(\d{1,2})\]")
 
 

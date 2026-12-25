@@ -13,7 +13,7 @@ PersonalGPT's own code is © DhavalXHub, all rights reserved. It uses the third-
 | Ministral 3 3B Instruct 2512 (GGUF) | Apache 2.0 | `mistralai/Ministral-3-3B-Instruct-2512-GGUF` | Chat candidate |
 | gpt-oss-20b (GGUF) | Apache 2.0 | `ggml-org/gpt-oss-20b-GGUF` | Chat candidate |
 | Qwen3-Embedding-0.6B (GGUF) | Apache 2.0 | `Qwen/Qwen3-Embedding-0.6B-GGUF` | Embeddings candidate |
-| EmbeddingGemma-300M (GGUF) | Gemma Terms of Use (no licence tag on the GGUF repo) | `ggml-org/embeddinggemma-300M-GGUF` | Embeddings candidate, measured only |
+| EmbeddingGemma-300M (GGUF) | Gemma Terms of Use (no licence tag on the GGUF repo) | `ggml-org/embeddinggemma-300M-GGUF` | Embeddings candidate: measured, not used (decision 33); files deleted |
 | Qwen3-Reranker-0.6B (GGUF) | Apache 2.0 | `ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF` | Reranker |
 | Whisper small, Whisper large-v3-turbo | Apache 2.0, MIT | `openai/whisper-small`, `openai/whisper-large-v3-turbo` | Speech to text |
 | Kokoro-82M (GGUF) | Apache 2.0 | `ggml-org/Kokoro-82M-GGUF` (from `hexgrad/Kokoro-82M`) | Text to speech |

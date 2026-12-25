@@ -18,7 +18,7 @@ import numpy as np
 
 from assistant.chat import ToolOutcome, TurnContext, wrap_data
 from assistant.db import Database, new_id, now
-from assistant.engines.base import Embedder, ToolCall, ToolSpec
+from assistant.engines.base import Embedder, ToolCall, ToolSpec, embedder_id
 from assistant.tools import Tool, ToolBox
 
 MAX_MEMORY = 500
@@ -114,7 +114,7 @@ class MemoryStore:
         return self.db.execute("DELETE FROM memories WHERE id = ?", (memory_id,)) > 0
 
     async def relevant(self, query: str, top: int = USE_TOP) -> list[dict[str, Any]]:
-        rows = self.db.all("SELECT id, text, embedding FROM memories")
+        rows = self.db.all("SELECT id, text, embedding, embed_model FROM memories")
         if not rows or not query.strip():
             return []
         try:
@@ -128,12 +128,18 @@ class MemoryStore:
         if self._embedder is None:
             raise RuntimeError("no embedder")
         embedder = await self._embedder()
-        missing = [r for r in rows if r["embedding"] is None]
+        model = embedder_id(embedder)
+        missing = [
+            r for r in rows if r["embedding"] is None or r["embed_model"] != model
+        ]  # new, or made by another model
         if missing:
             vectors = await embedder.embed([r["text"] for r in missing], "document")
             for r, v in zip(missing, vectors, strict=True):
                 r["embedding"] = np.asarray(v, dtype=np.float32).tobytes()
-                self.db.execute("UPDATE memories SET embedding = ? WHERE id = ?", (r["embedding"], r["id"]))
+                self.db.execute(
+                    "UPDATE memories SET embedding = ?, embed_model = ? WHERE id = ?",
+                    (r["embedding"], model, r["id"]),
+                )
         q = np.asarray((await embedder.embed([query], "query"))[0], dtype=np.float32)
         q /= np.linalg.norm(q) or 1.0
         out: list[tuple[dict[str, Any], float]] = []

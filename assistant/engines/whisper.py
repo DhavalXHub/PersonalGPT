@@ -33,7 +33,7 @@ class WhisperTranscriber:
         dtype = torch.float16 if self.device == "gpu" else torch.float32
         self._processor = WhisperProcessor.from_pretrained(self.model_dir, local_files_only=True)
         model: Any = WhisperForConditionalGeneration.from_pretrained(
-            self.model_dir, local_files_only=True, use_safetensors=True, dtype=dtype
+            self.model_dir, local_files_only=True, use_safetensors=True, dtype=dtype, use_kernels=False
         )
         self._model = model.to("cuda" if self.device == "gpu" else "cpu").eval()
         self.load_s = round(time.monotonic() - started, 2)

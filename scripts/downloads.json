@@ -220,7 +220,7 @@
  },
  {
   "id": "whisper-large-v3-turbo",
-  "group": "shortlist",
+  "group": "runtime",
   "source": "huggingface.co/openai/whisper-large-v3-turbo@41f01f3fe87f",
   "dest": "models/stt/whisper-large-v3-turbo",
   "files": [

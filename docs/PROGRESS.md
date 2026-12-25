@@ -4,7 +4,7 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 
 ## Status
 
-**Phase:** 4 (assistant), with Phase 3's Forge runs continuing in the background as section 4D allows. Phase 4's last exit item, the model shortlist measurement, is running. Phases 5 and 6 (voice, images, style tuning) are built (decision 10); their measured exits wait for the GPU.
+**Phase:** 4 (assistant), with Phase 3's Forge runs continuing in the background as section 4D allows. Phase 4's measurements are done (shortlist, decision 31; runtime settings and time to first word, decision 32); its last exit item is a full run of the offline check, which needs a gap with the GPU free. Phases 5 and 6 (voice, images, style tuning) are built (decision 10); their measured exits wait for the GPU.
 
 ### Done
 - Phase 0: machine confirmed (see `docs/BUDGET.md`), versions and licences checked, model options listed; `PLAN.md`, `ARCHITECTURE.md`, `DECISIONS.md`, `BUDGET.md`, `LICENSES.md` and `SECURITY_REVIEW.md` written.
@@ -49,13 +49,17 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 
 ### Running
 - The shortlist finished (table below in "Next"); the 18 F3 ablation runs started (`runs/f3-queue.log`). `f3-gpt2-s1337` finished its 3,600 steps.
-- An evaluation queue (`runs/eval-queue.log`) pauses F3 and runs, in order: the tool-call rerun with the fixed unit converter (decision 26; both results kept), flash attention and KV-cache settings, time to first word and tokens per second in the app with the network guard on, retrieval for both embedders, speech word error rates and latency, the image questions, and the style-tuning proof on the invented writer. F3 resumes from its checkpoint after each.
+- The evaluation queue (`runs/eval-queue.log`) finished at 09:00. Every step passed except the style proof, which stopped while loading the base model: transformers tried to fetch "hub kernels" (code from the Hugging Face Hub) for Qwen3.5's linear-attention layers, which the offline setting refused. Model loads now pass `use_kernels=False` and `scripts\env.ps1` sets `USE_HUB_KERNELS=NO`; `tests/test_source_rules.py` checks every model load for `local_files_only`, `use_kernels=False` and `use_safetensors`.
+- A second queue runs the style proof again, then the retrieval evaluation with the threshold grid extended to 0.99 (decision 33).
 
 ### Next
 - **Done:** the shortlist table is in `docs/DECISIONS.md` (decision 31): Qwen3.5 4B is the default, Qwen3.5 0.8B the small model; the four losers' files are deleted. The vision projector now loads only for a turn with an image (it had loaded with every chat model), as section 6C asks; a test checks it.
-- In the evaluation queue now: flash attention and KV-cache settings on the default, then time to first word and tokens per second in the app with the network guard on (Phase 4 exit), then retrieval, speech, images and the style proof.
+- **Done:** runtime settings and speed through the app (decision 32): flash attention on, KV cache q8_0; through the app with the network guard on, first word 0.10 s warm at p50 (0.75 s p95, 3.11 s cold) and 53.1 tokens a second, inside section 10's targets.
+- **Done:** embeddings (decision 33): Qwen3-Embedding 0.6B stays, with the Qwen3 reranker; "not in your files" below a reranker score of 0.97. Hybrid search with the reranker finds the right passage in the top five for 91.7% of test questions. EmbeddingGemma's lead was within noise and its licence is custom, so its files are deleted. Vectors now record which model made them, in files and in memories: search compares only like with like, and a change of model re-embeds at the next scan.
+- **Done:** speech (decision 34): Whisper large-v3 turbo on the GPU (English 3.2% word error rate), Whisper small on the CPU (3.4%). Hindi (30.9%) and Gujarati (66.5%) miss the 25% rule, so speech input stays English only. End of speech to the first spoken word: 3.42 s at p50.
+- **Done:** images: Qwen3.5 4B's projector answered 24 of 26 synthetic picture questions; both misses were counting dots.
 - When F3 finishes: ablation table, layout choice, then F4 scaling runs and fit, then F5.
-- After the queue: choose the embedder and the "not in your files" threshold on the tuning split; measure the VRAM of chat, embedder and reranker together (decision 24); then `answers` on the test split, `evals.memory_eval` and the hidden-instruction run (Phase 5 exit); the Hindi and Gujarati speech decision.
+- After the second queue: measure the VRAM of chat, embedder and reranker together (decision 24); then `answers` on the test split, `evals.memory_eval` and the hidden-instruction run (Phase 5 exit). Spoken answers start 3.4 s after speech ends, mostly the CPU text-to-speech of the first sentence group: try a shorter first group in Phase 9.
 - In a gap with the GPU free and nothing else running: the full offline check (`scripts\check-offline.ps1`).
 
 - **First offline check** (`runs/offline-check/20261225-081241.json`, run while an evaluation held the GPU, so the app answered with Qwen3.5 0.8B on the CPU): 0 outside connections recorded, but the watcher stopped partway through, when Windows ran out of commit memory ("the paging file is too small"). So this run does not prove the whole session. Chat, "not in your files", speech in and out, and export passed. The image check could not pass on the CPU, which has no vision projector. The files and memory failures were mistakes in the check script, now fixed. The tool check failed because the 0.8B model answered without calling the calculator. The watcher now keeps going after such an error and counts it, and a run with any failed look fails. The full run waits for a gap with the GPU free (after F3), and runs alone, because running the app's CPU models beside an evaluation used too much memory.
@@ -74,9 +78,9 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 - Commit `2b4d78f` on `main` (the GitHub squash merge of PR #1) has your real name and email as its author, because GitHub's web merges use your account's commit email. Rules forbid me to rewrite `main` or force push, so it stays until you choose: (a) approve a one-time rewrite of that single commit to your no-reply address with one force push of `main` and `checkpoint-1` before the repository goes public, or (b) keep the repository private. Either way, turn on GitHub → Settings → Emails → "Keep my email addresses private" and "Block command line pushes that expose my email". Until then `scripts\check.ps1` reports this one history hit and Phase 12 will not make the repository public.
 
 ### Known problems
-- C: is below the 20 GB floor again (17.0 GB free at 06:10; see Needs you, decision 21).
+- C: fell below the 20 GB floor during the night (17.0 GB free at 06:10); 26.8 GB free at 08:55 (see Needs you, decision 21).
 - Full-history privacy scan fails on commit `2b4d78f` (see Needs you).
-- Hindi and Gujarati speech output is not offered (decision 4); Hindi and Gujarati spoken questions wait for the speech evaluation (decision 29).
+- Hindi and Gujarati speech output is not offered (decision 4), and neither is Hindi or Gujarati speech input: Whisper's word error rates on recorded clips were 30.9% and 66.5%, above the 25% rule (decision 34).
 - No shell or code-execution tool (decision 9).
 
 ## Definition of done (section 15)

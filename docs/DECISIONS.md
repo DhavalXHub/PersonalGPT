@@ -35,6 +35,9 @@ One or two lines each, newest last. Model and retrieval choices made by measurem
 | 29 | 2026-12-25 | Voice: push to talk (hold and release, or tap to listen hands-free and tap again; Space or Enter on the button too) sends 16 kHz WAV made in the browser. Whisper runs on the GPU when it fits the 5.2 GB plan beside what is loaded (large-v3 turbo first, then small), otherwise Whisper small on the CPU; the chat model always comes first. Kokoro runs on the CPU. A spoken question's answer is read aloud a sentence group at a time while it streams, with Stop, Escape and a speed control. A language is offered for spoken questions only if Whisper large-v3 turbo's word error rate on its 25 recorded FLEURS clips is at most 25% (`evals/speech_eval.py`); until that runs, English only. | Measured on this laptop's CPU: Kokoro made 5.65 s of speech in 1.47 s and 3 s in 1.0 s, so it needs no GPU; Whisper small transcribed 3 s of speech in 1.4 s warm and turbo in 6.8 s on the CPU, so turbo is only worth it on the GPU. Speaking while the answer streams removes the wait for the whole answer. Recording in the browser avoids an audio decoder on the server, which only parses WAV with bounds checks. The 25% rule was set before any Hindi or Gujarati result was seen; Whisper small's first Hindi and Gujarati clips were far off (Gujarati came out in Devanagari script), so small alone would not pass. |
 | 30 | 2026-12-25 | Style tuning: QLoRA (rank 16, alpha 32, NF4 base, bf16 compute) on the MLP projections (gate, up, down) of every layer of the model being tuned; 3 epochs at 2e-4 with warm-up and cosine decay; prompts "Write a short piece about <title>"; whole files held back (15%, chosen by a hash of the name). The adapter is exported to GGUF by our own code with the `gguf` package. It is turned on only if, measured before and after with the same served model: the 95% bootstrap interval of the change in Burrows' Delta from the writer's held-back notes lies entirely below zero (on one prompt per held-back topic plus 20 every-day questions), **and** none of the shortlist's tool, IFEval, GSM8K and language tests drops by more than 2 percentage points. The proof uses an invented writer (`evals/style_writer.py`); the tuned model is Qwen3.5 0.8B until the default model is chosen and measured to fit. | MLP projections are named and shaped the same in PEFT and llama.cpp, so the export needs no reordering, unlike Qwen3.5's attention projections, which llama.cpp's converter reorders; a test checks every name against gguf-py's own name table, and llama-server loaded the exported adapter onto the 0.8B GGUF and changed its answers. Writing the GGUF ourselves avoids downloading llama.cpp's source for its converter. Burrows' Delta needs no judge model and works for anyone's writing, so the same rule decides for the real run. The rule was written before any tuning run. The 0.8B base downloads 1.75 GB against 9.3 GB for the 4B, and the master prompt allows tuning the small model if the default does not fit the plan. |
 | 31 | 2026-12-25 | Default assistant model: **Qwen3.5 4B** (Q4_K_M). Small model for titles, query rewriting and CPU fallback: **Qwen3.5 0.8B**. Images go to Qwen3.5 4B's own vision projector. | Measured on this laptop (table below): it leads on instructions, maths and all three Indian-language tests, is 3 points behind Gemma 4 E4B on tool calls, and fits the VRAM plan with room for the embedder and reranker. gpt-oss 20B with its experts on the CPU failed the 20 tokens/s gate (19.2), so its quality tests were not run. |
+| 32 | 2026-12-25 | Keep flash attention on and the KV cache at q8_0 for the chat model on the GPU (f16 on the CPU, as before). | Measured on Qwen3.5 4B (table "Runtime settings" below): flash attention saves 319 MiB at a 4k prompt and is slightly faster to the first token; llama.cpp refuses a quantised KV cache without it. q8_0 saves 100 MiB against f16 with no measurable cost: the scores differ by one GSM8K question in 50 and one IFEval prompt in 40, inside the noise of samples that small. q4_0 saves 64 MiB more and scored higher on the same small samples; that is noise too, and q8_0 keeps more precision for long contexts, where a 4-bit cache is known to lose more. Result files: `runs/evals/runtime/settings.json` and `table.md`; `python -m evals.runtime settings` reproduces them. |
+| 33 | 2026-12-25 | Embeddings: keep **Qwen3-Embedding 0.6B** (Q8_0) with the Qwen3 reranker; "not in your files" when the best reranked passage scores under **0.97**. EmbeddingGemma 300M is measured and not used; its files are deleted. | Measured on the invented person's 214 files (table "Retrieval" below). In the setting the app uses, hybrid search with the reranker, EmbeddingGemma found the right passage in the top 5 for 56 of 56 tuning questions against 55, and 123 of 132 test questions against 121: a lead within the noise of sets this size. Qwen3-Embedding is Apache 2.0; EmbeddingGemma is under the Gemma Terms of Use, a custom licence with a prohibited-use policy that only the user can accept, so the open licence wins the tie. The threshold is the best mean of "answerable found" and "unanswerable flagged" on the tuning split; the first grid stopped at 0.9, where the best value sat, so it was extended to 0.99 (the per-question scores were already saved). Result files: `runs/evals/files/retrieval-<embedder>.json` and `.jsonl`; `python -m evals.files_eval retrieval --embed <embedder>` reproduces them. Labels are `ai_drafted`. |
+| 34 | 2026-12-25 | Speech to text: **Whisper large-v3 turbo** on the GPU, Whisper small on the CPU when the GPU is busy or short. Speech input is offered in **English only**; Hindi and Gujarati are listed as a gap. Turbo moves to the runtime download. | Measured on 25 recorded FLEURS clips per language and 24 synthetic English clips (table "Speech" below). The rule set before measuring was a word error rate of at most 25% on the recorded clips with turbo: English 3.2% passes; Hindi 30.9% and Gujarati 66.5% fail. On the CPU, small matches turbo in English (3.4%) at a real-time factor of 0.49, fast enough for short questions. From the end of speech to the first spoken word: 3.42 s at p50 and 6.33 s at p95, mostly the CPU text-to-speech of the first sentence group (2.40 s at p50). Result files: `runs/evals/speech/`; `python -m evals.speech_eval stt|latency|table` reproduces them. |
 
 ## Assistant model shortlist (decision 31)
 
@@ -52,3 +55,52 @@ Section 10's assistant tests on each model, all on the GPU of this laptop with l
 - "Before the unit fix" is the first run, before `convert_units` accepted unit names (decision 26). The tool descriptions changed with the fix, so the tool test was run again on every model, and both results are kept (`<model>.tools_before.jsonl`).
 - The language tests ask short questions in Hindi (Devanagari), Gujarati (Gujarati script) and Hinglish (Hindi in Latin letters). An answer is right when it holds the expected answer. Separately, an answer counts as in the asked script when at least 60% of its letters are in that script. Share in the asked script, Hindi / Gujarati / Hinglish: Qwen3.5 4B 100% / 100% / 90%; Gemma 4 E4B 86% / 67% / 52%; Ministral 3 3B 100% / 100% / 33%; Granite 4.2 3B 36% / 0% / 33%.
 
+## Runtime settings (decision 32)
+
+Qwen3.5 4B (Q4_K_M) on the GPU, llama.cpp b13703. GSM8K and IFEval use the first 50 and 40 items only, to compare settings, not models.
+
+| Flash attention | KV cache | VRAM after 4k prompts (MiB) | Tokens/s, short (p50) | First token, 4k prompt (p50, s) | GSM8K first 50 | IFEval first 40 |
+|---|---|---:|---:|---:|---:|---:|
+| on | f16 | 3,364 | 53.9 | 1.22 | 96% | 85% |
+| **on** | **q8_0** | **3,264** | **53.6** | **1.18** | **94%** | **82%** |
+| on | q4_0 | 3,200 | 53.7 | 1.17 | 98% | 90% |
+| off | f16 | 3,683 | 53.6 | 1.31 | 94% | 85% |
+| off | q8_0 | llama-server refused to start | | | | |
+| off | q4_0 | llama-server refused to start | | | | |
+
+Through the app, with the network guard on (10 questions, `runs/evals/runtime/app.json`): first word 3.11 s cold (the model loading), 0.10 s warm at p50 and 0.75 s at p95; 53.1 tokens a second at p50. Section 10's targets are under 1.5 s to the first token at p50 for short prompts and at least 20 tokens a second: both met.
+
+## Retrieval (decision 33)
+
+The invented person's 214 files (405 passages), questions labelled `ai_drafted`: 56 answerable and 18 unanswerable for tuning, 132 and 33 for test. Recall@5: the right passage is in the top five. MRR: mean of 1 / its rank. Both embedders on the GPU, the reranker over the top 30.
+
+| Embedder | Mode | Recall@5, tuning | MRR, tuning | Recall@5, test | MRR, test | Search p95 (s) |
+|---|---|---:|---:|---:|---:|---:|
+| either | keyword only | 0.839 | 0.775 | 0.773 | 0.654 | 0.015 |
+| **Qwen3-Embedding 0.6B** | vectors only | 0.964 | 0.858 | 0.833 | 0.706 | 0.188 |
+| | hybrid | 0.929 | 0.841 | 0.803 | 0.680 | 0.203 |
+| | **hybrid + reranker** | **0.982** | **0.982** | **0.917** | **0.902** | 0.719 |
+| EmbeddingGemma 300M | vectors only | 0.964 | 0.874 | 0.871 | 0.765 | 0.219 |
+| | hybrid | 0.929 | 0.841 | 0.856 | 0.742 | 0.218 |
+| | hybrid + reranker | 1.000 | 1.000 | 0.932 | 0.917 | 0.781 |
+
+"Not in your files" with Qwen3-Embedding, threshold 0.97 chosen on tuning: tuning 98.2% of answerable questions answered and 88.9% of unanswerable ones flagged; test 94.7% and 78.8%. Indexing: 53 s for the 214 files, 13.1 s per 100 passages.
+
+## Speech (decision 34)
+
+| Model | Device | Clips | Word error rate | Character error rate | Real-time factor (warm) |
+|---|---|---|---:|---:|---:|
+| **Whisper large-v3 turbo** | GPU | recorded English (25) | **3.2%** | 1.2% | 0.079 |
+| | | recorded Hindi (25) | 30.9% | 15.6% | |
+| | | recorded Gujarati (25) | 66.5% | 36.6% | |
+| | | synthetic English (24) | 0.6% | 0.3% | |
+| Whisper small | CPU | recorded English (25) | 3.4% | 1.2% | 0.492 |
+| | | recorded Hindi (25) | 86.5% | 54.8% | |
+| | | recorded Gujarati (25) | 114.4% | 111.5% | |
+| | | synthetic English (24) | 3.6% | 1.5% | |
+
+Recorded clips: FLEURS dev split (CC-BY-4.0), used locally and never committed. Synthetic clips: 24 invented English questions read by Kokoro 82M in eight voices at three speeds. Turbo on the GPU reserves 1.76 GB at peak.
+
+## Images (decision 31's vision projector, measured)
+
+Qwen3.5 4B with its own projector on 26 synthetic pictures drawn by `evals/image_eval.py`: 92.3% right. Colour 6 of 6, digit 6 of 6, shape 4 of 4, which is bigger 4 of 4, counting dots 4 of 6 (one answer said 6 for 5, one said 5 for 6). Result files: `runs/evals/images/qwen3.5-4b.json` and `.jsonl`.

@@ -7,7 +7,7 @@ command runs in PowerShell from the project folder.
 
 - Windows 10 or 11 with an NVIDIA GPU (6 GB or more) and a working driver: `nvidia-smi` must print the GPU.
 - [uv](https://docs.astral.sh/uv/) for Python (`winget install --id=astral-sh.uv -e`), Node.js with npm (tested with 22.19), and git.
-- About 15 GB of downloads for a plain setup (7.3 GB of models and engines, plus the Python and web
+- About 17 GB of downloads for a plain setup (8.9 GB of models and engines, plus the Python and web
   packages). Setup refuses to start with less than 40 GB free on the project drive, so that 25 GB
   stays free afterwards.
 
@@ -29,7 +29,7 @@ Options:
 | Option | Adds | Size |
 |---|---|---:|
 | `-Dev` | Playwright's Chromium, Firefox and WebKit for the browser tests | not measured |
-| `-Shortlist` | every model compared in the shortlist, Whisper large-v3 turbo and EmbeddingGemma | 23.1 GB |
+| `-Shortlist` | the other models compared in the shortlist, and EmbeddingGemma | 21.4 GB |
 | `-ForgeData` | Forge training and evaluation datasets | 9.6 GB |
 | `-Tune` | style-tuning packages and the Qwen3.5 0.8B base weights | 1.8 GB |
 

@@ -77,7 +77,7 @@ def test_scan_search_and_passage(tmp_path: Path) -> None:
     index = make_index(tmp_path)
     folder = index.add_folder(str(garden(tmp_path)))
     counts = asyncio.run(index.scan(folder["id"]))
-    assert counts == {"indexed": 3, "unchanged": 0, "skipped": 1, "errors": 0, "removed": 0}
+    assert counts == {"indexed": 3, "unchanged": 0, "skipped": 1, "errors": 0, "removed": 0, "re_embedded": 0}
     [row] = index.folders()
     assert row["state"] == "ready" and row["indexed_files"] == 3 and row["skipped_files"] == 1
     assert index.problems(folder["id"])[0]["reason"] == "type not read"
@@ -168,3 +168,71 @@ def test_added_folder_must_pass_the_rules(tmp_path: Path) -> None:
     index = make_index(tmp_path)
     with pytest.raises(ValueError, match="own folder"):
         index.add_folder(str(index.app_root))
+
+
+class NamedEmbedder(HashEmbedder):
+    """A stand-in for a real embedding model: its own name and its own vector size."""
+
+    def __init__(self, model_id: str, dimensions: int) -> None:
+        super().__init__(dimensions=dimensions)
+        self.model_id = model_id
+
+
+def test_a_new_embedding_model_re_embeds_and_never_mixes_vectors(tmp_path: Path) -> None:
+    current: list[Embedder] = [NamedEmbedder("old-embedder", 64)]
+
+    async def get_embedder() -> Embedder:
+        return current[0]
+
+    async def get_reranker() -> Reranker | None:
+        return OverlapReranker()
+
+    app_root = tmp_path / "app"
+    app_root.mkdir()
+    index = FileIndex(Database(app_root / "app.db"), app_root, get_embedder, get_reranker, in_process)
+    folder = index.add_folder(str(garden(tmp_path)))
+    asyncio.run(index.scan(folder["id"]))
+    assert asyncio.run(index.search("How wide is the shed shelf?")).hits[0].label == "shelves.txt"
+
+    # The default changes to a model with another vector size: search must not compare across models.
+    current[0] = NamedEmbedder("new-embedder", 48)
+    hits = asyncio.run(index.search("How wide is the shed shelf?", mode="vector")).hits
+    assert hits == []  # no vectors from the new model yet; keyword and hybrid search still work
+    assert asyncio.run(index.search("How wide is the shed shelf?")).hits[0].label == "shelves.txt"
+
+    counts = asyncio.run(index.scan(folder["id"]))
+    assert counts["unchanged"] == 3 and counts["indexed"] == 0
+    models = {r["embed_model"] for r in index.db.all("SELECT embed_model FROM chunks")}
+    assert counts["re_embedded"] > 0 and models == {"new-embedder"}
+    assert (
+        asyncio.run(index.search("How wide is the shed shelf?", mode="vector")).hits[0].label == "shelves.txt"
+    )
+    assert asyncio.run(index.scan(folder["id"]))["re_embedded"] == 0  # nothing left to update
+
+
+class FixedReranker:
+    """Scores every passage the same, under a real reranker's name."""
+
+    def __init__(self, model_id: str, score: float) -> None:
+        self.model_id, self.score = model_id, score
+
+    async def rerank(self, query: str, passages: Sequence[str]) -> list[float]:
+        return [self.score] * len(passages)
+
+
+@pytest.mark.parametrize(
+    ("model_id", "score", "found"),
+    [
+        ("qwen3-reranker-0.6b", 0.96, False),  # under the tuned 0.97 (decision 33)
+        ("qwen3-reranker-0.6b", 0.98, True),
+        ("some-other-reranker", 0.6, True),  # not tuned here: the default 0.5
+    ],
+)
+def test_the_not_found_threshold_belongs_to_the_reranker(
+    tmp_path: Path, model_id: str, score: float, found: bool
+) -> None:
+    index = make_index(tmp_path, reranker=FixedReranker(model_id, score))  # type: ignore[arg-type]
+    asyncio.run(index.scan(index.add_folder(str(garden(tmp_path)))["id"]))
+    assert asyncio.run(index.search("How wide is the shed shelf?")).found is found
+    index.found_score = 0.99  # an evaluation's own threshold wins
+    assert asyncio.run(index.search("How wide is the shed shelf?")).found is False

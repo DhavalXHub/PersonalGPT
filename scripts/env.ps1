@@ -29,6 +29,8 @@ $env:PYTHONDONTWRITEBYTECODE = '1'
 
 # No telemetry, update checks or nags from any tool.
 $env:HF_HUB_DISABLE_TELEMETRY = '1'
+# transformers would otherwise fetch and run "hub kernels" (code from the Hub) when it loads a model.
+$env:USE_HUB_KERNELS = 'NO'
 $env:DO_NOT_TRACK = '1'
 $env:npm_config_update_notifier = 'false'
 $env:npm_config_fund = 'false'

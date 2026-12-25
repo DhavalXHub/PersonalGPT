@@ -27,6 +27,9 @@ HYPE = (
     "magical",
     "delightful",
     "world-class",
+    "unlock",
+    "ai-powered",
+    "ai powered",
 )
 
 RULES: list[tuple[str, re.Pattern[str], str]] = [

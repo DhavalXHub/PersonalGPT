@@ -21,6 +21,8 @@ spec.loader.exec_module(design_lint)
         ("glow", '<div className="shadow-[0_0_24px_var(--accent)]" />'),
         ("emoji", "<p>Ready \u2728</p>"),
         ("hype word", "<p>A seamless way to chat</p>"),
+        ("hype word", "<p>Unlock your notes</p>"),
+        ("hype word", "<p>An AI-powered assistant</p>"),
         ("raw colour", '<p style={{ color: "#ff0066" }}>x</p>'),
         ("font outside tokens", 'const s = { fontFamily: "x" }; // font-family: Inter'),
     ],

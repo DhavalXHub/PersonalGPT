@@ -13,9 +13,10 @@ its verdicts are not checked by a person.
 import argparse
 import asyncio
 import json
+import re
 from collections import Counter
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 import pyarrow.parquet as pq
 
@@ -36,7 +37,23 @@ TEMPLATE = (
     "Question:\n{question}\n\nAnswer 1:\n{first}\n\nAnswer 2:\n{second}\n\n"
     "Which answer is better: 1, 2 or tie?"
 )
-SAMPLING = {"max_new_tokens": 256, "temperature": 0.7, "top_k": 50, "top_p": 0.9, "repetition_penalty": 1.1}
+
+
+class Sampling(TypedDict):
+    max_new_tokens: int
+    temperature: float
+    top_k: int
+    top_p: float
+    repetition_penalty: float
+
+
+SAMPLING: Sampling = {
+    "max_new_tokens": 256,
+    "temperature": 0.7,
+    "top_k": 50,
+    "top_p": 0.9,
+    "repetition_penalty": 1.1,
+}
 
 
 def held_out(n: int, raw: Path = RAW) -> list[dict[str, str]]:
@@ -61,12 +78,14 @@ def answers(run: Path, questions: list[str], chat: bool, device: str) -> list[st
     from forge.chat import chat_ids
     from forge.export import load_run_model
     from forge.generate import SamplingParams, stream_text
-    from forge.tokenizer import ENDOFTEXT, load_tokenizer
+    from forge.tokenizer import ENDOFTEXT, Tokenizer, load_tokenizer
     from forge.train import resolve
 
     model, config = load_run_model(run, best=True)
     model.to(device)
     tok = load_tokenizer(resolve(str(config["tokenizer"])))
+    if not isinstance(tok, Tokenizer):
+        raise TypeError(f"{run} uses a character tokenizer, which has no chat tokens")
     stops = (tok.specials["<|end|>"], tok.specials[ENDOFTEXT]) if chat else (tok.specials[ENDOFTEXT],)
     out: list[str] = []
     for i, question in enumerate(questions):
@@ -81,7 +100,7 @@ def answers(run: Path, questions: list[str], chat: bool, device: str) -> list[st
 
 def verdict(text: str) -> str:
     """'1', '2' or 'tie' from the judge's reply, or 'unclear'."""
-    words = text.strip().lower().replace("*", " ").replace(".", " ").split()
+    words = re.findall(r"[a-z0-9]+", text.lower())  # punctuation and markdown around the word do not count
     return words[0] if words and words[0] in ("1", "2", "tie") else "unclear"
 
 

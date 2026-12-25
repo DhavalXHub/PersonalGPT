@@ -13,9 +13,10 @@ import pytest
 import torch
 
 from assistant.engines.base import Done, Event, GenerationParams, Message, TextDelta, ToolCall, ToolSpec
-from assistant.engines.forge import ForgeEngine, chat_prompt
+from assistant.engines.forge import ForgeEngine, chat_turns
 from assistant.engines.llamacpp import LlamaCppEngine, LlamaServer, ServerSpec
 from assistant.engines.mock import MockEngine, MockReply
+from forge.chat import chat_ids
 from forge.export import export_gguf
 from forge.llamacpp import find_llama_server
 from forge.model import GPT, ModelConfig
@@ -143,9 +144,10 @@ def test_server_dies_when_its_parent_is_killed(
     assert not psutil.pid_exists(server_pid)
 
 
-def test_chat_prompt_uses_the_exported_template() -> None:
-    prompt = chat_prompt([Message("system", "Be brief."), Message("user", "Hi")])
-    assert prompt == "<|system|>Be brief.<|end|><|user|>Hi<|end|><|assistant|>"
+def test_chat_prompt_matches_the_exported_template(tiny_tokenizer: Tokenizer) -> None:
+    turns = chat_turns([Message("system", "Be brief."), Message("user", "Hi"), Message("tool", "x")])
+    ids = chat_ids(tiny_tokenizer, turns)
+    assert tiny_tokenizer.decode(ids) == "<|system|>Be brief.<|end|><|user|>Hi<|end|><|assistant|>"
 
 
 def test_forge_engine_streams_from_a_trained_run(

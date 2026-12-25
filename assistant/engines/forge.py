@@ -16,6 +16,7 @@ from typing import Literal
 import torch
 
 from assistant.engines.base import Done, EngineInfo, Event, GenerationParams, Message, TextDelta, ToolSpec
+from forge.chat import ROLES, chat_ids
 from forge.export import load_run_model
 from forge.generate import SamplingParams, stream_text
 from forge.model import GPT
@@ -23,9 +24,8 @@ from forge.tokenizer import CHAT_TOKENS, ENDOFTEXT, CharTokenizer, Tokenizer, lo
 from forge.train import resolve
 
 
-def chat_prompt(messages: Sequence[Message]) -> str:
-    parts = [f"<|{m.role}|>{m.content}<|end|>" for m in messages if m.role in ("system", "user", "assistant")]
-    return "".join(parts) + "<|assistant|>"
+def chat_turns(messages: Sequence[Message]) -> list[tuple[str, str]]:
+    return [(m.role, m.content) for m in messages if m.role in ROLES]
 
 
 @dataclass
@@ -78,8 +78,10 @@ class ForgeEngine:
             await asyncio.to_thread(self.load)
         model, tok = self._model, self._tok
         assert model is not None and tok is not None
+        prompt: str | list[int]
         if self._chat:
-            prompt = chat_prompt(messages)
+            assert isinstance(tok, Tokenizer)
+            prompt = chat_ids(tok, chat_turns(messages))  # message text can never start a new turn
         else:
             prompt = next((m.content for m in reversed(messages) if m.role == "user"), "")
         sampling = SamplingParams(
@@ -121,7 +123,8 @@ class ForgeEngine:
         completion = await self.count_tokens("".join(generated))
         speed = completion / elapsed if elapsed > 0 and completion else None
         ttft = None if first is None else first - started
-        yield Done("stop", await self.count_tokens(prompt), completion, ttft, speed)
+        prompt_tokens = len(prompt) if isinstance(prompt, list) else await self.count_tokens(prompt)
+        yield Done("stop", prompt_tokens, completion, ttft, speed)
 
     async def count_tokens(self, text: str) -> int:
         if self._tok is None:

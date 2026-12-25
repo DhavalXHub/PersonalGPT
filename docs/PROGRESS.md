@@ -36,7 +36,8 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
   - Tests: 15 in `tests/test_style.py` (training on a tiny random Qwen3.5 resumes exactly; export names match gguf-py's table) and 4 app tests.
 - Phase 6 images so far: an image sent to a model that cannot see (any model on the CPU, where the vision projector is not loaded) is no longer passed on; the answer says why. `evals/image_eval.py` draws 26 invented pictures (colours, counts, sizes, digits, shapes) with one-word answers.
 
-- Phase 9 groundwork (PR #8):
+- Forge F6 code, ready for when F5 ends (PR #10): `forge/chat.py` is the one chat format, shared by F6's data and the Forge engine. Message text is encoded without special tokens, so text that looks like `<|user|>` inside a message stays text; the engine had passed such text through as turn tokens before. `python -m forge.prepare.chat` turns smol-smoltalk into token and mask files (a 1-in-200 hash split for validation), and training takes `train_mask`, `val_mask` and `init_from`: the loss and validation count the assistant's words only. Pre-training is unchanged: evaluation and sampling without a mask were checked bit for bit against the previous code. Tests: 11 in `tests/test_chat.py`.
+- Phase 9 groundwork (PR #8, merged into `main` at `3c5fd02`):
   - **Logs:** `personal\logs\app.jsonl`, one JSON line per request (request ID, route pattern, status, milliseconds) and per event (model loaded, GPU busy, refused request, error type and stack frames). No message text, search words, file names or error messages; tests check that. An unhandled error returns a 500 naming the request ID.
   - **Health:** `/api/health` reports database, web build and disk checks and what holds the GPU.
   - **Fixed:** `scripts\start.ps1` waited for a `status` field that the health endpoint never sent, so every start would have timed out after 60 seconds. Checked: it now starts and reports healthy.

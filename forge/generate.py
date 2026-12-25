@@ -79,14 +79,15 @@ def generate_ids(
 def stream_text(
     model: GPT,
     tokenizer: Tokenizer | CharTokenizer,
-    prompt: str,
+    prompt: str | list[int],
     p: SamplingParams,
     stop_ids: Sequence[int] = (),
 ) -> Iterator[str]:
-    """Yield text deltas, holding back partial UTF-8 characters and anything that may start a stop."""
+    """Yield text deltas, holding back partial UTF-8 characters and anything that may start a stop.
+    `prompt` is text, or token ids already built (a chat prompt from forge.chat)."""
     ids: list[int] = []
     sent = ""
-    prompt_ids = tokenizer.encode(prompt)
+    prompt_ids = tokenizer.encode(prompt) if isinstance(prompt, str) else list(prompt)
     hold = max((len(s) for s in p.stop), default=0)
     for nxt in generate_ids(model, prompt_ids, p, stop_ids=stop_ids):
         if nxt in stop_ids:

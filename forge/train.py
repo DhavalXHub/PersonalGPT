@@ -18,7 +18,7 @@ from typing import Any
 import numpy as np
 import torch
 
-from forge.data import BatchSampler, eval_windows, open_tokens
+from forge.data import BatchSampler, eval_windows, open_mask, open_tokens
 from forge.generate import SamplingParams, generate_ids
 from forge.gpulock import GpuLock
 from forge.guard import Action, TrainingGuard
@@ -64,6 +64,9 @@ class TrainConfig:
     device: str = "cuda"
     compile: bool = False
     notes: str = ""
+    train_mask: str | None = None  # F6: 1 where a token is a target (the assistant's words)
+    val_mask: str | None = None
+    init_from: str | None = None  # F6: start from this checkpoint's weights (F5's best.pt)
 
     @classmethod
     def load(cls, path: Path) -> "TrainConfig":
@@ -108,20 +111,23 @@ def evaluate(
     byte_len: torch.Tensor,
     device: torch.device,
     ctx: contextlib.AbstractContextManager[Any],
+    val_mask: np.ndarray | None = None,
 ) -> dict[str, float]:
-    """Mean validation loss (nats per token) and bits per byte over fixed windows."""
+    """Mean validation loss (nats per token) and bits per byte over fixed windows; with a mask (F6),
+    over the assistant's words only."""
     model.eval()
     nats = torch.zeros((), dtype=torch.float64)
     n_tokens = 0
     n_bytes = 0.0
-    for x, y in eval_windows(val, model.cfg.block_size, cfg.batch_size, cfg.eval_batches):
+    for x, y in eval_windows(val, model.cfg.block_size, cfg.batch_size, cfg.eval_batches, val_mask):
         x, y = x.to(device), y.to(device)
         with ctx:
             logits, _, _ = model(x)
+        flat = y.reshape(-1)
         loss = torch.nn.functional.cross_entropy(
-            logits.float().reshape(-1, logits.size(-1)), y.reshape(-1), reduction="none"
+            logits.float().reshape(-1, logits.size(-1)), flat, reduction="none", ignore_index=-1
         )
-        weights = byte_len.to(device)[y.reshape(-1)]
+        weights = byte_len.to(device)[flat.clamp(min=0)] * (flat >= 0)  # masked targets weigh nothing
         text = weights > 0
         nats += loss[text].double().sum().cpu()
         n_tokens += int(text.sum())
@@ -151,7 +157,11 @@ class Run:
         )
         self.train_data = open_tokens(resolve(cfg.train_tokens)).array()
         self.val_data = open_tokens(resolve(cfg.val_tokens)).array()
-        self.sampler = BatchSampler(self.train_data, self.model_cfg.block_size, cfg.batch_size, cfg.seed)
+        self.train_mask = open_mask(resolve(cfg.train_mask), len(self.train_data)) if cfg.train_mask else None
+        self.val_mask = open_mask(resolve(cfg.val_mask), len(self.val_data)) if cfg.val_mask else None
+        self.sampler = BatchSampler(
+            self.train_data, self.model_cfg.block_size, cfg.batch_size, cfg.seed, self.train_mask
+        )
         self.tokenizer = load_tokenizer(resolve(cfg.tokenizer))
         self.byte_len = token_byte_lengths(self.tokenizer, self.model_cfg.vocab_size)
         use_amp = self.device.type == "cuda" and cfg.dtype == "bfloat16"
@@ -220,6 +230,11 @@ class Run:
     def latest_checkpoint(self) -> Path | None:
         found = sorted(self.ckpt_dir.glob("step_*.pt")) if self.ckpt_dir.exists() else []
         return found[-1] if found else None
+
+    def init_weights(self, path: Path) -> None:
+        """Start from another run's weights (F6 from F5): the model only, with a fresh optimizer."""
+        state = torch.load(path, map_location="cpu", weights_only=True)
+        self.model.load_state_dict(state["model"])
 
     def restore(self, path: Path) -> None:
         state = torch.load(path, map_location="cpu", weights_only=True)
@@ -290,6 +305,8 @@ def train(
     if ckpt is not None:
         run.restore(ckpt)
     else:
+        if cfg.init_from:
+            run.init_weights(resolve(cfg.init_from))
         (run.dir / "config.json").write_text(json.dumps(asdict(cfg), indent=1))
     stop_at = min(cfg.max_steps, max_steps) if max_steps is not None else cfg.max_steps
     block = run.model_cfg.block_size
@@ -346,7 +363,9 @@ def train(
                 )
                 window_start, window_tokens = time.perf_counter(), 0
             if run.step % cfg.eval_interval == 0 or run.step == stop_at:
-                metrics = evaluate(run.model, run.val_data, cfg, run.byte_len, run.device, run.amp)
+                metrics = evaluate(
+                    run.model, run.val_data, cfg, run.byte_len, run.device, run.amp, run.val_mask
+                )
                 if run.best_val is None or metrics["val_loss"] < run.best_val:
                     run.best_val = metrics["val_loss"]
                     run.save_best()

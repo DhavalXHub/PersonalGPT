@@ -32,6 +32,7 @@ from assistant.models import EMBED_MODEL, ModelManager
 from evals.matching import any_match
 from evals.person.make import FILES, QUESTIONS
 from evals.speed import percentile
+from forge.gpustat import query_gpu
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "runs" / "evals" / "files"
@@ -165,6 +166,11 @@ async def answers(model: str, split: str, limit: int | None, embed: str) -> dict
     manager.embed_model = embed
     services = build_services(settings, models=manager)
     details: list[dict[str, Any]] = []
+    # GPU memory before any model loads and at its highest while chat, embedder and reranker all run
+    # (decision 24). nvidia-smi counts every process, so the change is what these models take.
+    before = query_gpu()
+    peak = before.mem_used_mib if before else None
+    devices: dict[str, str] = {}
     try:
         index, _info = await open_index(manager, embed)
         services.files.db = index.db  # answer from the prebuilt index of the person's files
@@ -193,6 +199,10 @@ async def answers(model: str, split: str, limit: int | None, embed: str) -> dict
                    "citations_ok": [n in by_n and any_match(q["answers"], by_n[n]["text"]) for n in cited]
                    if q["source"] else []}  # fmt: skip
             details.append(row)
+            reading = query_gpu()
+            if reading is not None and (peak is None or reading.mem_used_mib > peak):
+                peak = reading.mem_used_mib
+        devices = {m["id"]: m["device"] for m in manager.loaded()}
     finally:
         await manager.close()
         services.db.close()
@@ -208,6 +218,8 @@ async def answers(model: str, split: str, limit: int | None, embed: str) -> dict
         "wrongly_not_in_files": round(sum(d["not_in_files"] for d in rows) / max(1, len(rows)), 3),
         "not_in_files_correct": round(sum(d["not_in_files"] for d in absent) / max(1, len(absent)), 3),
         "seconds_p50": pct([d["seconds"] for d in details], 0.5, 2),
+        "devices": devices,
+        "gpu_used_before_mib": before.mem_used_mib if before else None, "gpu_used_peak_mib": peak,
         "command": f"python -m evals.files_eval answers --model {model} --split {split}",
     }  # fmt: skip
     write(f"answers-{model}-{split}", summary, details)

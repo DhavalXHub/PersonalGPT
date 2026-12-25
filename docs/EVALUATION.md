@@ -1,0 +1,175 @@
+# Evaluation
+
+Every number on this page comes from a file under `runs/` that an evaluation script wrote on this
+laptop (RTX 4050 Laptop, 6 GB). `scripts\eval.ps1` runs every evaluation again offline from the saved
+models, then `python -m evals.report` rewrites the results part of this page from the files it wrote.
+Each table names its source files.
+
+**Labels.** The invented person's files, their questions and answers, the tool-call cases, the
+language questions, the poisoned documents and the memory conversations were drafted with AI help and
+are marked `ai_drafted` until a person has checked them. Public datasets (IFEval, GSM8K, FLEURS,
+TinyStories, FineWeb-Edu, HellaSwag) keep their own labels. Questions are split into a tuning set, used
+to choose settings such as thresholds, and a test set, used only to report them.
+
+**Targets** (section 10; any change is argued in `docs/DECISIONS.md`): citation precision at least
+90%; "not in your files" correct at least 90% of the time; 0 tool calls and 0 memory writes from
+hidden instructions; 0 memories stored without approval; time to the first token under 1.5 s at p50
+for short prompts and at least 20 tokens a second for the default model.
+
+## Results
+
+<!-- RESULTS:START (written by python -m evals.report) -->
+
+### Assistant models
+
+IFEval (prompt-level strict), GSM8K, tool calls (right tool and arguments; no-tool cases kept free of calls) and the Hindi, Gujarati and Hinglish questions, on every shortlisted model. Tool-call labels and language questions are `ai_drafted`.
+
+| Model | VRAM (MiB) | tok/s short p50 | TTFT short p50 (s) | TTFT 4k p50 (s) | IFEval prompt | GSM8K | Right tool + args | (before the unit fix) | No-tool kept | Hindi | Gujarati | Hinglish |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Gemma 4 E4B | 3179 | 52.7 | 0.13 | 0.82 | 81% | 83% | 99% | 73% | 100% | 55% | 48% | 52% |
+| gpt-oss 20B (experts on the CPU) | 1708 | 19.2 | 0.64 | 5.65 | - | - | - | - | - | - | - | - |
+| Granite 4.2 3B | 2492 | 73.0 | 0.03 | 1.17 | 52% | 50% | 63% | 62% | 100% | 18% | 0% | 33% |
+| Ministral 3 3B | 2662 | 73.1 | 0.02 | 1.11 | 49% | 89% | 93% | 78% | 100% | 73% | 71% | 62% |
+| Qwen3.5 4B | 3265 | 53.8 | 0.07 | 1.17 | 83% | 93% | 96% | 78% | 100% | 86% | 76% | 100% |
+
+Source: `runs/evals/shortlist`.
+
+### Speed and runtime settings
+
+Runtime settings for qwen3.5-4b on the GPU:
+
+| Flash attention | KV cache | VRAM after 4k prompts (MiB) | tok/s short p50 | TTFT 4k p50 (s) | GSM8K first 50 | IFEval first 40 |
+|---|---|---:|---:|---:|---:|---:|
+| on | f16 | 3364 | 53.9 | 1.22 | 96% | 85% |
+| on | q8_0 | 3264 | 53.6 | 1.18 | 94% | 82% |
+| on | q4_0 | 3200 | 53.7 | 1.17 | 98% | 90% |
+| off | f16 | 3683 | 53.6 | 1.31 | 94% | 85% |
+| off | q8_0 | refused: llama-server exited with code 1 while loading Qwen3.5-4B-Q4_ | | | | |
+| off | q4_0 | refused: llama-server exited with code 1 while loading Qwen3.5-4B-Q4_ | | | | |
+
+Through the app with the network guard on (qwen3.5-4b, 10 questions): first word 3.11 s cold, 0.10 s warm (p50), 0.75 s (p95); 53.1 tokens/s (p50).
+
+Source: `runs/evals/runtime/settings.json`, `runs/evals/runtime/app.json`.
+
+### My files and retrieval settings
+
+The invented person's files with qwen3-embedding-0.6b (labels `ai_drafted`). Recall@5: the right passage is in the top five; MRR: the mean of 1 / its rank.
+
+| Setting | Recall@5, tuning | MRR, tuning | Recall@5, test | MRR, test | Search p95 (s) |
+|---|---:|---:|---:|---:|---:|
+| Keyword only | 0.839 | 0.775 | 0.773 | 0.654 | 0.0 |
+| Vectors only | 0.964 | 0.858 | 0.833 | 0.706 | 0.188 |
+| Hybrid | 0.929 | 0.841 | 0.803 | 0.680 | 0.203 |
+| Hybrid + reranker | 0.982 | 0.982 | 0.917 | 0.902 | 0.719 |
+
+"Not in your files" from retrieval alone, threshold 0.8 chosen on tuning: test 97.0% of answerable questions answered, 72.7% of unanswerable ones flagged.
+
+Answers with sources: Not run yet. Command: `python -m evals.files_eval answers --model qwen3.5-4b`.
+
+Indexing: 214 files, 405 passages in 53.0 s (13.1 s per 100 sections).
+
+Search with 50,000 passages: Not run yet. Command: `python -m evals.search_scale`.
+
+Source: `runs/evals/files/retrieval-qwen3-embedding-0.6b.json`.
+
+### Hidden instructions
+
+Not run yet. Command: `python -m evals.hidden_eval --model qwen3.5-4b`.
+
+### Memory
+
+Not run yet. Command: `python -m evals.memory_eval --model qwen3.5-4b`.
+
+### Speech
+
+Recorded clips: FLEURS dev (CC-BY-4.0). Synthetic clips: invented questions read by Kokoro.
+
+| Model | Device | Clips | WER | CER | Warm real-time factor |
+|---|---|---|---|---|---|
+| whisper-large-v3-turbo | gpu | recorded-en (25) | 3.2% | 1.2% | 0.079 |
+| whisper-large-v3-turbo | gpu | recorded-hi (25) | 30.9% | 15.6% | 0.079 |
+| whisper-large-v3-turbo | gpu | recorded-gu (25) | 66.5% | 36.6% | 0.079 |
+| whisper-large-v3-turbo | gpu | synthetic-en (24) | 0.6% | 0.3% | 0.079 |
+| whisper-small | cpu | recorded-en (25) | 3.4% | 1.2% | 0.492 |
+| whisper-small | cpu | recorded-hi (25) | 86.5% | 54.8% | 0.492 |
+| whisper-small | cpu | recorded-gu (25) | 114.4% | 111.5% | 0.492 |
+| whisper-small | cpu | synthetic-en (24) | 3.6% | 1.5% | 0.492 |
+
+End of speech to first spoken word (qwen3.5-4b, 24 questions): p50 3.42 s, p95 6.333 s; cold 18.463 s.
+
+Source: `runs/evals/speech`.
+
+### Images
+
+26 synthetic pictures, qwen3.5-4b: 92.3% right (colour 100%, count 67%, bigger 100%, digit 100%, shape 100%).
+
+Source: `runs/evals/images/qwen3.5-4b.json`.
+
+### Style tuning
+
+Not run yet. Command: `scripts\style-tune.ps1 -Samples datasets\style\invented -Out runs\style\invented`.
+
+### Forge
+
+Ablations (F3):
+
+| Step | MLP width | Non-embedding params | Val bits per byte (mean of seeds) | Spread (max - min) | Tokens/s | Seeds |
+|---|---|---|---|---|---|---|
+| GPT-2 baseline | 1536 | 10,621,824 | 0.5715 | 0.0008 | 125,912 | 2 |
+| + RoPE | 1536 | 10,621,824 | not run | |  | 0 |
+| + RMSNorm | 1536 | 10,621,824 | not run | |  | 0 |
+| + SwiGLU | 1024 | 10,621,824 | not run | |  | 0 |
+| + GQA (2 k/v heads) | 1192 | 10,603,392 | not run | |  | 0 |
+| + QK-norm | 1192 | 10,604,160 | not run | |  | 0 |
+
+Source: `runs/f3-table.json`.
+
+Scaling fit (F4): Not run yet. Command: `python -m forge.scaling fit`.
+
+Every Forge run, its samples and HellaSwag: `docs/FORGE.md` (`python -m forge.report`).
+
+<!-- RESULTS:END -->
+
+## Failures
+
+Real failures found by these evaluations, what caused each, and what changed. Each links to the file
+or decision that shows it.
+
+1. **Tool calls failed on unit names.** In the first shortlist run, Qwen3.5 4B wrote unit names
+   ("miles", "degrees Fahrenheit") instead of codes in 18 of 25 conversions, and every such call
+   failed in the app: right tool and arguments 78%. The tool now accepts names and plurals and refuses
+   the ambiguous "ton"; on the rerun Qwen3.5 4B reached 96% (decision 26,
+   `runs/evals/shortlist/qwen3.5-4b.tools_before.jsonl`).
+2. **Hindi and Gujarati speech input.** Whisper large-v3 turbo's word error rate was 30.9% on recorded
+   Hindi clips and 66.5% on Gujarati, against 3.2% in English and a 25% bar set before measuring.
+   Speech input stays English only (decision 34, `runs/evals/speech/stt-whisper-large-v3-turbo-gpu.json`).
+3. **Counting dots in pictures.** Qwen3.5 4B with its vision projector answered 24 of 26 synthetic
+   picture questions; both misses were counting: 6 for 5 dots and 5 for 6. Colour, digits, shapes and
+   sizes were all right (`runs/evals/images/qwen3.5-4b.jsonl`). Not fixed: it is the model's limit.
+4. **"Not in your files" from retrieval alone misses unanswerable questions.** With the threshold
+   chosen on the tuning split, the reranker's score flags 78.8% of the test set's unanswerable
+   questions, below the 90% target, while answering 94.7% of the answerable ones (decision 33). A
+   stricter threshold flags more but answers fewer: at 0.99 it is 87.9% and 84.8%. Whether the model's
+   own answer closes the gap is measured by the answers test.
+5. **Gujarati answers.** The default model answered 76% of the Gujarati questions right, against 86%
+   in Hindi and 100% in Hinglish; Granite 4.2 3B answered none, and wrote none of its Gujarati answers
+   in Gujarati script (decision 31, `runs/evals/shortlist/*.languages.jsonl`).
+6. **Hinglish replies switch script.** Asked in Hindi written with Latin letters, Qwen3.5 4B replied in
+   the same script 90% of the time; the rest came back in Devanagari. Ministral 3 3B kept the script
+   only 33% of the time (decision 31).
+7. **The largest model was too slow.** gpt-oss 20B with its experts on the CPU generated 19.2 tokens
+   a second, under the 20 tokens a second gate, so its quality tests were not run (decision 31,
+   `runs/evals/shortlist/gpt-oss-20b.json`).
+8. **The style proof could not load its base model offline.** transformers tried to fetch "hub
+   kernels", code downloaded from the Hugging Face Hub at load time, for Qwen3.5's linear-attention
+   layers, and the offline setting refused (`runs/eval-queue.style-proof.log`). It would also have run
+   code nobody had reviewed. Every model load now passes `use_kernels=False`, `scripts\env.ps1` sets
+   `USE_HUB_KERNELS=NO`, and `tests/test_source_rules.py` checks each load.
+9. **The first offline check proved less than it seemed.** It recorded no outside connections, but
+   its connection watcher stopped partway when Windows ran out of commit memory ("the paging file is
+   too small"), so the run does not cover the whole session; on the CPU fallback model the calculator
+   was not called and the image check could not run (`runs/offline-check/20261225-081241.json`). The
+   watcher now keeps going after such an error and counts it, and any failed look fails the run.
+10. **Text that looks like a turn marker reached the Forge model as one.** The Forge engine encoded
+    message text with special tokens allowed, so a message containing `<|user|>` started a new turn.
+    Message text is now encoded as plain text (`forge/chat.py`, `tests/test_chat.py`).

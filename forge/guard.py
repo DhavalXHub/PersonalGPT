@@ -2,11 +2,12 @@
 
 Pause on battery or after a minute at or above 87 degrees C (resume below 80); stop when D: falls
 below the free-space floor, or when the system drive C: falls below its own floor, or when the page
-file there grows by more than a few GB while the job runs: memory pressure from training is the one
-way this project takes space on C: (decisions 21 and 41). Where the page file cannot be read, any
-loss of that size on C: counts. Pause while another program holds more than 1.5 GB of the GPU: the
-GPU lock covers this project's jobs only, and two programs overflowing the 6 GB card push GPU memory
-into the page file.
+file there grows while the job runs by more than the space C: had above 20 GB when the job started
+(at most 3 GB): memory pressure from training is the one way this project takes space on C:, and
+section 7 says this project never takes C: below 20 GB (decisions 21, 41 and 42). Where the page file
+cannot be read, any loss of that size on C: counts. Pause while another program holds more than
+1.5 GB of the GPU: the GPU lock covers this project's jobs only, and two programs overflowing the
+6 GB card push GPU memory into the page file.
 Never touches power limits, fans or clocks: it only reads sensors.
 """
 
@@ -91,6 +92,7 @@ class TrainingGuard:
         min_free_gb: float = 25.0,
         min_system_free_gb: float = 12.0,
         max_system_drop_gb: float = 3.0,
+        project_floor_gb: float = 20.0,
         interval_s: float = 5.0,
         clock: Callable[[], float] = time.monotonic,
         own_gpu_mib: Callable[[], float] = lambda: 0.0,
@@ -100,6 +102,7 @@ class TrainingGuard:
         self.hot_c, self.cool_c, self.hot_for_s = hot_c, cool_c, hot_for_s
         self.min_free_gb, self.interval_s, self.clock = min_free_gb, interval_s, clock
         self.min_system_free_gb, self.max_system_drop_gb = min_system_free_gb, max_system_drop_gb
+        self.project_floor_gb = project_floor_gb
         self.own_gpu_mib, self.max_other_gpu_mib = own_gpu_mib, max_other_gpu_mib
         self._system_start: float | None = None
         self._page_file_start: float | None = None
@@ -128,6 +131,8 @@ class TrainingGuard:
         if r.system_free_gb is not None:
             if self._system_start is None:
                 self._system_start = r.system_free_gb
+            room = self._system_start - self.project_floor_gb  # what this job may take before the line
+            allowed = max(0.0, min(self.max_system_drop_gb, room))
             if r.system_free_gb < self.min_system_free_gb:
                 floor = self.min_system_free_gb
                 return Decision(Action.STOP, f"C: has {r.system_free_gb:.1f} GB free, below {floor} GB", r)
@@ -135,12 +140,14 @@ class TrainingGuard:
                 if self._page_file_start is None:
                     self._page_file_start = r.page_file_gb
                 grew = r.page_file_gb - self._page_file_start
-                if grew > self.max_system_drop_gb:
+                if grew > allowed:
                     reason = f"the page file grew by {grew:.1f} GB on C: while this job ran"
+                    if allowed < self.max_system_drop_gb:
+                        reason += f", which may not go below {self.project_floor_gb:.0f} GB because of it"
                     return Decision(Action.STOP, reason, r)
             else:
                 drop = self._system_start - r.system_free_gb
-                if drop > self.max_system_drop_gb:
+                if drop > allowed:
                     return Decision(Action.STOP, f"C: lost {drop:.1f} GB while this job ran", r)
         if r.gpu_used_mib is not None:
             other = r.gpu_used_mib - self.own_gpu_mib()

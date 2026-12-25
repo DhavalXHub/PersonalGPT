@@ -315,7 +315,10 @@ Honest record of what went wrong, newest last.
    from starting beside that program. Fixes: a stopped candidate records the guard's reason; each candidate
    waits for the GPU's memory to be released; the guard counts the page file growing, the one way
    training takes space on C:, rather than any loss there; and training pauses while another program
-   holds more than 1.5 GB of the GPU (decision 41). The rest of F5 waits until C: has 20 GB free,
-   commit has 8 GB of headroom and the GPU is free. m3 is not measured again: at 75.5 million parameters
-   its 1.51 billion tokens would need 28,000 tokens/s to fit in 15 hours, faster than the smaller m2b
+   holds more than 1.5 GB of the GPU (decision 41). F5 then waited from 15:05 to 17:43 for C: to reach
+   20 GB, held at 19.3 GB by programs outside the project. Waiting for room that was not ours to free
+   was a mistake of its own: the guard now lets a job start below 20 GB and stops it if its page file
+   grows at all, so this project never takes C: further down (decision 42). m2b and m3 are not measured
+   again. m2b reserved 4.61 GB of VRAM at step 30, over the 4.2 GB limit. At 75.5 million parameters,
+   m3's 1.51 billion tokens would need 28,000 tokens/s to fit in 15 hours, faster than the smaller m2b
    managed (22,133).

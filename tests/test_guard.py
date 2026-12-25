@@ -144,10 +144,10 @@ class SystemDrive:
 
 
 def test_guard_stops_when_system_drive_is_low_or_shrinking() -> None:
-    world = SystemDrive(15.0)
+    world = SystemDrive(25.0)
     guard = TrainingGuard(world, min_system_free_gb=12.0, max_system_drop_gb=3.0)
     assert guard.check(force=True).action is Action.RUN
-    world.free = 12.5  # 2.5 GB lost: still within the allowed drop
+    world.free = 22.5  # 2.5 GB lost: still within the allowed drop
     assert guard.check(force=True).action is Action.RUN
     world.free = 11.9
     decision = guard.check(force=True)
@@ -177,6 +177,27 @@ def test_only_the_page_file_growing_counts_as_this_job_filling_c() -> None:
     guard = TrainingGuard(floor, min_system_free_gb=12.0, max_system_drop_gb=3.0)
     guard.check(force=True)
     floor.free = 11.5
+    assert guard.check(force=True).action is Action.STOP
+
+
+def test_this_job_never_takes_c_below_20_gb() -> None:
+    """Section 7: C: never below 20 GB free because of this project. Another program had left C: at
+    19.3 GB, so F5 waited for hours; it may start, but its page file may not grow at all."""
+    low = SystemDrive(19.3, page_file=17.4)
+    guard = TrainingGuard(low, min_system_free_gb=12.0, max_system_drop_gb=3.0)
+    assert guard.check(force=True).action is Action.RUN
+    low.free = 18.0  # written by something else: the page file is unchanged
+    assert guard.check(force=True).action is Action.RUN
+    low.page_file = 17.9
+    decision = guard.check(force=True)
+    assert decision.action is Action.STOP and "may not go below 20 GB" in decision.reason
+
+    near = SystemDrive(21.5, page_file=13.2)  # 1.5 GB above the line: that much growth is allowed
+    guard = TrainingGuard(near, min_system_free_gb=12.0, max_system_drop_gb=3.0)
+    guard.check(force=True)
+    near.page_file = 14.6
+    assert guard.check(force=True).action is Action.RUN
+    near.page_file = 14.8
     assert guard.check(force=True).action is Action.STOP
 
 

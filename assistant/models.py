@@ -13,7 +13,7 @@ import dataclasses
 import logging
 import os
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -77,6 +77,10 @@ class ModelManager:
         # Retrieval models sit on the GPU beside the chat model, or on the CPU while training holds it.
         self._retrieval: dict[tuple[str, Device], Any] = {}
         self._retrieval_lock = asyncio.Lock()
+        # Questions and memories are embedded on the CPU (decision 36); the GPU embedder is loaded only
+        # while files are being indexed, and stopped when the last indexing job ends.
+        self._query_embedder: Any = None
+        self._indexing = 0
         self.embed_model = EMBED_MODEL
         self.rerank_model: str | None = RERANK_MODEL
         self._fixed_embedder, self._fixed_reranker = embedder, reranker  # tests and the demo
@@ -117,6 +121,7 @@ class ModelManager:
         return [
             *({"id": mid, "device": dev} for (mid, dev) in self._engines),
             *({"id": mid, "device": dev} for (mid, dev) in self._retrieval),
+            *([{"id": self._query_embedder.model_id, "device": "cpu"}] if self._query_embedder else []),
             *voice,
         ]
 
@@ -235,6 +240,50 @@ class ModelManager:
         if self._fixed_embedder is not None:
             return self._fixed_embedder
         return await self._retrieval_server(self.embed_model, "embedding")
+
+    async def query_embedder(self) -> Embedder:
+        """The embedder for a question or a memory: a few dozen tokens, which the CPU embeds in a fraction
+        of a second, so in retrieval mode the GPU holds only the chat model and the reranker. While an
+        indexing job has the GPU embedder loaded, that one is used (same model, same vectors)."""
+        if self._fixed_embedder is not None:
+            return self._fixed_embedder
+        for device in ("gpu", "cpu"):
+            loaded = self._retrieval.get((self.embed_model, device))
+            if loaded is not None:
+                return loaded
+        async with self._retrieval_lock:
+            current = self._query_embedder
+            if current is not None and getattr(current, "model_id", None) != self.embed_model:
+                with contextlib.suppress(Exception):
+                    await current.server.stop()
+                current = self._query_embedder = None
+            if current is None:
+                current = self._query_embedder = await self._start_retrieval(
+                    self.embed_model, "embedding", "cpu"
+                )
+            return current
+
+    @contextlib.asynccontextmanager
+    async def indexing(self) -> AsyncGenerator[None]:
+        """Hold the GPU embedder for a scan or a dropped file; the last job to finish stops it."""
+        self._indexing += 1
+        try:
+            yield
+        finally:
+            self._indexing -= 1
+            if self._indexing == 0:
+                async with self._retrieval_lock:
+                    found = self._retrieval.pop((self.embed_model, "gpu"), None)
+                if found is not None:
+                    with contextlib.suppress(Exception):
+                        await found.server.stop()
+                    if not self._gpu_in_use():
+                        self.lock.release()
+
+    def _gpu_in_use(self) -> bool:
+        return any(dev == "gpu" for _, dev in [*self._engines, *self._retrieval]) or (
+            self._stt is not None and self._stt.device == "gpu"
+        )
 
     async def reranker(self) -> Reranker | None:
         if self._fixed_embedder is not None:
@@ -370,10 +419,11 @@ class ModelManager:
             if device is None or key[1] == device:
                 with contextlib.suppress(Exception):
                     await self._retrieval.pop(key).server.stop()
-        gpu_in_use = any(dev == "gpu" for _, dev in [*self._engines, *self._retrieval]) or (
-            self._stt is not None and self._stt.device == "gpu"
-        )
-        if device in (None, "gpu") and not gpu_in_use:
+        if device in (None, "cpu") and self._query_embedder is not None:
+            with contextlib.suppress(Exception):
+                await self._query_embedder.server.stop()
+            self._query_embedder = None
+        if device in (None, "gpu") and not self._gpu_in_use():
             self.lock.release()
 
     async def close(self) -> None:

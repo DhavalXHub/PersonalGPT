@@ -76,8 +76,15 @@ def build_services(
     conversations, personas = Conversations(db), Personas(db)
     manager = models or ModelManager(settings)
     tools = ToolBox(db)
-    files = FileIndex(db, settings.root, manager.embedder, manager.reranker)
-    memory = MemoryStore(db, manager.embedder)
+    files = FileIndex(
+        db,
+        settings.root,
+        manager.embedder,
+        manager.reranker,
+        query_embedder=manager.query_embedder,
+        indexing=manager.indexing,
+    )
+    memory = MemoryStore(db, manager.query_embedder)  # memories are short: the CPU embedder
     extensions_ = [FilesExtension(files), MemoryExtension(memory, tools), tools]
     chat = ChatService(conversations, personas, manager, extensions_)
     uploads = Uploads(settings.personal / "uploads")

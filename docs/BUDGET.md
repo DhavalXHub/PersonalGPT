@@ -25,10 +25,21 @@ Limits come from the master prompt, section 7. Planned figures below are estimat
 
 ## VRAM plan by mode (planned; measured in Phases 4 to 6)
 
+Measured on this laptop (`runs/evals/vram.json`, `python -m evals.gpu_job vram -- evals.vram`; each figure is the GPU memory added, read with nvidia-smi):
+
+| Mode | On the GPU | Measured |
+|---|---|---|
+| Chat | Qwen3.5 4B, 8k context, KV cache q8_0 | 3,263 MiB |
+| Retrieval (decision 36) | Chat model + reranker; questions embedded on the CPU (0.28 s p50) | 4,493 MiB |
+| Indexing during a chat | Chat model + embedder + reranker, while a scan runs | 5,189 to 5,276 MiB |
+| Embedder or reranker alone | 0.6B model + 2,048-token batch buffer | 1,231 MiB each |
+
+The plan as first written:
+
 | Mode | On the GPU | Planned |
 |---|---|---|
 | Chat | Chat model (Qwen3.5-4B Q4_K_M 3.03 GB) + 8k KV cache in q8_0 + compute buffers | ≈ 4.0 GB |
-| Retrieval | Chat model + embedder (0.64 GB) + reranker (0.64 GB) | ≈ 5.2 GB; if measured higher, the embedder serves queries on the CPU and uses the GPU only for bulk indexing |
+| Retrieval | Chat model + embedder (0.64 GB) + reranker (0.64 GB) | ≈ 5.2 GB; if measured higher, the embedder serves queries on the CPU and uses the GPU only for bulk indexing (measured higher; done, decision 36) |
 | Voice | Chat model + the largest Whisper that fits the plan: large-v3 turbo (fp16, ≈ 1.8 GB planned) if it does, else Whisper small (≈ 0.6 GB), else Whisper small on the CPU; Kokoro TTS on the CPU. The chat model comes first and pushes Whisper off the GPU (decision 29) | ≈ 4.5 GB with the 4B model (small on the GPU) |
 | Image | Chat model + vision projector (Q8_0, 0.37 GB), loaded only when an image is attached | ≈ 4.6 GB |
 | Training | One Forge training job, nothing else; chat uses the small model on the CPU | ≤ 5.2 GB |

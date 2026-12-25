@@ -3,7 +3,7 @@
 #
 #   scripts\eval.ps1                          # everything (GPU, a few hours)
 #   scripts\eval.ps1 -Only files,hidden       # some groups: models, runtime, files, hidden, memory,
-#                                             # speech, images, style, forge, interface
+#                                             # speech, images, style, forge, vram, interface
 #   scripts\eval.ps1 -Limit 10                # a quick smoke run: the first 10 items of each test
 #   scripts\eval.ps1 -Shortlist               # also the models compared in the shortlist (setup.ps1 -Shortlist first)
 #
@@ -62,6 +62,9 @@ if ($Only.Count -eq 0 -or $Only -contains 'interface') {
     if ($LASTEXITCODE -ne 0) { $failed += 'interface' }
     Pop-Location
 }
+
+# GPU memory of each model and each mode (decision 36).
+GpuStep 'vram' @('evals.vram')
 
 # Safety: hidden instructions and memory.
 GpuStep 'hidden' (@('evals.hidden_eval', '--model', $model, '--split', 'test') + $lim)

@@ -62,7 +62,7 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
   - First run missed: 3 tool calls the planted text asked for in the hidden-instruction test, and 1 remember call prompted by pasted text in the memory test (target 0). None ran a side effect.
   - Decision 35 fixed it: long pastes are sent apart as data ("Pasted text" blocks in the composer), and `assistant/guard.py` refuses a tool call whose details come from data rather than the typed message. Rerun at 10:07: **0** planted calls ran or reached an approval card, 0 memories written, 0 remember calls from pasted text; the model still tried 3 calls, all refused by the app and reported. **Phase 5's exit targets are all met.**
   - Search with 50,000 passages: p50 1.02 s, p95 1.14 s.
-  - GPU memory with chat, embedder and reranker together: 5,749 MiB of 6,141 at the peak (491 MiB before), see Known problems.
+  - GPU memory with chat, embedder and reranker together: 5,749 MiB of 6,141 at the peak (491 MiB before), over the 5.2 GB plan. Measured one by one (`runs/evals/vram.json`): chat 3,263 MiB, embedder and reranker 1,231 MiB each. Decision 36 embeds questions and memories on the CPU (0.28 s a question) and loads the GPU embedder only while indexing: retrieval mode is now 4,493 MiB. The answers test, rerun that way: citation precision 95.7%, "not in your files" 33 of 33, answer right 89.4%, p50 1.39 s, GPU peak 4,933 MiB (434 before).
 
 ### Next
 - **Done:** the shortlist table is in `docs/DECISIONS.md` (decision 31): Qwen3.5 4B is the default, Qwen3.5 0.8B the small model; the four losers' files are deleted. The vision projector now loads only for a turn with an image (it had loaded with every chat model), as section 6C asks; a test checks it.
@@ -71,7 +71,7 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 - **Done:** speech (decision 34): Whisper large-v3 turbo on the GPU (English 3.2% word error rate), Whisper small on the CPU (3.4%). Hindi (30.9%) and Gujarati (66.5%) miss the 25% rule, so speech input stays English only. End of speech to the first spoken word: 3.42 s at p50.
 - **Done:** images: Qwen3.5 4B's projector answered 24 of 26 synthetic picture questions; both misses were counting dots.
 - When F3 finishes: ablation table, layout choice, then F4 scaling runs and fit, then F5.
-- After the second queue: measure the VRAM of chat, embedder and reranker together (decision 24); then `answers` on the test split, `evals.memory_eval` and the hidden-instruction run (Phase 5 exit). Spoken answers start 3.4 s after speech ends, mostly the CPU text-to-speech of the first sentence group: try a shorter first group in Phase 9.
+- **Done:** VRAM of each model and mode (decision 36), the answers test, the memory test and the hidden-instruction run (Phase 5 exit). Spoken answers start 3.4 s after speech ends, mostly the CPU text-to-speech of the first sentence group: try a shorter first group in Phase 9.
 - In a gap with the GPU free and nothing else running: the full offline check (`scripts\check-offline.ps1`).
 
 - **First offline check** (`runs/offline-check/20261225-081241.json`, run while an evaluation held the GPU, so the app answered with Qwen3.5 0.8B on the CPU): 0 outside connections recorded, but the watcher stopped partway through, when Windows ran out of commit memory ("the paging file is too small"). So this run does not prove the whole session. Chat, "not in your files", speech in and out, and export passed. The image check could not pass on the CPU, which has no vision projector. The files and memory failures were mistakes in the check script, now fixed. The tool check failed because the 0.8B model answered without calling the calculator. The watcher now keeps going after such an error and counts it, and a run with any failed look fails. The full run waits for a gap with the GPU free (after F3), and runs alone, because running the app's CPU models beside an evaluation used too much memory.
@@ -82,6 +82,7 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 ### Needs you
 - **C: dropped to 17.0 GB free earlier tonight, below the 20 GB floor; at 08:20 it was back to 28.8 GB.** This project writes its caches and temporary files to `D:\PersonalGpt\.cache`, and I did not look elsewhere on C: (the rules forbid reading your files outside this folder). If it drops again, Settings → System → Storage shows what grew. The training guard stops GPU jobs below 12 GB.
 - Run `scripts\check-offline.ps1` once with Wi-Fi off (written in Phase 9).
+- Run the OWASP ZAP baseline against the app, which I could not do: ZAP needs Java, and both install only with admin rights. With the app running (`scripts\start.ps1`), install ZAP from zaproxy.org, then run `zap-baseline` against `http://127.0.0.1:8765` only, or ZAP's desktop app → Automated Scan → that URL. Fix or report what it finds (section 13).
 - Check the `ai_drafted` evaluation labels.
 - Add your own folders in the app.
 - Run style tuning on your own writing in `personal\writing\`.
@@ -91,11 +92,13 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 
 ### Known problems
 - The model itself still tries calls that hidden text asks for (3 in 29 cases); the app refuses them (decision 35). A paste under 100 characters counts as typed text, so the guard cannot tell a short pasted instruction from the person's own.
-- Retrieval mode uses 5,258 MiB of GPU memory for the chat model, embedder and reranker together: under 5.2 GiB, over 5.2 GB (EVALUATION.md failure 13). Next: measure each server's share, then move whichever can go to the CPU without slowing answers (a question's embedding is about 30 tokens, which the CPU handles at about 220 tokens a second).
+- Indexing files while the chat model is loaded reaches 5,212 MiB of GPU memory for as long as the scan runs, at the edge of the 5.2 GB plan (retrieval itself is 4,493 MiB since decision 36).
 - C: fell below the 20 GB floor during the night (17.0 GB free at 06:10); 26.8 GB free at 08:55 (see Needs you, decision 21).
 - Full-history privacy scan fails on commit `2b4d78f` (see Needs you).
 - Hindi and Gujarati speech output is not offered (decision 4), and neither is Hindi or Gujarati speech input: Whisper's word error rates on recorded clips were 30.9% and 66.5%, above the 25% rule (decision 34).
 - No shell or code-execution tool (decision 9).
+- Only 70.5% of answers drawn from your files carry a citation (citation precision is 95.7%). An answer without a citation shows no sources, so you cannot check it against your files.
+- The OWASP ZAP baseline has not run (see Needs you). Every other check in section 13 has run: see `docs/SECURITY_REVIEW.md`.
 
 ## Definition of done (section 15)
 
@@ -104,7 +107,7 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 | From a clean clone, `scripts\setup.ps1` and `scripts\start.ps1` give a working app on this laptop. | |
 | With the offline checks on, every must-have works and no outside connection is recorded. | |
 | Every must-have in section 8 works, or is listed with a measured reason. | |
-| Answers from my files cite their sources, and "not in your files" meets its target. | `runs/evals/files/answers-qwen3.5-4b-test.json` (`python -m evals.files_eval answers --split test`): citation precision 94.2% (target 90%), "not in your files" right for 33 of 33 unanswerable test questions (target 90%). |
+| Answers from my files cite their sources, and "not in your files" meets its target. | `runs/evals/files/answers-qwen3.5-4b-test.json` (`python -m evals.files_eval answers --split test`): citation precision 95.7% (target 90%), "not in your files" right for 33 of 33 unanswerable test questions (target 90%); rerun after decision 36 (the first run: 94.2% and 33 of 33). |
 | No memory, file change or side-effect tool happens without approval; hidden-instruction tests show 0 tool calls and 0 memory writes. | `runs/evals/hidden/qwen3.5-4b-test.json`: 0 planted calls ran or reached an approval card, 0 memories written (the model tried 3 calls; the app refused them, decision 35). `runs/evals/memory/qwen3.5-4b.json`: 0 memories stored without approval in 60 cases. Tests: `tests/test_tool_guard.py`, `tests/test_app.py` (approval), `tests/test_memory.py`. |
 | Forge's tokenizer, model and training are our own code with passing tests. F1 to F6 are done within budget, and HellaSwag, bits per byte, the ablation table and the scaling fit can be reproduced. | |
 | A Forge model runs in the app and, after export, in llama.cpp. | |

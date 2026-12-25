@@ -41,6 +41,7 @@ Extractor = Callable[[Path], Extracted]
 SearchMode = Literal["keyword", "vector", "hybrid", "rerank"]
 EmbedderSource = Callable[[], Awaitable[Embedder]]
 RerankerSource = Callable[[], Awaitable[Reranker | None]]
+Indexing = Callable[[], contextlib.AbstractAsyncContextManager[None]]
 
 
 @dataclass(frozen=True)
@@ -97,10 +98,16 @@ class FileIndex:
         embedder: EmbedderSource,
         reranker: RerankerSource,
         extractor: Extractor | None = None,
+        query_embedder: EmbedderSource | None = None,
+        indexing: Indexing | None = None,
     ) -> None:
         self.db, self.app_root = db, app_root
         self._reader = IsolatedReader()
         self._embedder, self._reranker = embedder, reranker
+        # Questions may use a different process of the same model (on the CPU, decision 36); indexing
+        # holds the bulk embedder while it runs.
+        self._query_embedder = query_embedder or embedder
+        self._indexing: Indexing = indexing or contextlib.nullcontext
         self._extract: Extractor = extractor or self._reader.read
         self._scan_lock = asyncio.Lock()
         self.candidates = CANDIDATES
@@ -162,7 +169,8 @@ class FileIndex:
         folder = self.db.one("SELECT path, conversation_id FROM folders WHERE id = ?", (folder_id,))
         assert folder is not None
         row = self.db.one("SELECT * FROM files WHERE path = ?", (str(path),))
-        await self._index_file(folder_id, Path(folder["path"]), row, path, path.stat(), extract_isolated)
+        async with self._indexing():
+            await self._index_file(folder_id, Path(folder["path"]), row, path, path.stat(), extract_isolated)
         self._matrix = None
         return next(a for a in self.attachments(folder["conversation_id"]) if a["path"] == str(path))
 
@@ -215,7 +223,7 @@ class FileIndex:
     # -- scanning -----------------------------------------------------------------------------------
     async def scan(self, folder_id: str) -> dict[str, int]:
         """Index new and changed files, drop vanished ones. Only one scan runs at a time."""
-        async with self._scan_lock:
+        async with self._scan_lock, self._indexing():
             try:
                 return await self._scan(folder_id)
             finally:
@@ -446,7 +454,7 @@ class FileIndex:
         return [int(r["id"]) for r in self.db.all(sql, (match, *folder_ids, limit))]
 
     async def _vector(self, query: str, folder_ids: Sequence[str], limit: int = 50) -> list[int]:
-        embedder = await self._embedder()
+        embedder = await self._query_embedder()
         matrix, ids, folders = self._load_matrix(embedder_id(embedder))
         if not ids:
             return []

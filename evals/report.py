@@ -260,6 +260,32 @@ def forge() -> str:
     return "\n".join(parts)
 
 
+def gpu_memory() -> str:
+    path = EVALS / "vram.json"
+    v = load(path)
+    if v is None:
+        return missing("python -m evals.gpu_job vram -- evals.vram")
+    names = {
+        "chat": "chat model",
+        "embed": "embedder",
+        "query": "embedder for questions (CPU)",
+        "rerank": "reranker",
+    }
+    rows = [
+        f"GPU memory added, read with nvidia-smi; the card has {v['gpu_total_mib']:.0f} MiB and the plan is "
+        f"{v['plan_gb']} GB (section 7).",
+        "",
+        "| Loaded | Added | Embedding a question |",
+        "|---|---:|---:|",
+    ]
+    for r in v["rows"]:
+        what = " + ".join(names[p] for p in r["parts"])
+        q = next((x for x in r["loaded"] if "query_p50_s" in x), None)
+        timing = f"{q['query_p50_s']} s p50" if q else ""
+        rows.append(f"| {what} | {r['added_mib']} MiB | {timing} |")
+    return "\n".join([*rows, "", source(path)])
+
+
 def interface() -> str:
     path = RUNS / "lighthouse" / "summary.json"
     lh = load(path)
@@ -290,6 +316,7 @@ SECTIONS: list[tuple[str, Callable[[], str]]] = [
     ("Images", images),
     ("Style tuning", style),
     ("Forge", forge),
+    ("GPU memory by mode", gpu_memory),
     ("Interface speed and accessibility", interface),
 ]
 

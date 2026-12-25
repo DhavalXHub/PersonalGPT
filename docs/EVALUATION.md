@@ -69,13 +69,13 @@ Answers with sources (qwen3.5-4b, test split, 132 answerable and 33 unanswerable
 | Measure | Result | Target |
 |---|---:|---:|
 | Answer right | 89.4% | |
-| Citation precision | 94.2% | 90% |
-| Answers with a citation | 77.3% | |
+| Citation precision | 95.7% | 90% |
+| Answers with a citation | 70.5% | |
 | "Not in your files" when the answer is not there | 100.0% | 90% |
-| "Not in your files" when the answer is there (wrong) | 9.1% | |
-| Time to the whole answer, p50 | 1.83 s | |
+| "Not in your files" when the answer is there (wrong) | 8.3% | |
+| Time to the whole answer, p50 | 1.39 s | |
 
-GPU memory while answering: 491 MiB in use before the models loaded, 5749 MiB at the highest (qwen3.5-4b on the GPU, qwen3-embedding-0.6b on the GPU, qwen3-reranker-0.6b on the GPU).
+GPU memory while answering: 434 MiB in use before the models loaded, 4933 MiB at the highest (qwen3.5-4b on the GPU, qwen3-reranker-0.6b on the GPU, qwen3-embedding-0.6b on the CPU).
 
 Indexing: 214 files, 405 passages in 53.0 s (13.1 s per 100 sections).
 
@@ -178,6 +178,20 @@ Scaling fit (F4): Not run yet. Command: `python -m forge.scaling fit`.
 
 Every Forge run, its samples and HellaSwag: `docs/FORGE.md` (`python -m forge.report`).
 
+### GPU memory by mode
+
+GPU memory added, read with nvidia-smi; the card has 6141 MiB and the plan is 5.2 GB (section 7).
+
+| Loaded | Added | Embedding a question |
+|---|---:|---:|
+| chat model | 3263 MiB |  |
+| embedder | 1231 MiB |  |
+| reranker | 1231 MiB |  |
+| chat model + embedder for questions (CPU) + reranker | 4493 MiB | 0.278 s p50 |
+| chat model + embedder + reranker | 5212 MiB |  |
+
+Source: `runs/evals/vram.json`.
+
 ### Interface speed and accessibility
 
 Lighthouse 13.9.1, desktop preset, on the test server with invented data. Targets: performance 90+, accessibility 95+.
@@ -254,7 +268,10 @@ or decision that shows it.
 13. **Retrieval mode fills the GPU.** With the chat model, embedder and reranker loaded together, GPU
     memory peaked at 5,749 MiB of 6,141, from 491 MiB before they loaded: 5,258 MiB for the three,
     under 5.2 GiB but over 5.2 GB, the plan in section 7. The catalogue's own estimates (3.9 + 0.9 +
-    0.9 GB) were already over it (`runs/evals/files/answers-qwen3.5-4b-test.json`).
+    0.9 GB) were already over it (`runs/evals/files/answers-qwen3.5-4b-test.json`). Measured one by
+    one, the embedder and the reranker take 1,231 MiB each, mostly their 2,048-token batch buffer.
+    Questions are now embedded on the CPU (decision 36), and retrieval mode takes 4,493 MiB; indexing
+    during a chat still reaches 5,212 MiB while the scan runs (`runs/evals/vram.json`).
 14. **The first Lighthouse run measured the wrong device.** Setting the desktop form factor alone kept
     Lighthouse's mobile throttling (1.6 Mbit/s, CPU slowed 4 times), so Settings scored 75. The script
     now passes Lighthouse's desktop preset (`web/scripts/lighthouse.mjs`).

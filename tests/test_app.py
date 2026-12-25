@@ -1,6 +1,7 @@
 """Backend API and local-server security, with the mock engine and a temporary database."""
 
 import asyncio
+import dataclasses
 import json
 import os
 import time
@@ -16,7 +17,7 @@ from assistant.catalog import entry
 from assistant.config import Settings
 from assistant.engines.base import Engine, Message, ToolCall, ToolSpec
 from assistant.engines.mock import MockEngine, MockReply
-from assistant.models import ModelManager
+from assistant.models import EMBED_MODEL, ModelManager
 from forge.gpulock import GpuLock
 
 BASE = "http://127.0.0.1:8765"
@@ -459,3 +460,47 @@ def test_the_vision_projector_loads_only_when_an_image_comes(settings: Settings)
         assert len(made) == 2
 
     asyncio.run(go())
+
+
+def test_questions_are_embedded_on_the_cpu_and_the_gpu_embedder_lives_only_while_indexing(
+    settings: Settings,
+) -> None:
+    """Decision 36: in retrieval mode the GPU holds the chat model and the reranker, not the embedder."""
+
+    @dataclasses.dataclass
+    class Fake:
+        model_id: str
+        device: str
+        stopped: bool = False
+
+        @property
+        def server(self) -> "Fake":
+            return self
+
+        async def stop(self) -> None:
+            self.stopped = True
+
+    started: list[Fake] = []
+
+    async def start(model_id: str, mode: str, device: str) -> Fake:
+        started.append(Fake(model_id, device))
+        return started[-1]
+
+    manager = ModelManager(settings, lock=GpuLock(settings.runs))
+    manager._start_retrieval = start  # type: ignore[method-assign]  # pyright: ignore[reportPrivateUsage]
+
+    async def flow() -> None:
+        query = await manager.query_embedder()
+        assert (getattr(query, "model_id", ""), getattr(query, "device", "")) == (EMBED_MODEL, "cpu")
+        assert await manager.query_embedder() is query  # kept
+        async with manager.indexing(), manager.indexing():  # a scan and a dropped file at once
+            bulk = await manager.embedder()
+            assert getattr(bulk, "device", "") == "gpu"
+            assert await manager.query_embedder() is bulk  # while it is loaded, questions use it too
+        assert getattr(bulk, "stopped", False)  # the last job to finish stopped it
+        assert await manager.query_embedder() is query
+        assert {"id": EMBED_MODEL, "device": "gpu"} not in manager.loaded()
+        await manager.close()
+        assert getattr(query, "stopped", False)
+
+    asyncio.run(flow())

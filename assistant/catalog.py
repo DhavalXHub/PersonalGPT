@@ -83,7 +83,7 @@ CATALOG: tuple[ModelEntry, ...] = (
         "Qwen3 Embedding 0.6B",
         "embed",
         "embed/qwen3-embedding-0.6b/Qwen3-Embedding-0.6B-Q8_0.gguf",
-        vram_gb=0.9,
+        vram_gb=1.3,  # measured 1,231 MiB with its 2,048-token batch (runs/evals/vram.json)
         tools=False,
         dimensions=1024,
         query_prefix="Instruct: Given a question, retrieve passages from personal documents that answer it\n"
@@ -106,7 +106,7 @@ CATALOG: tuple[ModelEntry, ...] = (
         "Qwen3 Reranker 0.6B",
         "rerank",
         "rerank/qwen3-reranker-0.6b/qwen3-reranker-0.6b-q8_0.gguf",
-        vram_gb=0.9,
+        vram_gb=1.3,  # measured 1,231 MiB with its 2,048-token batch (runs/evals/vram.json)
         tools=False,
     ),
     # Speech: Whisper through PyTorch (safetensors), Kokoro through llama-server on the CPU.

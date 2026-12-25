@@ -1,8 +1,12 @@
 """Machine-safety guard for every training job (master prompt, section 7).
 
 Pause on battery or after a minute at or above 87 degrees C (resume below 80); stop when D: falls
-below the free-space floor, or when the system drive C: falls below its own floor or loses more
-than a few GB while the job runs (memory pressure can grow the page file there; decision 21).
+below the free-space floor, or when the system drive C: falls below its own floor, or when the page
+file there grows by more than a few GB while the job runs: memory pressure from training is the one
+way this project takes space on C: (decisions 21 and 41). Where the page file cannot be read, any
+loss of that size on C: counts. Pause while another program holds more than 1.5 GB of the GPU: the
+GPU lock covers this project's jobs only, and two programs overflowing the 6 GB card push GPU memory
+into the page file.
 Never touches power limits, fans or clocks: it only reads sensors.
 """
 
@@ -28,6 +32,8 @@ class Reading:
     gpu_clock_mhz: float | None
     disk_free_gb: float
     system_free_gb: float | None = None  # the Windows system drive (C:)
+    page_file_gb: float | None = None  # its size: the commit limit beyond physical memory
+    gpu_used_mib: float | None = None  # by every program, this job included
 
 
 def _system_drive_free_gb() -> float | None:
@@ -56,6 +62,8 @@ class SystemSensors:
             gpu_clock_mhz=gpu.sm_clock_mhz if gpu else None,
             disk_free_gb=shutil.disk_usage(ROOT).free / 1e9,
             system_free_gb=_system_drive_free_gb(),
+            page_file_gb=psutil.swap_memory().total / 1e9,
+            gpu_used_mib=gpu.mem_used_mib if gpu else None,
         )
 
 
@@ -85,12 +93,16 @@ class TrainingGuard:
         max_system_drop_gb: float = 3.0,
         interval_s: float = 5.0,
         clock: Callable[[], float] = time.monotonic,
+        own_gpu_mib: Callable[[], float] = lambda: 0.0,
+        max_other_gpu_mib: float = 1536.0,
     ) -> None:
         self.sensors = sensors or SystemSensors()
         self.hot_c, self.cool_c, self.hot_for_s = hot_c, cool_c, hot_for_s
         self.min_free_gb, self.interval_s, self.clock = min_free_gb, interval_s, clock
         self.min_system_free_gb, self.max_system_drop_gb = min_system_free_gb, max_system_drop_gb
+        self.own_gpu_mib, self.max_other_gpu_mib = own_gpu_mib, max_other_gpu_mib
         self._system_start: float | None = None
+        self._page_file_start: float | None = None
         self._hot_since: float | None = None
         self._cooling = False
         self._last: Decision | None = None
@@ -119,9 +131,21 @@ class TrainingGuard:
             if r.system_free_gb < self.min_system_free_gb:
                 floor = self.min_system_free_gb
                 return Decision(Action.STOP, f"C: has {r.system_free_gb:.1f} GB free, below {floor} GB", r)
-            drop = self._system_start - r.system_free_gb
-            if drop > self.max_system_drop_gb:
-                return Decision(Action.STOP, f"C: lost {drop:.1f} GB while this job ran", r)
+            if r.page_file_gb is not None:
+                if self._page_file_start is None:
+                    self._page_file_start = r.page_file_gb
+                grew = r.page_file_gb - self._page_file_start
+                if grew > self.max_system_drop_gb:
+                    reason = f"the page file grew by {grew:.1f} GB on C: while this job ran"
+                    return Decision(Action.STOP, reason, r)
+            else:
+                drop = self._system_start - r.system_free_gb
+                if drop > self.max_system_drop_gb:
+                    return Decision(Action.STOP, f"C: lost {drop:.1f} GB while this job ran", r)
+        if r.gpu_used_mib is not None:
+            other = r.gpu_used_mib - self.own_gpu_mib()
+            if other > self.max_other_gpu_mib:
+                return Decision(Action.PAUSE, f"another program is using {other / 1024:.1f} GB of the GPU", r)
         temp = r.gpu_temp_c
         if temp is not None and temp >= self.hot_c:
             self._hot_since = now if self._hot_since is None else self._hot_since

@@ -537,14 +537,21 @@ def _summary(run: Run, outcome: str, flops_per_token: float, tokens_per_step: in
     }
 
 
+CUDA_CONTEXT_MIB = 500  # what nvidia-smi shows for this process beyond torch's own reserved memory
+
+
+def _own_gpu_mib() -> float:
+    """This process's share of the GPU, so the guard can tell another program's use from its own."""
+    return torch.cuda.memory_reserved() / 2**20 + CUDA_CONTEXT_MIB if torch.cuda.is_initialized() else 0.0
+
+
 def run_config(cfg: TrainConfig, max_steps: int | None = None, use_guard: bool = True) -> dict[str, Any]:
     """Train with the safety rails on: no network, the heat/power/disk guard and the GPU lock."""
-    on_gpu = cfg.device == "cuda" and torch.cuda.is_available()
-    if on_gpu:
-        from assistant import netguard  # training needs no network: refuse it outright
+    from assistant import netguard  # training needs no network, on any device: refuse it outright
 
-        netguard.install()
-    guard = TrainingGuard() if on_gpu and use_guard else None
+    netguard.install()
+    on_gpu = cfg.device == "cuda" and torch.cuda.is_available()
+    guard = TrainingGuard(own_gpu_mib=_own_gpu_mib) if on_gpu and use_guard else None
     lock = GpuLock() if on_gpu else None
     return train(cfg, guard=guard, lock=lock, max_steps=max_steps)
 

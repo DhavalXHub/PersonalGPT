@@ -136,11 +136,11 @@ def test_unknown_power_state_pauses() -> None:
 
 
 class SystemDrive:
-    def __init__(self, free: float) -> None:
-        self.free = free
+    def __init__(self, free: float, page_file: float | None = None) -> None:
+        self.free, self.page_file = free, page_file
 
     def read(self) -> Reading:
-        return Reading(True, 50.0, None, None, 80.0, self.free)
+        return Reading(True, 50.0, None, None, 80.0, self.free, self.page_file)
 
 
 def test_guard_stops_when_system_drive_is_low_or_shrinking() -> None:
@@ -159,3 +159,45 @@ def test_guard_stops_when_system_drive_is_low_or_shrinking() -> None:
     roomy.free = 56.5
     decision = guard.check(force=True)
     assert decision.action is Action.STOP and "lost 3.5 GB" in decision.reason
+
+
+def test_only_the_page_file_growing_counts_as_this_job_filling_c() -> None:
+    """Another program filling C: stopped every F5 candidate as if training had grown the page file
+    (FORGE.md failure 9). The floor still holds whatever fills the drive."""
+    world = SystemDrive(22.0, page_file=13.2)
+    guard = TrainingGuard(world, min_system_free_gb=12.0, max_system_drop_gb=3.0)
+    assert guard.check(force=True).action is Action.RUN
+    world.free = 16.0  # 6 GB written by something else; the page file is unchanged
+    assert guard.check(force=True).action is Action.RUN
+    world.page_file, world.free = 16.8, 12.4  # this job's memory grew the page file by 3.6 GB
+    decision = guard.check(force=True)
+    assert decision.action is Action.STOP and "page file grew by 3.6 GB" in decision.reason
+
+    floor = SystemDrive(13.0, page_file=13.2)
+    guard = TrainingGuard(floor, min_system_free_gb=12.0, max_system_drop_gb=3.0)
+    guard.check(force=True)
+    floor.free = 11.5
+    assert guard.check(force=True).action is Action.STOP
+
+
+class SharedGpu:
+    def __init__(self, used_mib: float) -> None:
+        self.used_mib = used_mib
+
+    def read(self) -> Reading:
+        return Reading(True, 50.0, None, None, 80.0, 40.0, 13.2, gpu_used_mib=self.used_mib)
+
+
+def test_training_pauses_while_another_program_holds_the_gpu() -> None:
+    """Another program loaded a 4.3 GB model beside an F5 candidate; together they overflowed the 6 GB card,
+    which pushed GPU memory into the page file on C: (FORGE.md, failure 9)."""
+    world, own = SharedGpu(3_600.0), 3_300.0  # this job: 3.3 GB; the desktop and browser: 0.3 GB
+    guard = TrainingGuard(world, own_gpu_mib=lambda: own)
+    assert guard.check(force=True).action is Action.RUN
+    world.used_mib = 3_600.0 + 4_300.0  # another program loads a model
+    decision = guard.check(force=True)
+    assert decision.action is Action.PAUSE and "another program is using 4.5 GB of the GPU" in decision.reason
+    own, world.used_mib = 500.0, 500.0 + 4_600.0  # paused: this job keeps only its CUDA context
+    assert guard.check(force=True).action is Action.PAUSE
+    world.used_mib = 500.0 + 300.0  # the other program let go
+    assert guard.check(force=True).action is Action.RUN

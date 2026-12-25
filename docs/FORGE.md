@@ -198,6 +198,33 @@ fewer tokens, so F4 and F5 size their token budgets from throughput measured wit
 The 18 runs took 2.90 GPU hours in all. Four of them were stopped by the system-drive guard and
 resumed from their checkpoints (failure 6).
 
+### F4: how loss falls with size, at 20 tokens per parameter
+
+Five sizes with the chosen layout, each trained on 20 tokens per non-embedding parameter (TinyStories,
+own 4,096-token BPE, 512-token windows, seed 1337). `python -m forge.scaling run` trains them and
+`python -m forge.scaling fit` fits `L(N) = E + A × N^(−alpha)` to the final validation bits per byte
+(each the mean over 50 batches of the validation file, as the training loop measures it).
+
+| Run | Layers x width | Non-embedding params | Tokens | Steps | GPU hours | FLOPs | Val bits per byte |
+|---|---|---|---|---|---|---|---|
+| f4-s1 | 2 x 128 | 353,024 | 7,061,504 | 431 | 0.004 | 4.83e+13 | 1.1665 |
+| f4-s2 | 4 x 192 | 1,574,848 | 31,506,432 | 1,923 | 0.032 | 5.95e+14 | 0.6912 |
+| f4-s3 | 5 x 256 | 3,403,136 | 68,075,520 | 4,155 | 0.106 | 2.35e+15 | 0.5772 |
+| f4-s4 | 6 x 320 | 6,456,128 | 129,138,688 | 7,882 | 0.315 | 7.54e+15 | 0.5129 |
+| f4-s5 | 8 x 384 | 12,590,464 | 251,822,080 | 15,370 | 1.022 | 2.62e+16 | 0.4593 |
+
+Fit (`runs/f4-fit.json`): E = 0.365 bits per byte, A = 1,522.7, alpha = 0.591. The largest residual
+is 0.0050 bits per byte and the RMSE 0.0033, the same size as the 0.0009 to 0.0051 spread between
+seeds in F3's table: with one seed per size, what is left over cannot be told from seed noise. Five points over a 36-fold range of sizes cannot pin down the asymptote: E is where this
+curve levels off, not a measured limit, and nothing here says how it extends past 12.6 million
+parameters.
+
+![F4 scaling](figures/f4-scaling.svg)
+
+![F4 residuals](figures/f4-residuals.svg)
+
+The five runs took 1.48 GPU hours.
+
 ## Data
 
 | Token file | Tokenizer | Tokens | Bytes per token | Script |
@@ -269,3 +296,26 @@ Honest record of what went wrong, newest last.
    engines slide their own window as they generate, so they now say so and the app skips the fit
    for them. A test with a 512-token mock model failed before the fix, and the offline check now
    asks F2 a question every time it runs.
+8. **F5's first size used too much GPU memory.** At micro-batches of 8 sequences, the smallest F5
+   candidate (22 million non-embedding parameters) reserved 5.7 GB of VRAM, past the 5.2 GB plan:
+   the 32,768-token output layer's logits and their gradient dominate at that batch. It was found by a
+   probe run that logged memory, not by the measurement, which had been stopped (failure 9). At
+   micro-batches of 4, accumulating 16, a step still holds 65,536 tokens; the same candidate took
+   3.2 GB and ran faster, 37,133 tokens/s against 25,200 to 27,000 (decision 41).
+9. **The F5 measurement was stopped again and again by the system-drive guard.** First, all four
+   candidates stopped within two steps ("C: lost 8.2 GB while this job ran") while I ran tests and
+   figure scripts beside them: the lesson of failure 6, broken again. The measurement then reported
+   each one as "exit code 0", because the stopped run exited cleanly and its reason was not read. On
+   the second and third tries the candidates stopped as they started, with C: at 12.0, 11.6, 8.8 and
+   8.7 GB free. That time two programs outside this project were the cause. Something wrote steadily to
+   C: (1.2 GiB in two minutes while nothing of this project ran), and another program on the laptop
+   loaded a 4.3 GB model onto the GPU. A candidate beside it overflowed the 6 GB card, Windows
+   moved GPU memory into system memory, commit reached 39.2 of 39.9 GB, and the page file grew from
+   13.2 to 17.4 GB on C:. The GPU lock covers this project's jobs only, so nothing stopped a candidate
+   from starting beside that program. Fixes: a stopped candidate records the guard's reason; each candidate
+   waits for the GPU's memory to be released; the guard counts the page file growing, the one way
+   training takes space on C:, rather than any loss there; and training pauses while another program
+   holds more than 1.5 GB of the GPU (decision 41). The rest of F5 waits until C: has 20 GB free,
+   commit has 8 GB of headroom and the GPU is free. m3 is not measured again: at 75.5 million parameters
+   its 1.51 billion tokens would need 28,000 tokens/s to fit in 15 hours, faster than the smaller m2b
+   managed (22,133).

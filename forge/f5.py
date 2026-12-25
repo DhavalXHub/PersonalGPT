@@ -12,12 +12,16 @@ import argparse
 import dataclasses
 import json
 import math
+import shutil
 import statistics
 import subprocess
 import sys
-from collections.abc import Mapping
+import time
+from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
+from forge.gpustat import query_gpu
 from forge.model import GPT, ModelConfig
 from forge.paths import ROOT, RUNS
 from forge.runs import chosen_layout, train_config, write_config
@@ -30,10 +34,15 @@ DATA = {
     "val_tokens": "datasets/tokens/fineweb-edu/val.bin",
     "tokenizer": "datasets/tokens/fineweb-edu/tokenizer.json",
 }
-VOCAB, BLOCK, BATCH, ACCUM = 32768, 1024, 8, 8
+# Micro-batches of 4: at 8, the 32,768-way output layer alone took the smallest candidate to 5.7 GB of
+# VRAM, past the plan (FORGE.md, failure 8). Accumulating 16 keeps 65,536 tokens a step.
+VOCAB, BLOCK, BATCH, ACCUM = 32768, 1024, 4, 16
 TOKENS_PER_PARAM = 20
 BUDGET_HOURS = 15.0  # of the 16 planned for F5 (docs/BUDGET.md), leaving room for evaluation
-VRAM_LIMIT_GB = 4.8  # torch's own peak; the 5.2 GB plan also covers the CUDA context
+# torch's own peak. On Windows GPU memory also counts against the commit limit, where other programs
+# leave about 9.5 GB; a trainer takes about 2.3 GB plus its VRAM, and 3 GB stay free for the rest of
+# the laptop (decision 41).
+VRAM_LIMIT_GB = 4.2
 MEASURE_STEPS = 60
 SEED = 1337
 PROMPTS = ["The water cycle is", "In mathematics, a prime number", "The French Revolution began"]
@@ -66,22 +75,40 @@ def config(name: str, cfg: ModelConfig, steps: int, notes: str) -> dict[str, Any
     )  # fmt: skip
 
 
-def measure() -> dict[str, Any]:
-    """Each candidate trains in its own process, so one that runs out of GPU memory ends only itself."""
-    results: dict[str, Any] = {}
+def _wait_for_free_gpu(limit_mib: int = 1024, timeout_s: float = 120.0) -> None:
+    """The last candidate's memory takes a moment to be released after its process ends: a candidate
+    started at once ran with both on the books (FORGE.md, failure 9)."""
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        gpu = query_gpu()
+        if gpu is None or gpu.mem_used_mib < limit_mib:
+            return
+        time.sleep(5)
+
+
+def measure(only: Sequence[str] = ()) -> dict[str, Any]:
+    """Each candidate trains in its own process, so one that runs out of GPU memory ends only itself.
+    `only` re-measures those candidates and keeps the other results."""
+    results: dict[str, Any] = json.loads(MEASURED.read_text()) if only and MEASURED.exists() else {}
     for name, layers, width, heads in CANDIDATES:
+        if only and name not in only:
+            continue
+        _wait_for_free_gpu()
         cfg = model(layers, width, heads)
         run_id = f"f5-{name}-throughput-test"
         # Logged often, with no evaluation pass or samples inside the measured steps.
         quiet = {"log_interval": 10, "eval_interval": 10**6, "sample_interval": 0}
         settings = config(run_id, cfg, MEASURE_STEPS, "throughput") | quiet
+        shutil.rmtree(RUNS / run_id, ignore_errors=True)  # measured fresh, never resumed from an old try
         path = write_config(RUNS / run_id / "candidate.json", settings)
         done = subprocess.run([sys.executable, "-m", "forge.train", "--config", str(path)], check=False)
         log_path = RUNS / run_id / "train.jsonl"
-        if done.returncode != 0 or not log_path.exists():
+        status = _status(RUNS / run_id)
+        if done.returncode != 0 or status.get("state") != "done" or not log_path.exists():
+            why = status.get("reason") or f"exit code {done.returncode}"
             results[name] = {
                 "params_non_embedding": non_embedding(cfg),
-                "failed": f"exit code {done.returncode}",
+                "failed": f"{status.get('state')}: {why}",
             }
             continue
         log = [json.loads(line) for line in log_path.read_text().splitlines()]
@@ -92,6 +119,11 @@ def measure() -> dict[str, Any]:
         }
     MEASURED.write_text(json.dumps(results, indent=1) + "\n", encoding="utf-8")
     return results
+
+
+def _status(run_dir: Path) -> dict[str, Any]:
+    path = run_dir / "status.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
 def choose(measured: Mapping[str, Mapping[str, Any]], train_tokens: int) -> tuple[str, dict[str, Any]]:
@@ -131,9 +163,11 @@ def main() -> None:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("command", choices=("measure", "plan", "run"))
-    command = parser.parse_args().command
+    parser.add_argument("--only", nargs="*", default=[], help="candidates to measure again")
+    args = parser.parse_args()
+    command = args.command
     if command == "measure":
-        print(json.dumps(measure(), indent=1))  # noqa: T201
+        print(json.dumps(measure(args.only), indent=1))  # noqa: T201
     elif command == "plan":
         print(json.dumps(plan(), indent=1))  # noqa: T201
     else:

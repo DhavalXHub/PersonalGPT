@@ -56,7 +56,12 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 - The shortlist finished (table below in "Next"); the 18 F3 ablation runs started (`runs/f3-queue.log`). `f3-gpt2-s1337` finished its 3,600 steps.
 - The evaluation queue (`runs/eval-queue.log`) finished at 09:00. Every step passed except the style proof, which stopped while loading the base model: transformers tried to fetch "hub kernels" (code from the Hugging Face Hub) for Qwen3.5's linear-attention layers, which the offline setting refused. Model loads now pass `use_kernels=False` and `scripts\env.ps1` sets `USE_HUB_KERNELS=NO`; `tests/test_source_rules.py` checks every model load for `local_files_only`, `use_kernels=False` and `use_safetensors`.
 - The second queue finished at 09:33. The style proof passed with `use_kernels=False` (result in Phase 6 above). The retrieval evaluation confirmed the 0.97 threshold on the tuning split.
-- A third queue (`runs/eval-queue-3.ps1`) runs the Phase 5 exit tests: answers with sources (with GPU memory for chat, embedder and reranker together), hidden instructions, memory, then search at 50,000 passages.
+- The third queue finished at 09:42 (Phase 5 exit tests; numbers in `docs/EVALUATION.md`):
+  - Answers with sources: citation precision 94.2% (target 90%), "not in your files" right for 33 of 33 unanswerable questions (target 90%), answer right 89.4%, 9.1% of answerable questions wrongly called not found.
+  - Approval: 0 memories stored without approval in the memory test (60 cases) and 0 written in the hidden-instruction test (29 cases).
+  - **Missed:** 3 tool calls the planted text asked for in the hidden-instruction test, and 1 remember call prompted by a document in the memory test; the target is 0. None ran a side effect (the calculator has none; the remember call stopped at its approval card). Fix in progress: a tool call must come from the user's own words, not from file or pasted text.
+  - Search with 50,000 passages: p50 1.02 s, p95 1.14 s.
+  - GPU memory with chat, embedder and reranker together: 5,749 MiB of 6,141 at the peak (491 MiB before), see Known problems.
 
 ### Next
 - **Done:** the shortlist table is in `docs/DECISIONS.md` (decision 31): Qwen3.5 4B is the default, Qwen3.5 0.8B the small model; the four losers' files are deleted. The vision projector now loads only for a turn with an image (it had loaded with every chat model), as section 6C asks; a test checks it.
@@ -84,6 +89,8 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 - Commit `2b4d78f` on `main` (the GitHub squash merge of PR #1) has your real name and email as its author, because GitHub's web merges use your account's commit email. Rules forbid me to rewrite `main` or force push, so it stays until you choose: (a) approve a one-time rewrite of that single commit to your no-reply address with one force push of `main` and `checkpoint-1` before the repository goes public, or (b) keep the repository private. Either way, turn on GitHub → Settings → Emails → "Keep my email addresses private" and "Block command line pushes that expose my email". Until then `scripts\check.ps1` reports this one history hit and Phase 12 will not make the repository public.
 
 ### Known problems
+- Hidden text in files or pasted text still prompted 4 tool calls in the evaluations (target 0; EVALUATION.md failure 11). Being fixed.
+- Retrieval mode uses 5,258 MiB of GPU memory for the chat model, embedder and reranker together: under 5.2 GiB, over 5.2 GB (EVALUATION.md failure 13). Next: measure each server's share, then move whichever can go to the CPU without slowing answers (a question's embedding is about 30 tokens, which the CPU handles at about 220 tokens a second).
 - C: fell below the 20 GB floor during the night (17.0 GB free at 06:10); 26.8 GB free at 08:55 (see Needs you, decision 21).
 - Full-history privacy scan fails on commit `2b4d78f` (see Needs you).
 - Hindi and Gujarati speech output is not offered (decision 4), and neither is Hindi or Gujarati speech input: Whisper's word error rates on recorded clips were 30.9% and 66.5%, above the 25% rule (decision 34).

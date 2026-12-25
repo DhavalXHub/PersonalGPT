@@ -109,9 +109,9 @@ async def run(model: str, split: str, limit: int | None, embed: str) -> dict[str
         services.db.close()
     summary = summarise(model, split, details)
     OUT.mkdir(parents=True, exist_ok=True)
-    write_to = OUT / f"{model}-{split}"
-    write_to.with_suffix(".json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
-    write_to.with_suffix(".jsonl").write_text(
+    # Not with_suffix: in "qwen3.5-4b-test" it would take ".5-4b-test" for the extension.
+    (OUT / f"{model}-{split}.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    (OUT / f"{model}-{split}.jsonl").write_text(
         "".join(json.dumps(d, ensure_ascii=False) + "\n" for d in details), encoding="utf-8"
     )
     return summary

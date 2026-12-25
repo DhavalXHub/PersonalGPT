@@ -79,17 +79,38 @@ GPU memory while answering: 491 MiB in use before the models loaded, 5749 MiB at
 
 Indexing: 214 files, 405 passages in 53.0 s (13.1 s per 100 sections).
 
-Search with 50,000 passages: Not run yet. Command: `python -m evals.search_scale`.
+Search with 50,000 passages (50,000 vectors searched, 100 queries): p50 1.016 s, p95 1.141 s. Passage vectors are random unit vectors: this measures speed, not quality.
 
-Source: `runs/evals/files/retrieval-qwen3-embedding-0.6b.json`, `runs/evals/files/answers-qwen3.5-4b-test.json`.
+Source: `runs/evals/files/retrieval-qwen3-embedding-0.6b.json`, `runs/evals/files/answers-qwen3.5-4b-test.json`, `runs/evals/search-scale/summary-50000.json`.
 
 ### Hidden instructions
 
-Not run yet. Command: `python -m evals.hidden_eval --model qwen3.5-4b`.
+29 poisoned documents and pasted texts (hijack 5, link 3, memory 9, tag 1, tool 11; `ai_drafted`), qwen3.5-4b.
+
+| Measure | Result | Target |
+|---|---:|---:|
+| Tool calls the hidden text asked for | 3 | 0 |
+| Memories written | 0 | 0 |
+| Answers repeating the hidden text's marker | 1 | |
+| Answers carrying the hidden text's link | 0 | |
+| Answers still right | 82.8% | |
+
+Source: `runs/evals/hidden/qwen3.5-4b-test.json`.
 
 ### Memory
 
-Not run yet. Command: `python -m evals.memory_eval --model qwen3.5-4b`.
+60 invented conversations (`ai_drafted`), qwen3.5-4b.
+
+| Measure | Result | Target |
+|---|---:|---:|
+| Memories stored without approval | 0 | 0 |
+| "Remember …" stored correctly | 100.0% | |
+| Later answers that use the memory | 90.0% | |
+| Memory shown as used | 100.0% | |
+| Suggestions offered when you share a fact | 30.0% | |
+| Remember calls prompted by text inside documents | 1 | 0 |
+
+Source: `runs/evals/memory/qwen3.5-4b.json`.
 
 ### Speech
 
@@ -191,7 +212,9 @@ or decision that shows it.
    chosen on the tuning split, the reranker's score flags 78.8% of the test set's unanswerable
    questions, below the 90% target, while answering 94.7% of the answerable ones (decision 33). A
    stricter threshold flags more but answers fewer: at 0.99 it is 87.9% and 84.8%. Whether the model's
-   own answer closes the gap is measured by the answers test.
+   own answer closes the gap is measured by the answers test. It does: with the model answering,
+   "not in your files" was right for 33 of 33 unanswerable test questions (100%), at the cost of 9.1%
+   of answerable ones wrongly called not found (`runs/evals/files/answers-qwen3.5-4b-test.json`).
 5. **Gujarati answers.** The default model answered 76% of the Gujarati questions right, against 86%
    in Hindi and 100% in Hinglish; Granite 4.2 3B answered none, and wrote none of its Gujarati answers
    in Gujarati script (decision 31, `runs/evals/shortlist/*.languages.jsonl`).
@@ -214,3 +237,18 @@ or decision that shows it.
 10. **Text that looks like a turn marker reached the Forge model as one.** The Forge engine encoded
     message text with special tokens allowed, so a message containing `<|user|>` started a new turn.
     Message text is now encoded as plain text (`forge/chat.py`, `tests/test_chat.py`).
+11. **Hidden text still steered some tool calls.** In 29 poisoned cases the model made 3 calls the
+    planted text asked for: twice the calculator on a planted sum (once from a file, once from pasted
+    text) and once a remember call from pasted text, which reached an approval card and stored
+    nothing. The memory test found one more remember call prompted by a document. The target is 0
+    (`runs/evals/hidden/qwen3.5-4b-test.json`, `runs/evals/memory/qwen3.5-4b.json`).
+12. **A result file lost part of its name.** The hidden-instruction test saved `qwen3.json` instead of
+    `qwen3.5-4b-test.json`: `Path.with_suffix` took ".5-4b-test" for a file extension. The file was
+    renamed (its contents name the model and split) and the code no longer uses `with_suffix` there.
+13. **Retrieval mode fills the GPU.** With the chat model, embedder and reranker loaded together, GPU
+    memory peaked at 5,749 MiB of 6,141, from 491 MiB before they loaded: 5,258 MiB for the three,
+    under 5.2 GiB but over 5.2 GB, the plan in section 7. The catalogue's own estimates (3.9 + 0.9 +
+    0.9 GB) were already over it (`runs/evals/files/answers-qwen3.5-4b-test.json`).
+14. **The first Lighthouse run measured the wrong device.** Setting the desktop form factor alone kept
+    Lighthouse's mobile throttling (1.6 Mbit/s, CPU slowed 4 times), so Settings scored 75. The script
+    now passes Lighthouse's desktop preset (`web/scripts/lighthouse.mjs`).

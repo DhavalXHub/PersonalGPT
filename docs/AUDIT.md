@@ -65,7 +65,7 @@ Round 1 result: 3 high, 12 medium and 8 low findings, all fixed except 1.25 (low
 
 ## Round 2 (Phase 10)
 
-The round 1 fixes were merged as one change, then checked again: the impatient user was tried in a real browser and the remaining low items were fixed. A fresh code review of the round 1 diff and of the remaining code, against Ponytail's checklist, is still to run: the reviewer stopped at the usage limit and resumes when it resets. This round counts toward the exit rule only after that review.
+The round 1 fixes were merged as one change, then checked again: the impatient user was tried in a real browser and the remaining low items were fixed. A fresh code review of the round 1 diff and of the remaining code, against Ponytail's checklist, is still to run: the reviewer stopped at the usage limit and resumes when it resets. It has already found three medium findings (2.7, 2.8, 2.10), so it does not count toward the exit rule. Rounds 3 and 4 must both come back clean.
 
 | # | Severity | Finding | Where | Status |
 |---|---|---|---|---|

@@ -600,5 +600,56 @@
     "git_oid": null
    }
   ]
+ },
+ {
+  "id": "fleurs-dev",
+  "group": "speech-eval",
+  "source": "huggingface.co/google/fleurs@70bb2e84b976",
+  "dest": "datasets/raw/fleurs",
+  "extract": false,
+  "files": [
+   {
+    "name": "hi_in/dev.tsv",
+    "url": "https://huggingface.co/datasets/google/fleurs/resolve/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data/hi_in/dev.tsv",
+    "size": 249853,
+    "sha256": null,
+    "git_oid": "47ef62d67bc3ccb61607649c2033d64c57f50390"
+   },
+   {
+    "name": "hi_in/audio/dev.tar.gz",
+    "url": "https://huggingface.co/datasets/google/fleurs/resolve/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data/hi_in/audio/dev.tar.gz",
+    "size": 131741732,
+    "sha256": "9adbca6d6fc70e40c121910941bcd7c8906eee60b402b6d21b4bd160e20030c7",
+    "git_oid": null
+   },
+   {
+    "name": "gu_in/dev.tsv",
+    "url": "https://huggingface.co/datasets/google/fleurs/resolve/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data/gu_in/dev.tsv",
+    "size": 474781,
+    "sha256": null,
+    "git_oid": "dfcef5c82a7d47b45c7442fb1d7b6adfa9e31543"
+   },
+   {
+    "name": "gu_in/audio/dev.tar.gz",
+    "url": "https://huggingface.co/datasets/google/fleurs/resolve/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data/gu_in/audio/dev.tar.gz",
+    "size": 225657147,
+    "sha256": "67b61fe0b78c80585ffc3743eba2528e18d756819495abd3c603e0824c0b78bc",
+    "git_oid": null
+   },
+   {
+    "name": "en_us/dev.tsv",
+    "url": "https://huggingface.co/datasets/google/fleurs/resolve/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data/en_us/dev.tsv",
+    "size": 213065,
+    "sha256": null,
+    "git_oid": "4fca22b561c05159f76a7249d653c3e7677103cf"
+   },
+   {
+    "name": "en_us/audio/dev.tar.gz",
+    "url": "https://huggingface.co/datasets/google/fleurs/resolve/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data/en_us/audio/dev.tar.gz",
+    "size": 171250900,
+    "sha256": "2658fda72f199e12676ecac9415094667a4e14e149b146e568ea00b2a2f0954c",
+    "git_oid": null
+   }
+  ]
  }
 ]

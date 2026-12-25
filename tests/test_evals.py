@@ -162,3 +162,55 @@ def test_search_scale_builds_a_searchable_index(tmp_path: Path) -> None:
         return len((await index.search("garden plot beans")).hits)
 
     assert asyncio.run(search()) > 0
+
+
+# -- speech -----------------------------------------------------------------------------------------------
+def test_speech_scoring_normalises_numbers_marks_and_nukta() -> None:
+    from evals.speech_eval import edits, normalise, score
+
+    assert normalise("The root of one hundred and forty-four is 12!", "en") == [
+        "the",
+        "root",
+        "of",
+        "144",
+        "is",
+        "12",
+    ]
+    assert normalise("Twenty four thousand and five, one two", "en") == ["24005", "1", "2"]
+    assert normalise("The U.N. won't", "en") == normalise("the UN wont", "en")
+    assert normalise("ज़्यादातर शब्दों।", "hi") == normalise("ज्यादातर शब्दों", "hi")
+    assert edits(["a", "b", "c", "d"], ["a", "x", "c"]) == 2
+    rows = [
+        {"reference": "What is twelve times seven?", "text": "What is 12 times 7?", "lang": "en",
+         "audio_s": 2.0, "seconds": 0.5},
+        {"reference": "Name three primary colours.", "text": "Name three primary colors.", "lang": "en",
+         "audio_s": 2.0, "seconds": 0.5},
+    ]  # fmt: skip
+    s = score(rows)
+    assert s["clips"] == 2
+    assert s["wer"] == round(1 / 9, 4)  # "colours" / "colors": one word of nine
+    assert 0 < s["cer"] < s["wer"]
+
+
+# -- images ------------------------------------------------------------------------------------------------
+def test_image_cases_are_valid_pngs_with_one_right_answer() -> None:
+    import zlib
+
+    from evals.image_eval import cases, png, right
+
+    found = cases()
+    assert len(found) == 26
+    assert len({c["id"] for c in found}) == 26
+    for case in found:
+        data = png(case["image"])
+        assert data.startswith(b"\x89PNG\r\n\x1a\n")
+        idat = data[data.index(b"IDAT") + 4 : data.index(b"IEND") - 8]
+        raw = zlib.decompress(idat)
+        assert len(raw) == 256 * (1 + 256 * 3)
+        assert right(case, case["answers"][0])
+        assert not right(case, case["wrong"][0])
+    counts = {c["id"]: int(c["answers"][0]) for c in found if c["id"].startswith("count")}
+    for case in found:
+        if case["id"] in counts:  # the number of drawn dots matches the expected answer
+            dark = (case["image"].sum(axis=2) < 100).sum()
+            assert abs(dark / (3.1416 * 24 * 24) - counts[case["id"]]) < 0.2

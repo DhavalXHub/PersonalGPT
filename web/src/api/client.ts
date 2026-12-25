@@ -58,9 +58,10 @@ export async function remove(path: string): Promise<void> {
   await send("DELETE", path);
 }
 
-async function upload<T>(path: string, file: File): Promise<T> {
+async function upload<T>(path: string, file: Blob, name?: string): Promise<T> {
   const form = new FormData();
-  form.append("file", file);
+  if (name === undefined) form.append("file", file);
+  else form.append("file", file, name);
   let response: Response;
   try {
     response = await fetch(path, { method: "POST", body: form, credentials: "same-origin" });
@@ -69,6 +70,11 @@ async function upload<T>(path: string, file: File): Promise<T> {
   }
   if (!response.ok) throw new ApiError(await errorText(response), response.status);
   return response.json() as Promise<T>;
+}
+
+/** POST JSON and return the binary reply, such as spoken audio. */
+export async function postForBlob(path: string, body: unknown, signal?: AbortSignal): Promise<Blob> {
+  return (await send("POST", path, body, signal)).blob();
 }
 
 export function uploadImage(file: File): Promise<{ id: string }> {
@@ -99,4 +105,9 @@ export async function* streamEvents(path: string, body: unknown, signal: AbortSi
       boundary = buffer.indexOf("\n\n");
     }
   }
+}
+
+export function uploadSpeech<T>(wav: Blob, language: string | null): Promise<T> {
+  const query = language ? `?language=${encodeURIComponent(language)}` : "";
+  return upload(`/api/speech/transcribe${query}`, wav, "speech.wav");
 }

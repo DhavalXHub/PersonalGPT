@@ -17,6 +17,9 @@ export default defineConfig({
     channel: process.env.PW_CHANNEL ?? "msedge",
     trace: "off",
     screenshot: "off",
+    // Voice tests: Chromium's built-in fake microphone (a repeating beep) with permission granted.
+    permissions: ["microphone"],
+    launchOptions: { args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] },
   },
   webServer: {
     command: `${python} -m tests.e2e_server --port ${String(PORT)}`,

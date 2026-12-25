@@ -22,6 +22,7 @@ PersonalGPT's own code is © DhavalXHub, all rights reserved. It uses the third-
 | Item | Licence | Source | Used for |
 |---|---|---|---|
 | Tiny Shakespeare | Public domain text | github.com/karpathy/char-rnn (commit 6f9487a, SHA-256 86c4e6aa…) | F1 |
+| FLEURS (dev split: English, Hindi, Gujarati) | CC-BY-4.0 | `google/fleurs` at commit 70bb2e84b976, each archive checked against its published SHA-256 | Speech evaluation: 25 recorded clips per language, used locally and never committed |
 | TinyStories (V2, GPT-4) | CDLA-Sharing 1.0 | `roneneldan/TinyStories` | F2, F3, F4 |
 | FineWeb-Edu (sample-10BT, first shards) | ODC-By 1.0 | `HuggingFaceFW/fineweb-edu` | F5 |
 | HellaSwag (validation) | MIT | `Rowan/hellaswag` (the authors' own Hugging Face copy; see notes) | F5 evaluation |

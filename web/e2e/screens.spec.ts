@@ -15,7 +15,7 @@ test.describe.configure({ mode: "serial" });
 async function openConversation(page: Page, title: string): Promise<void> {
   const list = page.getByRole("navigation", { name: "Conversations" });
   if (!(await list.isVisible())) await page.getByRole("button", { name: "Show conversations" }).click();
-  await list.getByText(title).click();
+  await list.getByText(title).last().click(); // the seeded one is the oldest; spoken shots add newer ones
 }
 
 async function shoot(page: Page, name: string, theme: string, width: number): Promise<void> {
@@ -69,6 +69,16 @@ for (const theme of ["light", "dark"] as const) {
       await page.goto("/#/memory");
       await expect(page.getByRole("heading", { name: /saved memor/ })).toBeVisible();
       await shoot(page, "7-memory", theme, width);
+
+      // A spoken question being answered aloud (the mock speaker's audio is long enough to catch).
+      await page.goto("/");
+      await page.getByRole("button", { name: /^Talk/ }).hover();
+      await page.mouse.down();
+      await page.waitForTimeout(1200);
+      await page.mouse.up();
+      await expect(page.getByRole("group", { name: "Reading aloud" })).toBeVisible();
+      await shoot(page, "8-speaking", theme, width);
+      await page.getByRole("group", { name: "Reading aloud" }).getByRole("button", { name: "Stop" }).click();
     });
   }
 }

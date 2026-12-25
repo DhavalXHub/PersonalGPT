@@ -29,6 +29,7 @@ class World:
         self.script: Any = None
         self.engines: dict[tuple[str, str], MockEngine] = {}
         self.context_tokens = 4096
+        self.vision = False
 
     async def factory(self, model_id: str, device: str) -> Engine:
         def run(messages: Sequence[Message], tools: Sequence[ToolSpec]) -> MockReply:
@@ -41,7 +42,7 @@ class World:
                 return MockReply("Earlier they talked about beans.")
             return MockReply(f"You said: {last.rsplit(chr(10), 1)[-1]}")
 
-        engine = MockEngine(run, context_tokens=self.context_tokens)
+        engine = MockEngine(run, context_tokens=self.context_tokens, vision=self.vision)
         self.engines[(model_id, device)] = engine
         return engine
 
@@ -330,3 +331,32 @@ def test_retrieval_models_use_the_gpu_unless_training_holds_it(settings: Setting
     holder = lock.holder()
     assert holder is not None and holder["pid"] == os.getpid() and holder["job"] == "assistant"
     lock.release()
+
+
+def test_only_file_routes_get_the_large_body_limit() -> None:
+    from assistant.security import UPLOAD_ROUTES
+
+    for path in ("/api/images", "/api/speech/transcribe", "/api/conversations/3f2a9c1e4b7d/attachments"):
+        assert UPLOAD_ROUTES.match(path), path
+    for path in ("/api/conversations/3f2a/messages", "/api/conversations/a/b/attachments",
+                 "/api/images/extra", "/api/settings", "/api/speech/say"):  # fmt: skip
+        assert not UPLOAD_ROUTES.match(path), path
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+
+
+@pytest.mark.parametrize("vision", [True, False])
+def test_images_reach_only_a_model_that_can_see(client: TestClient, world: World, vision: bool) -> None:
+    world.vision = vision
+    image = client.post("/api/images", files={"file": ("leaf.png", PNG)}).json()
+    cid = new_conversation(client)
+    body = {"text": "What is on this leaf?", "image_ids": [image["id"]]}
+    evs = events(client.post(f"/api/conversations/{cid}/messages", json=body))
+    sent = [m.images for call in world.engines[("qwen3.5-4b", "gpu")].calls for m in call if m.images]
+    notices = [e["message"] for e in evs if e["type"] == "notice"]
+    if vision:
+        assert sent == [(PNG,)] and notices == []
+    else:
+        assert sent == []
+        assert any("cannot see images" in n for n in notices)

@@ -156,3 +156,12 @@ def test_files_mode_with_a_dropped_file_and_no_folders(client: TestClient, world
     evs = events(client.post(f"/api/conversations/{cid}/messages", json={"text": "Where does the pond go?"}))
     assert "south corner" in seen[0]
     assert "".join(e["text"] for e in evs if e["type"] == "text") == "Done [1]."
+
+
+def test_a_file_over_two_megabytes_can_be_dropped(client: TestClient) -> None:
+    """The security layer's body limit must let real attachments through (2 MB is the JSON limit)."""
+    cid = new_conversation(client)
+    big = ("Runner beans need canes about 2.4 metres tall. " * 70_000).encode()
+    assert len(big) > 3 * 1024 * 1024
+    r = client.post(f"/api/conversations/{cid}/attachments", files={"file": ("beans.txt", big)})
+    assert r.status_code == 201, r.text

@@ -199,5 +199,27 @@ export interface Settings {
   send_on_enter: boolean | null;
   speech_rate: number | null;
   voice: string | null;
+  speech_language: string | null;
+  speak_replies: boolean | null;
   font_scale: number | null;
+}
+
+export interface SpeechOptions {
+  voices: string[];
+  default: string;
+  languages: { code: string; name: string }[];
+}
+
+export interface Transcription {
+  text: string;
+  language?: string | null;
+  audio_s?: number;
+  model?: string;
+  device?: "gpu" | "cpu";
+  notice: string | null;
+}
+
+export interface SpeechPlan {
+  chunks: string[];
+  reason: string | null;
 }

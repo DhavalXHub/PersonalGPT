@@ -4,7 +4,7 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 
 ## Status
 
-**Phase:** 4 (assistant), with Phase 3's Forge runs continuing in the background as section 4D allows. Phase 4's last exit item, the model shortlist measurement, is running. Phase 5's GPU-free parts are built (decision 10); its measured exits wait for the GPU.
+**Phase:** 4 (assistant), with Phase 3's Forge runs continuing in the background as section 4D allows. Phase 4's last exit item, the model shortlist measurement, is running. Phase 5 is built and merged, and Phase 6's voice is built (decision 10); their measured exits wait for the GPU.
 
 ### Done
 - Phase 0: machine confirmed (see `docs/BUDGET.md`), versions and licences checked, model options listed; `PLAN.md`, `ARCHITECTURE.md`, `DECISIONS.md`, `BUDGET.md`, `LICENSES.md` and `SECURITY_REVIEW.md` written.
@@ -14,17 +14,26 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 - F2 (`runs/f2-tinystories`): 25.7 M parameters, 9,000 steps, 295 M tokens, 1.47 GPU hours, validation bits per byte 0.441. Its GGUF export gives the same greedy tokens in llama.cpp, with log-probabilities within 3.5e-5.
 - Phase 4 so far (PR #3, merged into `main` at `00ba1d1`): engine interface (mock, llama.cpp, Forge), model manager sharing the GPU lock, FastAPI backend locked to 127.0.0.1, chat with conversations, personas, search, export, summarising and approval-gated tools, the web interface with three critique rounds (`docs/DESIGN.md`), 7 Playwright browser tests including axe WCAG 2.2 AA in both themes, design lint, and the evaluation harness (IFEval, GSM8K, tool calls, languages, speed).
 
-- Phase 5 so far (PR #4):
+- Phase 5 so far (PR #4, merged into `main` at `f1a080e`):
   - **My files:** reading in a worker process with limits, chunking with page and heading, a SQLite index with FTS5 and vectors, hybrid search with rank fusion and a reranker, cited answers, "Not in your files", and a passage view.
   - **Memory:** stored only on "remember" or an approved suggestion; suggestions are refused while files are read; answers list the memories they used.
   - **Files and Memory screens.**
   - **Invented evaluation set:** 214 files, 188 answerable and 51 unanswerable questions, 42 hidden-instruction cases and 60 memory conversations, all `ai_drafted`.
   - **Evaluation scripts:** `evals/files_eval.py` and `evals/memory_eval.py`.
-  - **Tests:** the full pytest suite passes; 10 Playwright tests pass.
+  - **Files dropped into a chat:** a short file is read whole; a long one is searched per question, with a notice saying so.
+  - **Tests:** the full pytest suite passes; 11 Playwright tests pass.
+- Phase 6 voice so far (PR #5):
+  - **Push to talk:** hold and release, or tap to listen hands-free and tap again; Space or Enter work on the button. The browser makes 16 kHz WAV; recordings are kept in memory only.
+  - **Speech to text:** Whisper large-v3 turbo on the GPU when it fits the plan, else Whisper small (GPU, then CPU); English only until the speech evaluation supports more (decision 29).
+  - **Spoken answers:** Kokoro 82M on the CPU through llama-server; read a sentence group at a time while the answer streams, with Stop, Escape and speed; "Read aloud" on every answer; voice, speed and on/off in Settings.
+  - **Speech evaluation:** `evals/speech_eval.py` with 99 clips: 25 recorded FLEURS clips each for English, Hindi and Gujarati, and 24 synthetic Kokoro questions, each labelled.
+  - **Fixed on the way:** uploads over 2 MB (dropped files and recordings) were refused by the security layer's JSON limit; the upload routes are now matched exactly.
+  - **Tests:** 46 voice test cases in pytest, 5 voice Playwright tests (fake microphone), axe in both themes.
+- Phase 6 images so far: an image sent to a model that cannot see (any model on the CPU, where the vision projector is not loaded) is no longer passed on; the answer says why. `evals/image_eval.py` draws 26 invented pictures (colours, counts, sizes, digits, shapes) with one-word answers.
 
 ### Running
 - One background queue (`runs/after-f2.log`, then `runs/evals/shortlist.log`, then `runs/f3-queue.log`): F2's bits-per-byte report on the CPU, then the shortlist of five chat models on the GPU (speed and memory gates first, then IFEval, GSM8K, tool calls and languages), then the 18 F3 ablation runs.
-- PR #4 waiting for CI. Qwen3.5 4B finished the shortlist at 53.8 tokens/s and 3,265 MiB VRAM; Gemma 4 E4B is next.
+- Qwen3.5 4B finished the shortlist at 53.8 tokens/s and 3,265 MiB VRAM; Gemma 4 E4B is being measured.
 
 ### Next
 - When the shortlist finishes: table into `docs/DECISIONS.md`, choose the default and small models, measure flash attention and KV-cache settings on the default, delete the losers' files, and measure time to first token and tokens per second in the app with the network guard on (Phase 4 exit).
@@ -33,13 +42,15 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
   - `python -m evals.files_eval retrieval` for both embedders; choose one and the "not in your files" threshold on the tuning split.
   - Measure the VRAM of chat, embedder and reranker together (decision 24).
   - Then `answers` on the test split, `evals.memory_eval`, and the hidden-instruction run (Phase 5 exit).
-- GPU-free meanwhile: the hidden-instruction runner, long dropped files, a 50,000-passage search speed test, then Phase 6 groundwork (speech and images).
+  - Then the speech runs: `python -m evals.speech_eval stt --model whisper-large-v3-turbo --device gpu` (word error rates, VRAM, and the Hindi and Gujarati decision), `stt --model whisper-small --device cpu`, and `latency` (end of speech to the first spoken word) with the chosen chat model.
+  - Then `python -m evals.image_eval` (26 invented pictures through the vision projector; Phase 6 "an image question works or is listed").
+- GPU-free meanwhile: style tuning code with invented samples.
 
 ### Blocked
 - Nothing.
 
 ### Needs you
-- **C: is below the 20 GB floor (15 GB free on 2026-12-25).** This project keeps no files on C: (decision 21), but its memory use helped grow `C:\pagefile.sys` to 24.7 GB. To free space: restart Windows once (a system-managed page file usually shrinks back), and clear old files you no longer need on C:, for example temporary folders left by other Claude sessions under `%TEMP%\claude\s\` (about 8 GB). The training guard stops GPU jobs if C: drops below 12 GB.
+- **C: has 17.0 GB free, below the 20 GB floor** (it rose to about 23.6 GB around 05:20, then fell about 6.5 GB within an hour). This project's caches and temporary folders all point at `D:\PersonalGpt\.cache`; the Windows page file was smaller than before (20.6 GB allocated, against 24.7 GB earlier), and the Playwright browsers and uv caches on C: date from before this project. I did not search the rest of C: for the cause, because the rules forbid reading your files outside this folder. Please check what grew (Settings → System → Storage) and free space if you can. The training guard stops GPU jobs if C: drops below 12 GB.
 - Run `scripts\check-offline.ps1` once with Wi-Fi off (written in Phase 9).
 - Check the `ai_drafted` evaluation labels.
 - Add your own folders in the app.
@@ -49,9 +60,9 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 - Commit `2b4d78f` on `main` (the GitHub squash merge of PR #1) has your real name and email as its author, because GitHub's web merges use your account's commit email. Rules forbid me to rewrite `main` or force push, so it stays until you choose: (a) approve a one-time rewrite of that single commit to your no-reply address with one force push of `main` and `checkpoint-1` before the repository goes public, or (b) keep the repository private. Either way, turn on GitHub → Settings → Emails → "Keep my email addresses private" and "Block command line pushes that expose my email". Until then `scripts\check.ps1` reports this one history hit and Phase 12 will not make the repository public.
 
 ### Known problems
-- C: has less than the planned 20 GB free (see Needs you, decision 21).
+- C: is below the 20 GB floor again (17.0 GB free at 06:10; see Needs you, decision 21).
 - Full-history privacy scan fails on commit `2b4d78f` (see Needs you).
-- Hindi and Gujarati speech output is not offered (decision 4).
+- Hindi and Gujarati speech output is not offered (decision 4); Hindi and Gujarati spoken questions wait for the speech evaluation (decision 29).
 - No shell or code-execution tool (decision 9).
 
 ## Definition of done (section 15)

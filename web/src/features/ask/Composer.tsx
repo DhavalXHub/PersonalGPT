@@ -1,8 +1,9 @@
-import { ArrowUp, Brain, FileText, FolderSearch, Paperclip, Square, X } from "lucide-react";
+import { ArrowUp, Brain, FileText, FolderSearch, Loader2, Mic, Paperclip, Square, X } from "lucide-react";
 import { useRef, useState } from "react";
-import type { DragEvent, KeyboardEvent } from "react";
+import type { DragEvent, KeyboardEvent, PointerEvent } from "react";
 import { uploadImage } from "../../api/client";
 import type { Attachment, ModelInfo } from "../../api/types";
+import type { MicState } from "../voice/useVoice";
 import { IconButton } from "../../components/Button";
 import { ModelPicker } from "./ModelPicker";
 
@@ -15,7 +16,19 @@ export interface Draft {
 const DOCUMENTS = ".txt,.md,.markdown,.pdf,.docx,.html,.htm,.csv,.tsv,.json,.log,.yaml,.yml,.toml,.py,.js,.ts,.tsx,.jsx,.java,.c,.cpp,.cs,.go,.rs,.sql";
 const IMAGES = "image/png,image/jpeg,image/gif,image/webp";
 
+export interface MicProps {
+  supported: boolean;
+  state: MicState;
+  level: number;
+  handsFree: boolean;
+  onPress: () => void;
+  onRelease: () => void;
+}
+
 interface ComposerProps {
+  text: string;
+  onTextChange: (text: string) => void;
+  mic: MicProps;
   streaming: boolean;
   models: ModelInfo[];
   modelId: string | null;
@@ -35,8 +48,7 @@ interface ComposerProps {
 }
 
 export function Composer(props: ComposerProps) {
-  const { streaming, models, modelId, thinking, onSend, onStop } = props;
-  const [text, setText] = useState("");
+  const { text, onTextChange: setText, streaming, models, modelId, thinking, onSend, onStop } = props;
   const [images, setImages] = useState<{ id: string; name: string }[]>([]);
   const field = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -208,7 +220,8 @@ export function Composer(props: ComposerProps) {
             event.target.value = "";
           }}
         />
-        <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-1">
+          {props.mic.supported && <MicButton mic={props.mic} disabled={streaming} />}
           {streaming ? (
             <IconButton label="Stop answering" onClick={onStop} className="bg-ink text-on-ink hover:bg-ink hover:text-on-ink">
               <Square className="size-4 fill-current" strokeWidth={1.75} />
@@ -221,5 +234,70 @@ export function Composer(props: ComposerProps) {
         </div>
       </div>
     </form>
+  );
+}
+
+const MIC_LABEL: Record<MicState, string> = {
+  idle: "Talk: hold to speak, or tap to start and tap again to send",
+  starting: "Starting the microphone",
+  listening: "Listening: release to send",
+  transcribing: "Transcribing what you said",
+};
+
+/** Push to talk: hold and release to send, or tap once to listen hands-free and tap again to send. */
+function MicButton({ mic, disabled }: { mic: MicProps; disabled: boolean }) {
+  const label = mic.state === "listening" && mic.handsFree ? "Listening: tap to send" : MIC_LABEL[mic.state];
+  const active = mic.state === "listening" || mic.state === "starting";
+  const down = (event: PointerEvent<HTMLButtonElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    mic.onPress();
+  };
+  const up = (event: PointerEvent<HTMLButtonElement>) => {
+    if (event.button !== 0) return;
+    mic.onRelease();
+  };
+  const key = (event: KeyboardEvent<HTMLButtonElement>, pressed: boolean) => {
+    if (event.key !== " " && event.key !== "Enter") return;
+    event.preventDefault();
+    if (pressed && !event.repeat) mic.onPress();
+    if (!pressed) mic.onRelease();
+  };
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={label}
+        title={label}
+        aria-pressed={active}
+        disabled={disabled || mic.state === "transcribing"}
+        onPointerDown={down}
+        onPointerUp={up}
+        onPointerCancel={up}
+        onKeyDown={(event) => {
+          key(event, true);
+        }}
+        onKeyUp={(event) => {
+          key(event, false);
+        }}
+        onContextMenu={(event) => {
+          event.preventDefault();
+        }}
+        className="relative inline-flex size-11 touch-none items-center justify-center rounded-control text-muted select-none hover:bg-surface hover:text-ink disabled:opacity-50 aria-pressed:bg-ink aria-pressed:text-on-ink"
+      >
+        {active && (
+          <span
+            aria-hidden
+            className="absolute inset-1 rounded-control border-2 border-accent motion-safe:transition-transform"
+            style={{ transform: `scale(${(1 + mic.level * 0.35).toFixed(3)})` }}
+          />
+        )}
+        {mic.state === "transcribing" ? <Loader2 className="size-5 motion-safe:animate-spin" strokeWidth={1.75} /> : <Mic className="size-5" strokeWidth={1.75} />}
+      </button>
+      <span className="sr-only" aria-live="polite">
+        {mic.state === "idle" ? "" : label}
+      </span>
+    </>
   );
 }

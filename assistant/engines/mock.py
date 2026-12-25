@@ -18,6 +18,7 @@ from assistant.engines.base import (
     ToolCall,
     ToolCallEvent,
     ToolSpec,
+    Transcript,
 )
 
 Script = Callable[[Sequence[Message], Sequence[ToolSpec]], "MockReply"]
@@ -43,6 +44,7 @@ class MockEngine:
     chunk_words: int = 1
     calls: list[list[Message]] = field(default_factory=list[list[Message]])
     closed: bool = False
+    vision: bool = False
 
     @property
     def info(self) -> EngineInfo:
@@ -54,6 +56,7 @@ class MockEngine:
             device="cpu",
             supports_tools=True,
             supports_thinking=True,
+            supports_vision=self.vision,
         )
 
     async def chat(
@@ -115,3 +118,44 @@ class OverlapReranker:
             have = {w.strip(".,;:!?").lower() for w in p.split()}
             scores.append(len(words & have) / max(1, len(words)))
         return scores
+
+
+@dataclass
+class MockTranscriber:
+    """Returns a fixed transcript; records what it was given."""
+
+    text: str = "What time does the garden open?"
+    model_id: str = "mock-stt"
+    device: str = "cpu"
+    heard: list[tuple[int, str | None]] = field(default_factory=list[tuple[int, str | None]])
+
+    async def transcribe(self, audio: Sequence[float], language: str | None) -> Transcript:
+        self.heard.append((len(audio), language))
+        return Transcript(self.text, language, round(len(audio) / 16_000, 2))
+
+    async def close(self) -> None:
+        return None
+
+
+@dataclass
+class MockSpeaker:
+    """A quiet tone as long as the text would take to say (about 15 characters a second)."""
+
+    model_id: str = "mock-tts"
+    spoken: list[tuple[str, str, float]] = field(default_factory=list[tuple[str, str, float]])
+
+    async def speak(self, text: str, voice: str, speed: float) -> bytes:
+        import numpy as np
+
+        from assistant.voice import encode_wav
+
+        self.spoken.append((text, voice, speed))
+        rate, seconds = 24_000, max(0.2, len(text) / 15 / speed)
+        t = np.arange(int(rate * seconds)) / rate
+        return encode_wav((0.025 * np.sin(2 * math.pi * 220 * t)).astype(np.float32), rate)
+
+    async def voices(self) -> list[str]:
+        return ["af_heart", "bf_emma"]
+
+    async def close(self) -> None:
+        return None

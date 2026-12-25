@@ -22,7 +22,14 @@ from assistant.app import Services, build_services, create_app
 from assistant.catalog import entry
 from assistant.config import ROOT, Settings
 from assistant.engines.base import Engine, Message, ToolCall, ToolSpec
-from assistant.engines.mock import HashEmbedder, MockEngine, MockReply, OverlapReranker
+from assistant.engines.mock import (
+    HashEmbedder,
+    MockEngine,
+    MockReply,
+    MockSpeaker,
+    MockTranscriber,
+    OverlapReranker,
+)
 from assistant.models import ModelManager
 from forge.gpulock import GpuLock
 
@@ -164,6 +171,8 @@ def main() -> None:
             lock=GpuLock(settings.runs),
             embedder=HashEmbedder(),
             reranker=OverlapReranker(),
+            transcriber=MockTranscriber("Why do runner beans need support?"),
+            speaker=MockSpeaker(),
         )
         services = build_services(settings, models=manager)
         seed(services)

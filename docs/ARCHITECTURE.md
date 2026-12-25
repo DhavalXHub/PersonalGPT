@@ -59,7 +59,7 @@ flowchart LR
 
 **Memory and tools.** Memories are written only from your own message ("remember …") or a suggestion you approve; document text can never reach the memory writer. Tools have strict JSON schemas. Read-only tools run at once; tools that change anything return a proposal that runs only after you approve it in the interface. Side-effect tools are not offered to the model in any turn that contains untrusted text.
 
-**Voice.** Speech to text with OpenAI Whisper (safetensors from `openai/`) through PyTorch; text to speech with Kokoro-82M (`hexgrad/`). Both sit behind the engine layer and load on first use.
+**Voice.** Speech to text with OpenAI Whisper (safetensors from `openai/`) through PyTorch and `transformers`; text to speech with Kokoro-82M as GGUF in its own `llama-server` on the CPU, through the OpenAI-style `/v1/audio/speech` endpoint (decision 3). The browser records the microphone itself (an AudioWorklet) and sends 16 kHz WAV; recordings stay in memory and are never written to disk. Answers are read aloud a sentence group at a time while they stream (decision 29).
 
 **Forge** (`forge/`). Byte-level BPE tokenizer; a Llama-layout decoder (RoPE, RMSNorm, SwiGLU, grouped-query attention, optional QK-norm, tied embeddings, KV cache, `scaled_dot_product_attention`); a training loop with bf16 autocast, AdamW, warmup and cosine decay, clipping, accumulation, memory-mapped tokens, exact resume and the training guard; sampling with temperature, top-k, top-p, repetition penalty, stop sequences and streaming; export to Hugging Face Llama format and to GGUF.
 
@@ -76,7 +76,6 @@ Checked on 25 December 2026. `uv.lock` and `web/package-lock.json` hold the exac
 | llama.cpp | build b13703, `llama-b13703-bin-win-cuda-12.4-x64.zip` + `cudart-llama-bin-win-cuda-12.4-x64.zip` | github.com/ggml-org/llama.cpp releases |
 | FastAPI / Uvicorn | 0.168.4 / 0.58.0 | PyPI |
 | transformers / peft / bitsandbytes | 5.27.1 / 0.22.0 / 0.51.0 (style tuning, Whisper, export checks) | PyPI |
-| kokoro | 0.9.4 | PyPI |
 | pypdf | 7.4.2 | PyPI |
 | React / Vite / TypeScript / Tailwind CSS | 19.3.1 / 8.4.6 / 7.1.2 / 4.3.5 | npm |
 | Headless UI | 2.2.10 (dialogs, menus, comboboxes) | npm |
@@ -93,7 +92,7 @@ Checked on 25 December 2026. `uv.lock` and `web/package-lock.json` hold the exac
 | Embeddings | Qwen3-Embedding-0.6B Q8_0, EmbeddingGemma-300M Q8_0 | `Qwen/`, `ggml-org/` |
 | Reranker | Qwen3-Reranker-0.6B Q8_0 | `ggml-org/` |
 | Speech to text | Whisper small, Whisper large-v3-turbo | `openai/` |
-| Text to speech | Kokoro-82M | `hexgrad/` |
+| Text to speech | Kokoro-82M (GGUF) | `ggml-org/Kokoro-82M-GGUF` |
 
 ## Runtime ports
 

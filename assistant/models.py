@@ -18,7 +18,7 @@ from typing import Any, Literal
 
 from assistant.catalog import CATALOG, ModelEntry, entry
 from assistant.config import Settings
-from assistant.engines.base import Embedder, Engine, Reranker
+from assistant.engines.base import Embedder, Engine, Reranker, Speaker, Transcriber
 from forge.gpulock import GpuLock
 
 Device = Literal["gpu", "cpu"]
@@ -28,6 +28,9 @@ DEFAULT_MODEL = "qwen3.5-4b"
 EMBED_MODEL = "qwen3-embedding-0.6b"
 RERANK_MODEL = "qwen3-reranker-0.6b"
 RETRIEVAL_CONTEXT = 4096
+STT_GPU, STT_CPU = "whisper-large-v3-turbo", "whisper-small"
+TTS_MODEL = "kokoro-82m"
+VRAM_PLAN_GB = 5.2  # section 7
 
 
 @dataclass(frozen=True)
@@ -59,6 +62,8 @@ class ModelManager:
         lock: GpuLock | None = None,
         embedder: Embedder | None = None,
         reranker: Reranker | None = None,
+        transcriber: Transcriber | None = None,
+        speaker: Speaker | None = None,
     ) -> None:
         self.settings = settings
         self.factory = factory or self._default_factory
@@ -71,6 +76,10 @@ class ModelManager:
         self.embed_model = EMBED_MODEL
         self.rerank_model: str | None = RERANK_MODEL
         self._fixed_embedder, self._fixed_reranker = embedder, reranker  # tests and the demo
+        self._fixed_transcriber, self._fixed_speaker = transcriber, speaker
+        self._stt: Transcriber | None = None
+        self._tts: Speaker | None = None
+        self._voice_lock = asyncio.Lock()
 
     # -- what exists -------------------------------------------------------------------------------
     def list_models(self) -> list[dict[str, Any]]:
@@ -96,9 +105,22 @@ class ModelManager:
         return out
 
     def loaded(self) -> list[dict[str, str]]:
-        return [{"id": mid, "device": dev} for (mid, dev) in self._engines] + [
-            {"id": mid, "device": dev} for (mid, dev) in self._retrieval
+        voice = [
+            {"id": m.model_id, "device": getattr(m, "device", "cpu")} for m in (self._stt, self._tts) if m
         ]
+        return [
+            *({"id": mid, "device": dev} for (mid, dev) in self._engines),
+            *({"id": mid, "device": dev} for (mid, dev) in self._retrieval),
+            *voice,
+        ]
+
+    def planned_gpu_gb(self) -> float:
+        """The VRAM plan of what is on the GPU now, from the catalog's estimates."""
+        total = 0.0
+        for item in self.loaded():
+            if item["device"] == "gpu":
+                total += entry(item["id"]).vram_gb if not item["id"].startswith("forge:") else 1.0
+        return round(total, 2)
 
     # -- the GPU -----------------------------------------------------------------------------------
     def _we_hold_gpu(self) -> bool:
@@ -147,6 +169,7 @@ class ModelManager:
                 await self._get(SMALL_MODEL, "cpu"), f"The GPU is busy, so {small.label} answers on the CPU."
             )
         await self._unload_other_gpu_models(model_id)
+        await self._make_room_for(e)
         try:
             return Choice(await self._get(model_id, "gpu"))
         except Exception:  # noqa: BLE001  (any load failure on the GPU falls back to the CPU, and says so)
@@ -226,7 +249,81 @@ class ModelManager:
             return LlamaCppEmbedder(server, e.dimensions, e.id, e.query_prefix, e.document_prefix, device)
         return LlamaCppReranker(server, e.id, device)
 
+    # -- speech ------------------------------------------------------------------------------------
+    def _stt_placement(self) -> tuple[str, Device]:
+        """The best Whisper that fits the plan: turbo on the GPU, else small on the GPU, else on the CPU."""
+        current = self._stt
+        on_gpu = entry(current.model_id).vram_gb if current is not None and current.device == "gpu" else 0.0
+        others = self.planned_gpu_gb() - on_gpu
+        for model_id in (STT_GPU, STT_CPU):
+            e = entry(model_id)
+            if e.available(self.settings.models) and others + e.vram_gb <= VRAM_PLAN_GB:
+                if self._retrieval_device() == "gpu":
+                    return model_id, "gpu"
+                break
+        return STT_CPU, "cpu"
+
+    async def transcriber(self) -> Transcriber:
+        if self._fixed_transcriber is not None:
+            return self._fixed_transcriber
+        async with self._voice_lock:
+            model_id, device = self._stt_placement()
+            if self._stt is not None and (self._stt.model_id, self._stt.device) == (model_id, device):
+                return self._stt
+            from assistant.engines.whisper import WhisperTranscriber
+
+            if self._stt is not None:
+                await self._stt.close()
+                self._stt = None
+            e = entry(model_id)
+            if not e.available(self.settings.models):
+                raise ModelUnavailableError(
+                    f"{e.label} is not downloaded. Run scripts\\setup.ps1 to fetch it."
+                )
+            self._stt = WhisperTranscriber(e.path(self.settings.models).parent, model_id, device)
+            return self._stt
+
+    async def _make_room_for(self, e: ModelEntry) -> None:
+        """Chat comes first: Whisper leaves the GPU when the chat model would pass the plan beside it."""
+        stt = self._stt
+        if stt is None or stt.device != "gpu":
+            return
+        loaded = (e.id, "gpu") in self._engines
+        if self.planned_gpu_gb() + (0.0 if loaded else e.vram_gb) > VRAM_PLAN_GB:
+            async with self._voice_lock:
+                await stt.close()
+                self._stt = None
+
+    async def speaker(self) -> Speaker:
+        """Kokoro on the CPU: it speaks about four times faster than real time there (decision 29)."""
+        if self._fixed_speaker is not None:
+            return self._fixed_speaker
+        async with self._voice_lock:
+            if self._tts is None:
+                from assistant.engines.llamacpp import LlamaCppSpeaker, LlamaServer
+
+                e = entry(TTS_MODEL)
+                if not e.available(self.settings.models):
+                    raise ModelUnavailableError(
+                        f"{e.label} is not downloaded. Run scripts\\setup.ps1 to fetch it."
+                    )
+                spec = dataclasses.replace(
+                    self.server_spec(e, "cpu", 4096), mode="tts", mmproj=e.mmproj_path(self.settings.models)
+                )
+                server = LlamaServer(spec)
+                await server.start()
+                self._tts = LlamaCppSpeaker(server, e.id)
+            return self._tts
+
     async def unload(self, device: Device | None = None) -> None:
+        if self._stt is not None and (device is None or self._stt.device == device):
+            with contextlib.suppress(Exception):
+                await self._stt.close()
+            self._stt = None
+        if self._tts is not None and device in (None, "cpu"):
+            with contextlib.suppress(Exception):
+                await self._tts.close()
+            self._tts = None
         for key in list(self._engines):
             if device is None or key[1] == device:
                 with contextlib.suppress(Exception):
@@ -235,7 +332,9 @@ class ModelManager:
             if device is None or key[1] == device:
                 with contextlib.suppress(Exception):
                     await self._retrieval.pop(key).server.stop()
-        gpu_in_use = any(dev == "gpu" for _, dev in [*self._engines, *self._retrieval])
+        gpu_in_use = any(dev == "gpu" for _, dev in [*self._engines, *self._retrieval]) or (
+            self._stt is not None and self._stt.device == "gpu"
+        )
         if device in (None, "gpu") and not gpu_in_use:
             self.lock.release()
 

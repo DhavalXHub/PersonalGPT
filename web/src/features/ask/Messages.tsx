@@ -1,10 +1,11 @@
-import { Check, ChevronRight, Copy, Pencil, RotateCcw, Wrench } from "lucide-react";
-import { useState } from "react";
+import { Check, ChevronRight, Copy, Pencil, RotateCcw, Square, Volume2, Wrench } from "lucide-react";
+import { use, useState } from "react";
 import { remove } from "../../api/client";
 import type { Memory, MessageMeta, Source, StoredMessage } from "../../api/types";
 import { Button, IconButton } from "../../components/Button";
 import { Notice } from "../../components/Notice";
 import { Answer } from "../answer/Answer";
+import { VoiceContext } from "../voice/useVoice";
 
 export function UserMessage({ message, onEdit, disabled }: { message: StoredMessage; onEdit: (text: string) => void; disabled: boolean }) {
   const [editing, setEditing] = useState(false);
@@ -143,6 +144,8 @@ function ToolLine({ name, status, detail }: { name: string; status: string; deta
 
 function MessageFooter({ text, meta, onRegenerate }: { text: string; meta: MessageMeta; onRegenerate?: (() => void) | undefined }) {
   const [copied, setCopied] = useState(false);
+  const voice = use(VoiceContext);
+  const reading = voice?.speech.speaking === true && voice.speech.key === text;
   const stats = meta.stats;
   const parts = [
     meta.model ? `${meta.model_label ?? meta.model} on the ${meta.device === "gpu" ? "GPU" : "CPU"}` : null,
@@ -165,6 +168,17 @@ function MessageFooter({ text, meta, onRegenerate }: { text: string; meta: Messa
           }}
         >
           {copied ? <Check className="size-4" strokeWidth={1.75} /> : <Copy className="size-4" strokeWidth={1.75} />}
+        </IconButton>
+      )}
+      {text && voice && (
+        <IconButton
+          label={reading ? "Stop reading aloud" : "Read aloud"}
+          onClick={() => {
+            if (reading) voice.stopSpeaking();
+            else voice.speak(text, text);
+          }}
+        >
+          {reading ? <Square className="size-4" strokeWidth={1.75} /> : <Volume2 className="size-4" strokeWidth={1.75} />}
         </IconButton>
       )}
       {onRegenerate && (

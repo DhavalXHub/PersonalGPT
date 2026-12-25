@@ -29,7 +29,7 @@ Limits come from the master prompt, section 7. Planned figures below are estimat
 |---|---|---|
 | Chat | Chat model (Qwen3.5-4B Q4_K_M 3.03 GB) + 8k KV cache in q8_0 + compute buffers | ≈ 4.0 GB |
 | Retrieval | Chat model + embedder (0.64 GB) + reranker (0.64 GB) | ≈ 5.2 GB; if measured higher, the embedder serves queries on the CPU and uses the GPU only for bulk indexing |
-| Voice | Chat model + Whisper small (fp16, ≈ 0.6 GB); Kokoro TTS on the CPU | ≈ 4.9 GB |
+| Voice | Chat model + the largest Whisper that fits the plan: large-v3 turbo (fp16, ≈ 1.8 GB planned) if it does, else Whisper small (≈ 0.6 GB), else Whisper small on the CPU; Kokoro TTS on the CPU. The chat model comes first and pushes Whisper off the GPU (decision 29) | ≈ 4.5 GB with the 4B model (small on the GPU) |
 | Image | Chat model + vision projector (Q8_0, 0.37 GB), loaded only when an image is attached | ≈ 4.6 GB |
 | Training | One Forge training job, nothing else; chat uses the small model on the CPU | ≤ 5.2 GB |
 

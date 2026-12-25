@@ -1,3 +1,5 @@
+import os
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -15,6 +17,15 @@ On rainy days Mira read about rivers, mountains and the people who mapped them. 
 too: 12 jars of honey, 7 baskets of beans, and 1,024 seeds counted twice to be sure.
 "Don't forget the tomatoes," her neighbour said. "They're the best part!" Mira laughed. It's true.
 """
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Keep test folders out of AppData: the app refuses folders there (scripts/env.ps1 does the same)."""
+    local = os.environ.get("LOCALAPPDATA")
+    if config.option.basetemp or not local:
+        return
+    if Path(tempfile.gettempdir()).resolve().is_relative_to(Path(local).resolve()):
+        config.option.basetemp = str(Path(__file__).resolve().parents[1] / ".cache" / "pytest")
 
 
 @pytest.fixture(scope="session")

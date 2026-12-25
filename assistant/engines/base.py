@@ -111,3 +111,33 @@ class Embedder(Protocol):
 
 class Reranker(Protocol):
     async def rerank(self, query: str, passages: Sequence[str]) -> list[float]: ...
+
+
+@dataclass(frozen=True)
+class Transcript:
+    text: str
+    language: str | None  # as asked, or None when Whisper chose it
+    audio_s: float
+
+
+class Transcriber(Protocol):
+    """Speech to text. `audio` is mono float32 at 16 kHz."""
+
+    model_id: str
+    device: str
+
+    async def transcribe(self, audio: Any, language: str | None) -> Transcript: ...
+
+    async def close(self) -> None: ...
+
+
+class Speaker(Protocol):
+    """Text to speech: one WAV per call."""
+
+    model_id: str
+
+    async def speak(self, text: str, voice: str, speed: float) -> bytes: ...
+
+    async def voices(self) -> list[str]: ...
+
+    async def close(self) -> None: ...

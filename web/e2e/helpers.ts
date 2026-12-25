@@ -31,13 +31,21 @@ export async function expectAccessible(page: Page): Promise<void> {
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
     .analyze();
   const found = results.violations.map(
-    (v) => `${v.id} (${v.impact ?? "?"}): ${v.nodes.map((n) => n.target.join(" ")).join(" | ")}`,
+    (v) => `${v.id} (${v.impact ?? "?"}): ${v.nodes.map((n) => n.target.join(" ")).join(" | ")} — ${v.nodes[0]?.failureSummary?.replaceAll("\n", " ") ?? ""}`,
   );
   expect(found).toEqual([]);
 }
 
 export async function useTheme(page: Page, theme: "light" | "dark"): Promise<void> {
   await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+}
+
+/** Switch the theme on a page that is already open, then wait until the app has applied it and the
+ * colours have settled, so an accessibility check does not see a frame of the old theme. */
+export async function switchTheme(page: Page, theme: "light" | "dark"): Promise<void> {
+  await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+  await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 }
 
 export async function ask(page: Page, text: string): Promise<void> {

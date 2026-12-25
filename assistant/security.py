@@ -9,6 +9,7 @@
 - Request bodies are capped by size.
 """
 
+import re
 import secrets
 from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any
@@ -25,7 +26,10 @@ COOKIE = "pgpt_session"
 PUBLIC_API = frozenset({"/api/health"})
 MAX_JSON_BYTES = 2 * 1024 * 1024
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
-UPLOAD_PATHS = ("/api/files/upload", "/api/voice/transcribe", "/api/images", "/api/privacy/restore")
+# Routes that take a file get the larger limit; each route also checks its own, smaller limit.
+UPLOAD_ROUTES = re.compile(
+    r"^/api/(?:images|speech/transcribe|privacy/restore|conversations/[A-Za-z0-9_-]{1,64}/attachments)$"
+)
 
 CSP = "; ".join(
     [
@@ -87,7 +91,7 @@ class LocalOnly:
             await _plain(send, refusal[0], refusal[1])
             return
         if scope["type"] == "http":
-            limit = MAX_UPLOAD_BYTES if path.startswith(UPLOAD_PATHS) else MAX_JSON_BYTES
+            limit = MAX_UPLOAD_BYTES if UPLOAD_ROUTES.match(path) else MAX_JSON_BYTES
             length = _header(scope, b"content-length")
             if length is not None and (not length.isdigit() or int(length) > limit):
                 await _plain(send, 413, "Request too large.")

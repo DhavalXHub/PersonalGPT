@@ -56,7 +56,7 @@ class ServerSpec:
     lora: Path | None = None
     flash_attention: bool = True
     kv_type: Literal["f16", "q8_0"] = "q8_0"
-    mode: Literal["chat", "embedding", "rerank"] = "chat"
+    mode: Literal["chat", "embedding", "rerank", "tts"] = "chat"
     pooling: Literal["last", "mean", "cls"] = "last"  # for embedding models
     threads: int = 6
     cpu_moe: bool = False
@@ -84,7 +84,7 @@ class ServerSpec:
             a += ["--embedding", "--pooling", self.pooling]
         elif self.mode == "rerank":
             a += ["--rerank"]
-        if self.mode != "chat":
+        if self.mode in ("embedding", "rerank"):
             # Each passage must fit in one physical batch to be embedded or scored (passages are at
             # most 240 words, under 2,048 tokens even in Gujarati).
             a += ["-b", "2048", "-ub", "2048"]
@@ -341,3 +341,32 @@ class LlamaCppReranker:
         for item in results:
             scores[int(item["index"])] = float(item["relevance_score"])
         return scores
+
+
+@dataclass
+class LlamaCppSpeaker:
+    """Kokoro text to speech through llama-server's OpenAI-style speech endpoint (WAV, 24 kHz)."""
+
+    server: LlamaServer
+    model_id: str = ""
+    _voices: list[str] | None = None
+
+    async def speak(self, text: str, voice: str, speed: float) -> bytes:
+        body = {"input": text, "voice": voice, "speed": speed, "response_format": "wav"}
+        async with httpx.AsyncClient(base_url=self.server.url, headers=self.server.headers, timeout=120) as c:
+            r = await c.post("/v1/audio/speech", json=body)
+            r.raise_for_status()
+            return r.content
+
+    async def voices(self) -> list[str]:
+        if self._voices is None:
+            async with httpx.AsyncClient(
+                base_url=self.server.url, headers=self.server.headers, timeout=30
+            ) as c:
+                r = await c.get("/props")
+                r.raise_for_status()
+                self._voices = [str(v) for v in r.json().get("voices", [])]
+        return self._voices
+
+    async def close(self) -> None:
+        await self.server.stop()

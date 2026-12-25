@@ -180,8 +180,15 @@ class ChatService:
             "device": engine.info.device,
             "user_message_id": user_message_id,
         }
-        ctx = TurnContext(conv, text, opts)
         notices = [n for n in (choice.notice, *engine.info.notes) if n]
+        if opts.images and not engine.info.supports_vision:
+            where = " on the CPU" if engine.info.device == "cpu" else ""
+            notices.append(
+                f"{engine.info.label} cannot see images{where}, so the image was not sent. "
+                "Describe it in words, or ask again when the GPU is free."
+            )
+            opts = dataclasses.replace(opts, images=())
+        ctx = TurnContext(conv, text, opts)
         if notices:
             ctx.meta["notices"] = notices
         for note in notices:

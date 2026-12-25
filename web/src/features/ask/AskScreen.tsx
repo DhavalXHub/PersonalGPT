@@ -1,11 +1,13 @@
 import { PanelLeft, SlidersHorizontal } from "lucide-react";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { sendJson } from "../../api/client";
-import type { Source, StoredMessage } from "../../api/types";
+import type { Source, StoredMessage, Transcription } from "../../api/types";
 import { IconButton } from "../../components/Button";
 import { Notice } from "../../components/Notice";
 import { navigate } from "../../app/route";
 import { SourceSheet } from "../answer/SourceSheet";
+import { SpeakingBar } from "../voice/SpeakingBar";
+import { VoiceContext, useVoice } from "../voice/useVoice";
 import { Composer } from "./Composer";
 import type { Draft } from "./Composer";
 import { ConversationList } from "./ConversationList";
@@ -35,9 +37,32 @@ export function AskScreen({ conversationId, thinkingDefault }: AskScreenProps) {
   const [modelId, setModelId] = useState<string | null>(null);
   const [thinking, setThinking] = useState(thinkingDefault);
   const [newMode, setNewMode] = useState<"chat" | "files">("chat");
+  const [draft, setDraft] = useState("");
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const onError = useCallback((message: string) => {
     setError(message);
   }, []);
+  // A spoken question gets a spoken answer: set when one is sent, cleared when its answer is fed in full.
+  const speakLive = useRef(false);
+  const spokenDraft = useRef(false);
+  const sendRef = useRef<(draft: Draft, spoken: boolean) => Promise<void>>(() => Promise.resolve());
+  const onHeard = useCallback((result: Transcription) => {
+    setError(null);
+    if (!result.text) {
+      setVoiceNotice(result.notice ?? "No words were recognised.");
+      return;
+    }
+    if (result.notice) {
+      // A weaker model heard it: put the words in the box to check before sending.
+      setVoiceNotice(result.notice);
+      setDraft(result.text);
+      spokenDraft.current = true;
+      return;
+    }
+    setVoiceNotice(null);
+    void sendRef.current({ text: result.text, imageIds: [] }, true);
+  }, []);
+  const voice = useVoice({ onError, onHeard });
   const [hideFrom, setHideFrom] = useState<number | null>(null);
   const list = useConversationList(onError);
   const reloadRef = useRef<() => Promise<void>>(() => Promise.resolve());
@@ -77,8 +102,14 @@ export function AskScreen({ conversationId, thinkingDefault }: AskScreenProps) {
     }
   };
 
-  const send = async (draft: Draft) => {
+  const send = async (draft: Draft, spoken = false) => {
     setError(null);
+    setVoiceNotice(null);
+    if ((spoken || spokenDraft.current) && voice.speakReplies) {
+      voice.speaker.begin("live");
+      speakLive.current = true;
+    }
+    spokenDraft.current = false;
     try {
       const cid = await ensureConversation();
       await run(cid, "messages", { ...turnBody, text: draft.text, image_ids: draft.imageIds }, draft.text);
@@ -86,6 +117,26 @@ export function AskScreen({ conversationId, thinkingDefault }: AskScreenProps) {
       onError(err instanceof Error ? err.message : "The message could not be sent.");
     }
   };
+
+  useLayoutEffect(() => {
+    sendRef.current = send;
+  });
+
+  // Feed the answer being written to the speaker; whole sentences are read while the rest streams.
+  const liveText = useRef("");
+  useEffect(() => {
+    if (!speakLive.current) return;
+    if (turn) liveText.current = turn.text;
+    const over = !turn || turn.finished || turn.error !== null || turn.approvals.length > 0;
+    voice.speaker.feed(liveText.current, over);
+    if (over) {
+      voice.speaker.rekey("live", liveText.current);
+      speakLive.current = false;
+      liveText.current = "";
+    }
+  }, [turn, voice.speaker]);
+
+  const voiceControls = useMemo(() => ({ speech: voice.speech, speak: voice.speak, stopSpeaking: voice.stopSpeaking }), [voice.speech, voice.speak, voice.stopSpeaking]);
 
   const edit = (message: StoredMessage, text: string) => {
     if (!conversationId) return;
@@ -161,6 +212,7 @@ export function AskScreen({ conversationId, thinkingDefault }: AskScreenProps) {
             </IconButton>
           )}
         </header>
+        <VoiceContext value={voiceControls}>
         <div className="min-h-0 flex-1 overflow-y-auto">
           {!detail && !turn ? (
             <EmptyThread gpuBusyWith={models.gpu_busy_with} hasModels={models.models.some((m) => m.available)} />
@@ -180,6 +232,7 @@ export function AskScreen({ conversationId, thinkingDefault }: AskScreenProps) {
             />
           )}
         </div>
+        </VoiceContext>
         <div className="frame pb-5">
           <div className="lane">
           {error && (
@@ -189,7 +242,43 @@ export function AskScreen({ conversationId, thinkingDefault }: AskScreenProps) {
               </Notice>
             </div>
           )}
+          {voice.speechError && (
+            <div className="mb-3">
+              <Notice tone="error" action={<button type="button" className="min-h-11 px-2 text-ui underline" onClick={voice.clearSpeechError}>Dismiss</button>}>
+                {voice.speechError}
+              </Notice>
+            </div>
+          )}
+          {voiceNotice && (
+            <div className="mb-3">
+              <Notice action={<button type="button" className="min-h-11 px-2 text-ui underline" onClick={() => { setVoiceNotice(null); }}>Dismiss</button>}>
+                {voiceNotice}
+              </Notice>
+            </div>
+          )}
+          <SpeakingBar
+            speech={voice.speech}
+            speed={voice.speed}
+            onSpeed={voice.setSpeed}
+            onStop={voice.stopSpeaking}
+            onDismissReason={() => {
+              voice.speaker.dismissReason();
+            }}
+          />
           <Composer
+            text={draft}
+            onTextChange={(text) => {
+              setDraft(text);
+              if (!text) spokenDraft.current = false;
+            }}
+            mic={{
+              supported: voice.supported,
+              state: voice.mic,
+              level: voice.micLevel,
+              handsFree: voice.handsFree,
+              onPress: () => void voice.press(),
+              onRelease: () => void voice.release(),
+            }}
             streaming={streaming}
             models={models.models}
             modelId={chosenModel}
@@ -217,7 +306,7 @@ export function AskScreen({ conversationId, thinkingDefault }: AskScreenProps) {
                 onError(e instanceof Error ? e.message : "The change could not be saved.");
               });
             }}
-            onSend={(draft) => void send(draft)}
+            onSend={(d) => void send(d)}
             onStop={() => {
               if (conversationId) void stop(conversationId).catch(() => undefined);
             }}

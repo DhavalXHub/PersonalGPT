@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-Role = Literal["chat", "small", "embed", "rerank", "vision"]
+Role = Literal["chat", "small", "embed", "rerank", "vision", "stt", "tts"]
 
 
 @dataclass(frozen=True)
@@ -107,6 +107,31 @@ CATALOG: tuple[ModelEntry, ...] = (
         "rerank",
         "rerank/qwen3-reranker-0.6b/qwen3-reranker-0.6b-q8_0.gguf",
         vram_gb=0.9,
+        tools=False,
+    ),
+    # Speech: Whisper through PyTorch (safetensors), Kokoro through llama-server on the CPU.
+    ModelEntry(
+        "whisper-large-v3-turbo",
+        "Whisper large-v3 turbo",
+        "stt",
+        "stt/whisper-large-v3-turbo/model.safetensors",
+        vram_gb=1.8,  # 809 M parameters in float16, plus working memory; measured in docs/BUDGET.md
+        tools=False,
+    ),
+    ModelEntry(
+        "whisper-small",
+        "Whisper small",
+        "stt",
+        "stt/whisper-small/model.safetensors",
+        vram_gb=0.6,
+        tools=False,
+    ),
+    ModelEntry(
+        "kokoro-82m",
+        "Kokoro 82M",
+        "tts",
+        "tts/kokoro-82m/Kokoro-82M-F32.gguf",
+        mmproj="tts/kokoro-82m/mmproj-Kokoro-82M-F16.gguf",
         tools=False,
     ),
 )

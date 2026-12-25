@@ -260,3 +260,12 @@ Honest record of what went wrong, newest last.
    ("C: lost 3.1 GB while this job ran") and rmsnorm-s1339 at 1,404 ("C: lost 7.7 GB"), while a
    clean-clone setup and the full test suite ran beside them. This time the reason was recorded.
    From then on, heavy CPU work waited for gaps between training runs.
+7. **Forge models never answered in the app.** F2 passed its llama.cpp comparison and answered from
+   the command line, but in the app every question got an empty answer. The app fits each
+   conversation into the model's context before sending it: with F2's 512-token window, the room
+   left for the answer was negative ("the model can take -768"), so every message was refused
+   before the model saw it. The tests used a mock engine with a large window and never hit this.
+   The offline check asking F2 a real question through the app found it (audit 2.14). Forge
+   engines slide their own window as they generate, so they now say so and the app skips the fit
+   for them. A test with a 512-token mock model failed before the fix, and the offline check now
+   asks F2 a question every time it runs.

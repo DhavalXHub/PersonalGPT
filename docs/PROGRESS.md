@@ -64,7 +64,17 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 - Phase 12, first step: a clean clone of `main` (2320e07) in `.verify\PersonalGPT`. `scripts\setup.ps1` finished with exit 0 in 2.5 minutes. Python and npm packages came fresh from PyPI, the PyTorch index and npm. The `models` folder is a junction to the verified models, so the 10.5 GB were not downloaded again; setup found them recorded and skipped them. Starting the app and the full checks there wait for a gap between training runs (decision 37).
 
 ### Running
-- The shortlist finished (table below in "Next"); the 18 F3 ablation runs started (`runs/f3-queue.log`). `f3-gpt2-s1337` finished its 3,600 steps.
+- F4 scaling (`runs/f4.log`, five sizes at 20 tokens per parameter on TinyStories, F3's layout): s1 to s4 finished, s5 is training. Then `python -m forge.scaling fit`.
+- Round 3 of the find-and-fix loop: a fresh reviewer is reading the whole code base.
+
+### Next
+1. When F4 ends, in the gap before F5 (decision 37): the full checks in the clean clone (`.verify\PersonalGPT` at `79ff82a`: `scripts\start.ps1`, then `scripts\check.ps1`), the full offline check with every step, and the final screenshots (`SCREENS=final`).
+2. F5: `python -m forge.f5 measure`, `plan`, `run` (FineWeb-Edu, sized from measured throughput at 20 tokens per parameter, at most 15 GPU hours). Then HellaSwag, F6 and the Forge export.
+3. Fix round 3's findings; round 4. The loop ends after two clean rounds in a row.
+4. README, LEARN, INTERVIEW and BRAG with the final numbers; the section 15 proof rows below; Phase 12.
+
+#### Earlier notes
+- The shortlist finished (table in decision 31). The 18 F3 ablation runs finished (`runs/f3-table.json`).
 - The evaluation queue (`runs/eval-queue.log`) finished at 09:00. Every step passed except the style proof, which stopped while loading the base model: transformers tried to fetch "hub kernels" (code from the Hugging Face Hub) for Qwen3.5's linear-attention layers, which the offline setting refused. Model loads now pass `use_kernels=False` and `scripts\env.ps1` sets `USE_HUB_KERNELS=NO`; `tests/test_source_rules.py` checks every model load for `local_files_only`, `use_kernels=False` and `use_safetensors`.
 - The second queue finished at 09:33. The style proof passed with `use_kernels=False` (result in Phase 6 above). The retrieval evaluation confirmed the 0.97 threshold on the tuning split.
 - The third queue finished at 09:42 (Phase 5 exit tests; numbers in `docs/EVALUATION.md`):
@@ -74,8 +84,6 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
   - Decision 35 fixed it: long pastes are sent apart as data ("Pasted text" blocks in the composer), and `assistant/guard.py` refuses a tool call whose details come from data rather than the typed message. Rerun at 10:07: **0** planted calls ran or reached an approval card, 0 memories written, 0 remember calls from pasted text; the model still tried 3 calls, all refused by the app and reported. **Phase 5's exit targets are all met.**
   - Search with 50,000 passages: p50 1.02 s, p95 1.14 s.
   - GPU memory with chat, embedder and reranker together: 5,749 MiB of 6,141 at the peak (491 MiB before), over the 5.2 GB plan. Measured one by one (`runs/evals/vram.json`): chat 3,263 MiB, embedder and reranker 1,231 MiB each. Decision 36 embeds questions and memories on the CPU (0.28 s a question) and loads the GPU embedder only while indexing: retrieval mode is now 4,493 MiB. The answers test, rerun that way: citation precision 95.7%, "not in your files" 33 of 33, answer right 89.4%, p50 1.39 s, GPU peak 4,933 MiB (434 before).
-
-### Next
 - **Done:** the shortlist table is in `docs/DECISIONS.md` (decision 31): Qwen3.5 4B is the default, Qwen3.5 0.8B the small model; the four losers' files are deleted. The vision projector now loads only for a turn with an image (it had loaded with every chat model), as section 6C asks; a test checks it.
 - **Done:** runtime settings and speed through the app (decision 32): flash attention on, KV cache q8_0; through the app with the network guard on, first word 0.10 s warm at p50 (0.75 s p95, 3.11 s cold) and 53.1 tokens a second, inside section 10's targets.
 - **Done:** embeddings (decision 33): Qwen3-Embedding 0.6B stays, with the Qwen3 reranker; "not in your files" below a reranker score of 0.97. Hybrid search with the reranker finds the right passage in the top five for 91.7% of test questions. EmbeddingGemma's lead was within noise and its licence is custom, so its files are deleted. Vectors now record which model made them, in files and in memories: search compares only like with like, and a change of model re-embeds at the next scan.
@@ -84,7 +92,6 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 - When F3 finishes: ablation table, layout choice, then F4 scaling runs and fit, then F5.
 - **Done:** VRAM of each model and mode (decision 36), the answers test, the memory test and the hidden-instruction run (Phase 5 exit). **Done (Phase 9):** a long first sentence is spoken from its first clause; end of speech to first spoken word p50 3.42 → 2.75 s, p95 6.33 → 4.78 s (`runs/evals/speech/latency-qwen3.5-4b.json`; part of the gain is run-to-run noise, see decision 34).
 - In a gap with the GPU free and nothing else running: the full offline check (`scripts\check-offline.ps1`).
-
 - **First offline check** (`runs/offline-check/20261225-081241.json`, run while an evaluation held the GPU, so the app answered with Qwen3.5 0.8B on the CPU): 0 outside connections recorded, but the watcher stopped partway through, when Windows ran out of commit memory ("the paging file is too small"). So this run does not prove the whole session. Chat, "not in your files", speech in and out, and export passed. The image check could not pass on the CPU, which has no vision projector. The files and memory failures were mistakes in the check script, now fixed. The tool check failed because the 0.8B model answered without calling the calculator. The watcher now keeps going after such an error and counts it, and a run with any failed look fails. The full run waits for a gap with the GPU free (after F3), and runs alone, because running the app's CPU models beside an evaluation used too much memory.
 
 ### Blocked

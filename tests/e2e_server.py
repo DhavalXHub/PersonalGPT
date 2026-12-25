@@ -18,7 +18,7 @@ from pathlib import Path
 import uvicorn
 
 from assistant import netguard
-from assistant.app import Services, build_services, create_app
+from assistant.app import create_app
 from assistant.catalog import entry
 from assistant.config import ROOT, Settings
 from assistant.engines.base import Engine, Message, ToolCall, ToolSpec
@@ -31,6 +31,7 @@ from assistant.engines.mock import (
     OverlapReranker,
 )
 from assistant.models import ModelManager
+from assistant.services import Services, build_services
 from forge.gpulock import GpuLock
 
 

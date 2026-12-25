@@ -15,12 +15,12 @@ from typing import Any, cast
 import httpx
 import pytest
 
-from assistant.app import Services, build_services
 from assistant.chat import BUSY, TurnOptions
 from assistant.config import Settings
 from assistant.engines.base import Engine, Event, GenerationParams, Message, TextDelta, ToolSpec
 from assistant.engines.mock import MockEngine, MockReply
 from assistant.models import ModelManager
+from assistant.services import Services, build_services
 from forge.gpulock import GpuLock
 from tests.test_app import app_settings
 from tests.test_file_index import make_index

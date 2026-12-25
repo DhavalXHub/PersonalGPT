@@ -156,10 +156,10 @@ def build() -> list[dict[str, Any]]:
 
 
 async def run(model: str, limit: int | None) -> dict[str, Any]:
-    from assistant.app import build_services
     from assistant.chat import TurnOptions
     from assistant.config import Settings
     from assistant.models import ModelManager
+    from assistant.services import build_services
 
     cases = [json.loads(line) for line in CASES.read_text(encoding="utf-8").splitlines()][:limit]
     manager = ModelManager(Settings())

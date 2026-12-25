@@ -13,8 +13,9 @@ from typing import Any
 import uvicorn
 
 from assistant import logs, netguard
-from assistant.app import build_services, create_app
+from assistant.app import create_app
 from assistant.config import Settings
+from assistant.services import build_services
 
 HOST = "127.0.0.1"
 

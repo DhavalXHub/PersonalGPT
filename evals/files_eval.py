@@ -156,8 +156,8 @@ def summarise_retrieval(details: Sequence[dict[str, Any]]) -> dict[str, Any]:
 
 
 async def answers(model: str, split: str, limit: int | None, embed: str) -> dict[str, Any]:
-    from assistant.app import build_services
     from assistant.chat import TurnOptions
+    from assistant.services import build_services
 
     work = OUT / "answer-run"
     shutil.rmtree(work, ignore_errors=True)

@@ -216,3 +216,7 @@ Honest record of what went wrong, newest last.
    behind these runs started before that change, so their status files have no reason. The first
    three were seen as C: drops while they happened. The fourth is put down to the same cause
    because its timing matches, not because a reason was recorded.
+   It happened again after the queue was resumed at 12:11. rmsnorm-s1337 stopped at 1,601 steps
+   ("C: lost 3.1 GB while this job ran") and rmsnorm-s1339 at 1,404 ("C: lost 7.7 GB"), while a
+   clean-clone setup and the full test suite ran beside them. This time the reason was recorded.
+   From then on, heavy CPU work waited for gaps between training runs.

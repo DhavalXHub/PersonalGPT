@@ -95,8 +95,8 @@ def summarise(model: str, split: str, details: list[dict[str, Any]]) -> dict[str
 
 
 async def run(model: str, split: str, limit: int | None, embed: str) -> dict[str, Any]:
-    from assistant.app import build_services
     from assistant.chat import TurnOptions
+    from assistant.services import build_services
 
     work = OUT / "work"
     shutil.rmtree(work, ignore_errors=True)

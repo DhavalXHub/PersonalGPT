@@ -9,9 +9,10 @@ import pytest
 import torch
 from fastapi.testclient import TestClient
 
-from assistant.app import build_services, create_app
+from assistant.app import create_app
 from assistant.config import Settings
 from assistant.models import ModelManager
+from assistant.services import build_services
 from assistant.studio import Studio, thin
 from forge.gpulock import GpuLock
 from forge.model import GPT, ModelConfig

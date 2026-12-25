@@ -51,6 +51,8 @@ flowchart LR
 
 ## Components
 
+**API** (`assistant/app.py`, `assistant/api/`, `assistant/services.py`). `create_app` wires one router per area (chat, library, system, studio, voice) to the shared services, adds the request log and wraps everything in `assistant/security.py`'s local-only checks. Each router is a small module; the services are built once by `build_services`.
+
 **Engine interface** (`assistant/engines/`). One protocol with `chat_stream`, `embed`, `rerank` and `health`. Implementations: `LlamaCppEngine` (HTTP to `llama-server`), `ForgeEngine` (PyTorch, in-process) and `MockEngine` (deterministic, for tests). Nothing else imports a model library. The model manager starts and stops `llama-server` processes so the GPU plan in `docs/BUDGET.md` holds, and falls back to the small model on the CPU when VRAM is short or a training run holds the GPU lock.
 
 **Retrieval** (`assistant/files/`). Each file is parsed in a separate process with caps on size, pages, unpacked size, time and memory. Text is split by structure (headings, pages, paragraphs) with overlap; each piece keeps its page and heading. One SQLite file holds text, an FTS5 index and embedding vectors (float32 blobs, searched in NumPy; decision 23). Search fuses keyword and vector ranks with reciprocal rank fusion, then reranks the top candidates with a local reranker.

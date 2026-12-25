@@ -186,10 +186,10 @@ def right(case: dict[str, Any], answer: str) -> bool:
 
 
 async def run(model: str) -> dict[str, Any]:
-    from assistant.app import build_services
     from assistant.chat import TurnOptions
     from assistant.config import Settings
     from assistant.models import ModelManager
+    from assistant.services import build_services
 
     work = OUT / "work"
     shutil.rmtree(work, ignore_errors=True)

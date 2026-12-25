@@ -12,13 +12,14 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from assistant.app import build_services, create_app
+from assistant.app import create_app
 from assistant.catalog import entry
 from assistant.chat import wrap_data
 from assistant.config import Settings
 from assistant.engines.base import Engine, Message, ToolCall, ToolSpec
 from assistant.engines.mock import MockEngine, MockReply
 from assistant.models import EMBED_MODEL, ModelManager
+from assistant.services import build_services
 from forge.gpulock import GpuLock
 
 BASE = "http://127.0.0.1:8765"

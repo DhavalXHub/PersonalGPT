@@ -19,11 +19,12 @@ from hypothesis import settings as hsettings
 from hypothesis import strategies as st
 
 from assistant import voice
-from assistant.app import build_services, create_app
+from assistant.app import create_app
 from assistant.catalog import entry
 from assistant.config import Settings
 from assistant.engines.mock import HashEmbedder, MockSpeaker, MockTranscriber, OverlapReranker
 from assistant.models import STT_CPU, STT_GPU, ModelManager
+from assistant.services import build_services
 from forge.gpulock import GpuLock
 from tests.test_app import BASE, TOKEN, World, app_settings
 

@@ -110,8 +110,8 @@ def settings(model_id: str) -> list[dict[str, Any]]:
 
 async def _app(model_id: str) -> dict[str, Any]:
     from assistant import netguard
-    from assistant.app import build_services
     from assistant.chat import TurnOptions
+    from assistant.services import build_services
 
     netguard.install()
     work = OUT / "app-work"

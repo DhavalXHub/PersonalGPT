@@ -301,10 +301,10 @@ async def latency(model: str | None) -> dict[str, Any]:
     """The app's own speech path: transcribe, stream the answer, speak its first sentence group."""
     import shutil
 
-    from assistant.app import build_services
     from assistant.chat import TurnOptions
     from assistant.config import Settings
     from assistant.models import ModelManager
+    from assistant.services import build_services
 
     clips = [c for c in load_clips() if c["kind"] == "synthetic"]
     manager = ModelManager(Settings())

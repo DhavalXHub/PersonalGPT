@@ -61,6 +61,7 @@ class ForgeEngine:
             kind="forge",
             context_tokens=self._context,
             device="gpu" if self.device == "cuda" else "cpu",
+            rolling_context=True,  # forge.generate slides its window when the context is full
             notes=notes,
         )
 

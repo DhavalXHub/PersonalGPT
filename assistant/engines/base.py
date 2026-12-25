@@ -84,6 +84,9 @@ class EngineInfo:
     supports_tools: bool = False
     supports_thinking: bool = False
     supports_vision: bool = False
+    # Keeps only the most recent tokens of a long prompt by itself (Forge), so the app neither
+    # summarises the conversation nor refuses a message for it.
+    rolling_context: bool = False
     notes: tuple[str, ...] = field(default_factory=tuple)
 
 

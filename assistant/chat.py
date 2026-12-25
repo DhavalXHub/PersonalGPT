@@ -416,6 +416,8 @@ class ChatService:
 
     async def _fit_context(self, cid: str, engine: Engine, ctx: TurnContext) -> AsyncIterator[dict[str, Any]]:
         """Summarise the oldest turns until the prompt fits, and tell the browser it happened."""
+        if engine.info.rolling_context:
+            return
         budget = engine.info.context_tokens - ctx.options.max_tokens - 256
         while True:
             history = self._history(cid, ctx)

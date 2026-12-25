@@ -174,6 +174,7 @@ def test_forge_engine_streams_from_a_trained_run(
     engine = ForgeEngine(run)
     engine.load()
     assert engine.info.kind == "forge" and engine.info.notes  # a base model says it only continues text
+    assert engine.info.rolling_context  # so the app never refuses a message for its small context
     params = GenerationParams(max_tokens=8, temperature=0.8, seed=3)
     events = asyncio.run(collect(engine.chat([Message("user", "Mira")], params)))
     done = events[-1]

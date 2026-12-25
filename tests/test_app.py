@@ -34,6 +34,7 @@ class World:
         self.engines: dict[tuple[str, str], MockEngine] = {}
         self.context_tokens = 4096
         self.vision = False
+        self.rolling_context = False
         self.manager: Any = None
 
     async def factory(self, model_id: str, device: str) -> Engine:
@@ -47,7 +48,9 @@ class World:
                 return MockReply("Earlier they talked about beans.")
             return MockReply(f"You said: {last.rsplit(chr(10), 1)[-1]}")
 
-        engine = MockEngine(run, context_tokens=self.context_tokens, vision=self.vision)
+        engine = MockEngine(
+            run, context_tokens=self.context_tokens, vision=self.vision, rolling_context=self.rolling_context
+        )
         self.engines[(model_id, device)] = engine
         return engine
 
@@ -263,6 +266,22 @@ def test_a_message_too_long_for_the_context_says_so(client: TestClient, world: W
     )
     errors = [e for e in evs if e["type"] == "error"]
     assert errors and "add the text as a file" in errors[0]["message"]
+
+
+def test_a_model_that_keeps_its_own_window_answers_despite_a_small_context(
+    client: TestClient, world: World
+) -> None:
+    """Forge models have 512 tokens and slide their own window. The context check once refused every
+    message to them (512 minus 1,024 answer tokens minus 256 is below zero), so they never answered."""
+    world.context_tokens, world.rolling_context = 512, True
+    cid = new_conversation(client)
+    evs = events(
+        client.post(
+            f"/api/conversations/{cid}/messages", json={"text": "Once upon a time", "max_tokens": 1024}
+        )
+    )
+    assert not [e for e in evs if e["type"] == "error"]
+    assert "".join(e["text"] for e in evs if e["type"] == "text") == "You said: Once upon a time"
 
 
 # -- tools and approvals ---------------------------------------------------------------------------

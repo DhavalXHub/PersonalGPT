@@ -46,6 +46,7 @@ class MockEngine:
     calls: list[list[Message]] = field(default_factory=list[list[Message]])
     closed: bool = False
     vision: bool = False
+    rolling_context: bool = False
 
     @property
     def info(self) -> EngineInfo:
@@ -58,6 +59,7 @@ class MockEngine:
             supports_tools=True,
             supports_thinking=True,
             supports_vision=self.vision,
+            rolling_context=self.rolling_context,
         )
 
     async def chat(

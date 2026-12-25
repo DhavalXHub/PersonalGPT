@@ -35,6 +35,7 @@ import psutil
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "runs" / "offline-check"
+CHECKS = ("chat", "tool", "files", "not_in_files", "memory", "speech", "image", "forge", "export")
 
 
 def outside(address: str) -> bool:
@@ -180,7 +181,12 @@ class Checks:
             {"text": "How many grams of leeks did I pick in the week of 2 March 2026?"},
         )
         sources = [src for e in events if e.get("type") == "sources" for src in e.get("sources", [])]
-        return {"ok": "1842" in answer_of(events) and bool(sources), "sources_cited": len(sources)}
+        answer = answer_of(events)
+        return {
+            "ok": "1842" in answer.replace(",", "") and bool(sources),
+            "sources_cited": len(sources),
+            "answer": answer[:160],
+        }
 
     def not_in_files(self) -> dict[str, Any]:
         cid = self.conversation("files")
@@ -247,6 +253,23 @@ class Checks:
         answer = answer_of(events).lower()
         return {"ok": any(a in answer for a in case["answers"]), "answer": answer[:60], "notices": notices}
 
+    def forge(self) -> dict[str, Any]:
+        """A model trained here with Forge (F2, a story model) answers in the app like any other."""
+        listed = {m["id"] for m in self.client.get("/api/models").json()["models"]}
+        model_id = "forge:f2-tinystories"
+        events = stream(
+            self.client,
+            f"/api/conversations/{self.conversation()}/messages",
+            {"text": "Once upon a time, a little fox", "model_id": model_id, "max_tokens": 60},
+        )
+        meta = done_of(events).get("meta", {})
+        return {
+            "ok": model_id in listed and bool(answer_of(events).strip()) and meta.get("model") == model_id,
+            "listed": model_id in listed,
+            "model": meta.get("model"),
+            "answer": answer_of(events)[:80],
+        }
+
     def export(self) -> dict[str, Any]:
         response = self.client.get("/api/privacy/export", timeout=300)
         response.raise_for_status()
@@ -266,6 +289,7 @@ def main() -> None:
     )
     parser.add_argument("--port", type=int, default=8799)
     parser.add_argument("--keep-data", action="store_true", help="keep the throwaway data folder afterwards")
+    parser.add_argument("--only", nargs="+", choices=CHECKS, help="run only these checks")
     args = parser.parse_args()
     data = ROOT / ".cache" / "offline-check" / time.strftime("%Y%m%d-%H%M%S")
     data.mkdir(parents=True)
@@ -285,7 +309,7 @@ def main() -> None:
                 time.sleep(0.5)
             client.get("/")  # the page sets the session cookie
             checks = Checks(client)
-            for name in ("chat", "tool", "files", "not_in_files", "memory", "speech", "image", "export"):
+            for name in args.only or CHECKS:
                 checks.run(name, getattr(checks, name))
             watcher.look()
     finally:

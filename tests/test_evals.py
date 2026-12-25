@@ -143,11 +143,12 @@ def test_search_scale_builds_a_searchable_index(tmp_path: Path) -> None:
     import asyncio
 
     from assistant.db import Database
+    from assistant.engines.base import embedder_id
     from assistant.engines.mock import HashEmbedder, OverlapReranker
     from assistant.files.index import FileIndex
     from evals.search_scale import PER_FILE, build
 
-    build(tmp_path / "s.db", 3 * PER_FILE, HashEmbedder.dimensions)
+    build(tmp_path / "s.db", 3 * PER_FILE, HashEmbedder.dimensions, embedder_id(HashEmbedder()))
 
     async def search() -> int:
         emb, rr = HashEmbedder(), OverlapReranker()
@@ -160,6 +161,8 @@ def test_search_scale_builds_a_searchable_index(tmp_path: Path) -> None:
 
         index = FileIndex(Database(tmp_path / "s.db"), tmp_path, e, r)
         assert index.db.one("SELECT COUNT(*) AS n FROM chunks") == {"n": 3 * PER_FILE}
+        # The vector step must search the built vectors: they are stored under the embedder's name.
+        assert (await index.search("garden plot beans", mode="vector")).hits
         return len((await index.search("garden plot beans")).hits)
 
     assert asyncio.run(search()) > 0

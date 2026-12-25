@@ -240,3 +240,17 @@ new to the set. Hallmark's audit list was applied by hand alongside (decision 1)
 - Still open: the conversation list can hold many items with the same title (seen with test data);
   titles come from the first question, and renaming is in the item's menu.
 
+
+### Round 5 (Phase 10, round 6)
+
+Eleven screens, the nine above plus Evaluation and Privacy, at the same four widths in both themes:
+88 screenshots, taken again after the fixes. The critiques of Phase 10's rounds 2 to 5 are rows in
+`docs/AUDIT.md`; this one is too (6.9, 6.10, 6.16).
+
+- Found: each Evaluation section without results said it had not run twice, once as a date line and
+  once with its command; the command toggles showed no sign that they open; Privacy's Resources
+  heading was smaller than the page's other section headings. Fixed (AUDIT 6.10).
+- Found: the Privacy page made the whole window scroll as well as its own area. Fixed, with a browser
+  test over every screen (AUDIT 6.9).
+- Hallmark and section 11: no banned pattern; status in words ("Connection guard on", "Not run yet",
+  "online only (not downloaded, and not read)"); the two new rail entries fit at 768 px.

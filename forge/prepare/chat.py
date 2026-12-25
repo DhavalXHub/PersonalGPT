@@ -1,6 +1,6 @@
 """F6 data: smol-smoltalk conversations in Forge's chat format, with a mask for the assistant's words.
 
-    python -m forge.prepare.chat --tokenizer data/tokenizers/f5.json --max-train-tokens 300000000
+    python -m forge.prepare.chat --tokenizer datasets/tokens/fineweb-edu/tokenizer.json [--max-train-tokens N]
 
 Writes `datasets/tokens/f6/{train,val}.bin` (token ids, uint16) and `{train,val}.mask.bin` (uint8,
 1 where the token is a target), each conversation followed by <|endoftext|>. A conversation goes to

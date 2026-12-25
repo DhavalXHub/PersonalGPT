@@ -87,3 +87,14 @@ def test_a_page_without_markers_is_refused(tmp_path: Path, empty_runs: Path) -> 
     p.write_text("# Evaluation\n")
     with pytest.raises(SystemExit):
         report.write(p)
+
+
+def test_the_f6_judge_result_shows_its_counts_and_says_a_model_judged(empty_runs: Path) -> None:
+    assert report.f6_judged().endswith(f"Not run yet. Command: `{report.F6_JUDGE}`.")
+    (empty_runs / "f6-chat").mkdir()
+    result = {"questions": 100, "judge": "qwen3.5-4b", "f6_wins": 41, "f5_wins": 7, "ties": 52}
+    (empty_runs / "f6-chat" / "judge.json").write_text(json.dumps(result | {"unclear_verdicts": 3}))
+    line = report.f6_judged()
+    assert "on 100 held-out questions judged by qwen3.5-4b" in line
+    assert "F6 won 41, F5 won 7, 52 ties or split verdicts (3 replies unclear)" in line
+    assert "not checked by a person" in line and "`runs/f6-chat/judge.json`" in line

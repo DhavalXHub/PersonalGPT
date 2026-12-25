@@ -84,13 +84,15 @@ if (Test-Path 'runs\style\invented\result.json') {
     Write-Host '== style: no saved run; train it with scripts\style-tune.ps1 -Samples datasets\style\invented -Out runs\style\invented' -ForegroundColor Yellow
 }
 
-# Forge: the run table, the ablation table, the scaling fit, and HellaSwag on the F5 base model.
+# Forge: the run table, the ablation table, the scaling fit, HellaSwag on the F5 base model, and the
+# local judge's comparison of the F6 chat model with it.
 Step 'forge-report' @('-m', 'forge.report', 'runs')
 Step 'forge-ablations' @('-m', 'forge.ablations', 'table')
 if (Test-Path 'runs\f4-*\summary.json') { Step 'forge-scaling' @('-m', 'forge.scaling', 'fit') }
 if (Test-Path 'runs\f5-fineweb-edu\ckpt\best.pt') {
     Step 'forge-hellaswag' (@('-m', 'forge.hellaswag', '--run', 'runs\f5-fineweb-edu', '--best') + $lim)
 }
+if (Test-Path 'runs\f6-chat\ckpt\best.pt') { GpuStep 'f6-judge' @('evals.f6_judge', '--n', '100') }
 
 & $py -m evals.report
 if ($failed.Count -gt 0) {

@@ -21,6 +21,7 @@ PAGE = ROOT / "docs" / "EVALUATION.md"
 START, END = "<!-- RESULTS:START (written by python -m evals.report) -->", "<!-- RESULTS:END -->"
 
 DEFAULT_MODEL = "qwen3.5-4b"
+F6_JUDGE = "python -m evals.gpu_job f6-judge -- evals.f6_judge --n 100"
 EMBEDDER = "qwen3-embedding-0.6b"
 
 
@@ -313,8 +314,22 @@ def forge() -> str:
             f"A = {f['A']:,.1f}, alpha = {f['alpha']:.3f}, largest residual {f['max_abs_residual']:.4f}. "
             + source(RUNS / "f4-fit.json"),
         ]
+    parts += ["", f6_judged()]
     parts += ["", "Every Forge run, its samples and HellaSwag: `docs/FORGE.md` (`python -m forge.report`)."]
     return "\n".join(parts)
+
+
+def f6_judged() -> str:
+    path = RUNS / "f6-chat" / "judge.json"
+    j = load(path)
+    if j is None:
+        return "Chat model (F6) against its base (F5): " + missing(F6_JUDGE)
+    return (
+        f"Chat model (F6) against its base (F5), on {j['questions']} held-out questions judged by "
+        f"{j['judge']} in both orders: F6 won {j['f6_wins']}, F5 won {j['f5_wins']}, {j['ties']} ties or "
+        f"split verdicts ({j['unclear_verdicts']} replies unclear). The judge is a model, and its verdicts "
+        f"are not checked by a person; each is saved with its prompt. " + source(path)
+    )
 
 
 def gpu_memory() -> str:
@@ -426,8 +441,8 @@ SECTIONS: list[Section] = [
     Section(
         "Forge",
         forge,
-        ("python -m forge.ablations table", "python -m forge.scaling fit"),
-        ("f3-table.json", "f4-fit.json"),
+        ("python -m forge.ablations table", "python -m forge.scaling fit", F6_JUDGE),
+        ("f3-table.json", "f4-fit.json", "f6-chat/judge.json"),
     ),
     Section(
         "GPU memory by mode",

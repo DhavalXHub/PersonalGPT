@@ -107,6 +107,22 @@ opens the full file at the passage, and the visible model and device line under 
 Neutrals are tinted towards the accent's hue so the page reads as paper, not grey. Status always
 pairs an icon and a word with any colour.
 
+### Charts (Forge studio)
+
+- One measure per chart and one y-axis; two measures are two charts. Lines 2 px, a recessive grid,
+  tick labels in `muted`, values and labels always in text colours, never the series colour.
+- Series colours are four categorical slots used in fixed order (`--series-1` to `--series-4`): blue,
+  orange, aqua, yellow, with dark-theme steps of the same hues. A run keeps its slot while other
+  runs are added to or removed from a comparison. Checked with the dataviz palette validator against
+  this app's own surfaces: light on `paper` (#fbfaf7) passes lightness, chroma, colour-blind
+  separation (worst adjacent ΔE 11.8) and normal-vision separation (23.8), and warns that orange,
+  aqua and yellow are under 3:1 against the page, so every chart has visible axis labels, a legend
+  and end labels when it shows several runs, and a table view. Dark on `paper` (#151411) passes all
+  checks, contrast included.
+- Hover, or focus and the arrow keys, shows a crosshair and every run's value at that step.
+- The attention and logit-lens grids use one hue (series 1) mixed into the surface in OKLab, so a
+  darker cell means more weight. OKLCH mixing was tried first and drifted through green.
+
 ### Space, shape, motion
 
 - 4 px base: 4, 8, 12, 16, 24, 32, 48, 64. Groups tight, separation generous; more space above a

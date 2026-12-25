@@ -35,6 +35,7 @@ from assistant.logs import RequestLog
 from assistant.memory import MemoryExtension, MemoryStore
 from assistant.models import STT_CPU, ModelManager, ModelUnavailableError
 from assistant.security import LocalOnly
+from assistant.studio import Studio, StudioError
 from assistant.tools import ToolBox
 from assistant.uploads import UploadError, Uploads
 
@@ -134,6 +135,18 @@ async def scan_all(s: Services) -> None:
 
 
 # -- request bodies --------------------------------------------------------------------------------
+class ControlBody(BaseModel):
+    action: str = Field(pattern="^(pause|resume|stop)$")
+
+
+class StartBody(BaseModel):
+    config: str = Field(max_length=300)
+
+
+class InspectBody(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+
+
 class DeleteAllBody(BaseModel):
     confirm: str = Field(max_length=40)
 
@@ -528,6 +541,44 @@ def create_app(services: Services, token: str | None = None) -> Any:
     async def get_style() -> dict[str, Any]:
         return style_view(s)
 
+    # -- Forge studio ---------------------------------------------------------------------------------
+    studio = Studio(s.settings.root, s.settings.runs, s.models.lock)
+
+    def studio_call(fn: Callable[[], Any]) -> Any:
+        try:
+            return fn()
+        except KeyError:
+            raise HTTPException(404, "No such run.") from None
+        except StudioError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.get("/api/forge/runs")
+    async def forge_runs() -> list[dict[str, Any]]:
+        return await asyncio.to_thread(studio.all_runs)
+
+    @app.get("/api/forge/runs/{run_id}")
+    async def forge_run(run_id: str) -> dict[str, Any]:
+        return await asyncio.to_thread(studio_call, lambda: studio.detail(run_id))
+
+    @app.post("/api/forge/runs/{run_id}/control")
+    async def forge_control(run_id: str, body: ControlBody) -> dict[str, Any]:
+        return studio_call(lambda: studio.control(run_id, body.action))
+
+    @app.get("/api/forge/configs")
+    async def forge_configs() -> list[dict[str, Any]]:
+        return await asyncio.to_thread(studio.config_files)
+
+    @app.post("/api/forge/start")
+    async def forge_start(body: StartBody) -> dict[str, Any]:
+        return studio_call(lambda: studio.start(body.config))
+
+    @app.post("/api/forge/runs/{run_id}/inspect")
+    async def forge_inspect(run_id: str, body: InspectBody) -> dict[str, Any]:
+        try:
+            return await asyncio.to_thread(studio_call, lambda: studio.inspect(run_id, body.text))
+        except ValueError as exc:  # empty after tokenising
+            raise HTTPException(400, str(exc)) from None
+
     # -- your data: export, restore, delete everything (section 6H) ------------------------------------
     from starlette.background import BackgroundTask
 
@@ -554,7 +605,7 @@ def create_app(services: Services, token: str | None = None) -> Any:
                 result = await asyncio.to_thread(backup.restore_zip, s.db, s.settings.personal, archive)
             except backup.BackupError as exc:
                 raise HTTPException(400, str(exc)) from exc
-        s.files.forget_vectors()
+        s.files.forget_cached_vectors()
         return result
 
     @app.post("/api/privacy/delete-all")
@@ -562,7 +613,7 @@ def create_app(services: Services, token: str | None = None) -> Any:
         if body.confirm != "delete everything":
             raise HTTPException(400, 'Type "delete everything" to confirm.')
         deleted = await asyncio.to_thread(backup.delete_everything, s.db, s.settings.personal)
-        s.files.forget_vectors()
+        s.files.forget_cached_vectors()
         return {"deleted": deleted}
 
     # -- uploads -----------------------------------------------------------------------------------

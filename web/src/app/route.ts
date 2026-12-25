@@ -4,11 +4,12 @@ export type Route =
   | { screen: "ask"; conversationId: string | null }
   | { screen: "files" }
   | { screen: "memory" }
+  | { screen: "forge" }
   | { screen: "settings" };
 
 export function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("/");
-  if (parts[0] === "settings" || parts[0] === "files" || parts[0] === "memory") return { screen: parts[0] };
+  if (parts[0] === "settings" || parts[0] === "files" || parts[0] === "memory" || parts[0] === "forge") return { screen: parts[0] };
   return { screen: "ask", conversationId: parts[0] === "ask" && parts[1] ? parts[1] : null };
 }
 

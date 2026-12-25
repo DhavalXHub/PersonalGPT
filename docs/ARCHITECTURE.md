@@ -65,6 +65,8 @@ flowchart LR
 
 **Forge** (`forge/`). Byte-level BPE tokenizer; a Llama-layout decoder (RoPE, RMSNorm, SwiGLU, grouped-query attention, optional QK-norm, tied embeddings, KV cache, `scaled_dot_product_attention`); a training loop with bf16 autocast, AdamW, warmup and cosine decay, clipping, accumulation, memory-mapped tokens, exact resume and the training guard; sampling with temperature, top-k, top-p, repetition penalty, stop sequences and streaming; export to Hugging Face Llama format and to GGUF.
 
+**Forge studio** (`assistant/studio.py`, `web/src/features/forge/`). Reads what `forge.train` writes in each run folder (`status.json`, `train.jsonl`, `metrics.jsonl`, `samples.jsonl`), thins long curves to 400 points, writes `control.json` to pause, resume or stop a run, and starts `python -m forge.train` as its own process for a config under `forge/configs` (it then waits for the GPU lock like any other job). Run ids must match a strict pattern and config paths must resolve inside `forge/configs`. `forge/inspect_model.py` recomputes each layer's attention weights and a logit lens from saved weights on the CPU, at most 64 tokens. Routes: `GET /api/forge/runs`, `GET /api/forge/runs/{id}`, `POST /api/forge/runs/{id}/control`, `GET /api/forge/configs`, `POST /api/forge/start`, `POST /api/forge/runs/{id}/inspect`.
+
 **Safety rails shared by every job.** `forge/gpulock.py` (one GPU job at a time, with pause requests), `forge/guard.py` (AC power, GPU temperature, free disk), `assistant/netguard.py` (refuses any socket that is not to the loopback address).
 
 ## Versions

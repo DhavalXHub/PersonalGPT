@@ -151,6 +151,86 @@ def seed(services: Services) -> None:
     conv.update(pinned["id"], pinned=1)
 
 
+FORGE_TEXT = (
+    "Mira kept a small garden behind the library. Every spring she planted beans, basil and sunflowers. "
+    "The sunflowers grew taller than the fence, and the bees came from two streets away. "
+) * 4
+
+
+def seed_forge(settings: Settings) -> None:
+    """Two invented training runs with made-up curves (labelled as such) and a tiny untrained model, so the
+    studio has something to draw. No GPU, no real training."""
+    import math
+
+    import torch
+
+    from forge.model import GPT, ModelConfig
+    from forge.tokenizer import Tokenizer, count_chunks
+
+    tok = Tokenizer.train(count_chunks([FORGE_TEXT]), vocab_size=300)
+    cfg = ModelConfig(
+        vocab_size=tok.vocab_size, block_size=64, n_layer=2, n_head=4, n_kv_head=2, d_model=32, ffn_hidden=64
+    )
+    configs = settings.root / "forge" / "configs" / "demo"
+    configs.mkdir(parents=True)
+    for n, (run_id, scale, state) in enumerate((("demo-small", 1.0, "done"), ("demo-wide", 0.85, "paused"))):
+        run = settings.runs / run_id
+        (run / "ckpt").mkdir(parents=True)
+        tok.save(run / "tokenizer.json")
+        config = {
+            "run_id": run_id,
+            "stage": "DEMO",
+            "tokenizer": str(run / "tokenizer.json"),
+            "model": cfg.to_dict(),
+            "max_steps": 1200,
+            "batch_size": 8,
+            "lr": 1e-3,
+            "seed": n,
+            "notes": "Invented curves for browser tests, not a real run.",
+        }
+        (run / "config.json").write_text(json.dumps(config))
+        (configs / f"{run_id}.json").write_text(json.dumps(config))
+        torch.manual_seed(n)
+        torch.save({"model": GPT(cfg).state_dict(), "config": config}, run / "ckpt" / "best.pt")
+        last = 1200 if state == "done" else 800
+        loss = 0.0
+        with (run / "train.jsonl").open("w") as fh:
+            for step in range(10, last + 1, 10):
+                loss = scale * (4.5 * math.exp(-step / 300) + 1.6) + 0.05 * math.sin(step / 7)
+                fh.write(
+                    json.dumps(
+                        {
+                            "step": step,
+                            "loss": loss,
+                            "tokens_per_s": 48000 + 900 * math.sin(step / 50),
+                            "gpu_temp_c": 68 + int(4 * math.sin(step / 200)),
+                        }
+                    )
+                    + "\n"
+                )
+        with (run / "metrics.jsonl").open("w") as fh:
+            for step in range(100, last + 1, 100):
+                fh.write(
+                    json.dumps({"step": step, "val_bpb": scale * (2.2 * math.exp(-step / 350) + 0.9)}) + "\n"
+                )
+        (run / "samples.jsonl").write_text(
+            json.dumps({"step": last, "prompt": "Mira", "text": "Mira planted beans"}) + "\n"
+        )
+        status = {
+            "run_id": run_id,
+            "stage": "DEMO",
+            "state": state,
+            "step": last,
+            "max_steps": 1200,
+            "loss": loss,
+            "tokens_per_s": 48000.0,
+            "eta_s": 0.0,
+            "gpu_temp_c": 68,
+            "updated": 0.0,
+        }
+        (run / "status.json").write_text(json.dumps(status))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8799)
@@ -176,6 +256,7 @@ def main() -> None:
         )
         services = build_services(settings, models=manager)
         seed(services)
+        seed_forge(settings)
         app = create_app(services)
         logging.getLogger("uvicorn.access").disabled = True
         uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False, log_level="warning")

@@ -1,10 +1,11 @@
-import { Bookmark, FolderOpen, Keyboard, MessageSquare, Settings } from "lucide-react";
+import { Bookmark, FlaskConical, FolderOpen, Keyboard, MessageSquare, Settings } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getJson, sendJson } from "../api/client";
 import type { Settings as SavedSettings } from "../api/types";
 import { AskScreen } from "../features/ask/AskScreen";
 import { FilesScreen } from "../features/files/FilesScreen";
+import { ForgeScreen } from "../features/forge/ForgeScreen";
 import { MemoryScreen } from "../features/memory/MemoryScreen";
 import { CommandPalette } from "../features/palette/CommandPalette";
 import { ShortcutsDialog } from "../features/palette/ShortcutsDialog";
@@ -22,10 +23,11 @@ const NAV: { screen: Route["screen"]; label: string; icon: LucideIcon }[] = [
   { screen: "ask", label: "Ask", icon: MessageSquare },
   { screen: "files", label: "Files", icon: FolderOpen },
   { screen: "memory", label: "Memory", icon: Bookmark },
+  { screen: "forge", label: "Forge", icon: FlaskConical },
   { screen: "settings", label: "Settings", icon: Settings },
 ];
 
-const TITLES: Record<Route["screen"], string> = { ask: "Ask", files: "My files", memory: "Memory", settings: "Settings" };
+const TITLES: Record<Route["screen"], string> = { ask: "Ask", files: "My files", memory: "Memory", forge: "Forge studio", settings: "Settings" };
 
 export function App() {
   const route = useRoute();
@@ -62,6 +64,7 @@ export function App() {
       { id: "ask", label: "Go to Ask", run: () => { navigate({ screen: "ask", conversationId: null }); } },
       { id: "files", label: "Go to My files", run: () => { navigate({ screen: "files" }); } },
       { id: "memory", label: "Go to Memory", run: () => { navigate({ screen: "memory" }); } },
+      { id: "forge", label: "Go to Forge studio", run: () => { navigate({ screen: "forge" }); } },
       { id: "settings", label: "Go to Settings", run: () => { navigate({ screen: "settings" }); } },
       { id: "light", label: "Use the light theme", run: () => { chooseTheme("light"); } },
       { id: "dark", label: "Use the dark theme", run: () => { chooseTheme("dark"); } },
@@ -112,6 +115,7 @@ export function App() {
         {route.screen === "ask" && <AskScreen key="ask" conversationId={route.conversationId} thinkingDefault={thinking} />}
         {route.screen === "files" && <FilesScreen />}
         {route.screen === "memory" && <MemoryScreen />}
+        {route.screen === "forge" && <ForgeScreen />}
         {route.screen === "settings" && <SettingsScreen theme={theme} onTheme={chooseTheme} />}
       </main>
       <CommandPalette

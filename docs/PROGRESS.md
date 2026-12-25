@@ -80,7 +80,8 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 - Nothing.
 
 ### Needs you
-- **C: dropped to 17.0 GB free earlier tonight, below the 20 GB floor; at 08:20 it was back to 28.8 GB.** This project writes its caches and temporary files to `D:\PersonalGpt\.cache`, and I did not look elsewhere on C: (the rules forbid reading your files outside this folder). If it drops again, Settings → System → Storage shows what grew. The training guard stops GPU jobs below 12 GB.
+- **C: dropped to 17.0 GB free earlier tonight, below the 20 GB floor; at 08:20 it was back to 28.8 GB, and at 10:36 it was at 19.3 GB.** The paging file `C:\pagefile.sys` has grown to 14.5 GB allocated (Windows sizes it, and this project's memory use made it grow); a restart shrinks it. I changed no system setting.
+- *Earlier note:* This project writes its caches and temporary files to `D:\PersonalGpt\.cache`, and I did not look elsewhere on C: (the rules forbid reading your files outside this folder). If it drops again, Settings → System → Storage shows what grew. The training guard stops GPU jobs below 12 GB.
 - Run `scripts\check-offline.ps1` once with Wi-Fi off (written in Phase 9).
 - Run the OWASP ZAP baseline against the app, which I could not do: ZAP needs Java, and both install only with admin rights. With the app running (`scripts\start.ps1`), install ZAP from zaproxy.org, then run `zap-baseline` against `http://127.0.0.1:8765` only, or ZAP's desktop app → Automated Scan → that URL. Fix or report what it finds (section 13).
 - Check the `ai_drafted` evaluation labels.
@@ -92,12 +93,13 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 
 ### Known problems
 - The model itself still tries calls that hidden text asks for (3 in 29 cases); the app refuses them (decision 35). A paste under 100 characters counts as typed text, so the guard cannot tell a short pasted instruction from the person's own.
+- F3 runs `f3-rope-s1337`, `f3-rmsnorm-s1337` and `f3-rmsnorm-s1339` stopped partway through (09:52, 10:16, 10:34): the training guard stops a run when C: loses more than 3 GB while it runs. Windows' paging file on C: had grown to 14.5 GB allocated (5.1 GB peak use) under the memory of training, evaluations and tests running together. The runs resume from their checkpoints after the queue; a stopped run now records the guard's reason in `status.json`.
 - Indexing files while the chat model is loaded reaches 5,212 MiB of GPU memory for as long as the scan runs, at the edge of the 5.2 GB plan (retrieval itself is 4,493 MiB since decision 36).
 - C: fell below the 20 GB floor during the night (17.0 GB free at 06:10); 26.8 GB free at 08:55 (see Needs you, decision 21).
 - Full-history privacy scan fails on commit `2b4d78f` (see Needs you).
 - Hindi and Gujarati speech output is not offered (decision 4), and neither is Hindi or Gujarati speech input: Whisper's word error rates on recorded clips were 30.9% and 66.5%, above the 25% rule (decision 34).
 - No shell or code-execution tool (decision 9).
-- Only 70.5% of answers drawn from your files carry a citation (citation precision is 95.7%). An answer without a citation shows no sources, so you cannot check it against your files.
+- Only 70.5% of answers drawn from your files carry a citation (citation precision is 95.7%). An answer without a citation now lists the passages it was written from, so it can still be checked (`web/e2e/app.spec.ts`).
 - The OWASP ZAP baseline has not run (see Needs you). Every other check in section 13 has run: see `docs/SECURITY_REVIEW.md`.
 
 ## Definition of done (section 15)

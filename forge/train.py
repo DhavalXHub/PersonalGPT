@@ -316,7 +316,7 @@ def train(
     window_start, window_tokens = time.perf_counter(), 0
     run.model.train()
     run.status("running")
-    outcome = "done"
+    outcome, stop_reason = "done", ""
     try:
         while run.step < stop_at:
             reason = _should_pause(run, guard, lock)
@@ -324,7 +324,8 @@ def train(
                 run.save()
                 last_ckpt = time.monotonic()
                 run.status("paused", reason=reason)
-                if not _wait(run, guard, lock):
+                stop_reason = _wait(run, guard, lock)
+                if stop_reason:
                     outcome = "stopped"
                     break
                 run.status("running")
@@ -384,7 +385,7 @@ def train(
         if lock is not None:
             lock.release()
     summary = _summary(run, outcome, flops_per_token, tokens_per_step)
-    run.status(outcome, summary=summary)
+    run.status(outcome, summary=summary, **({"reason": stop_reason} if stop_reason else {}))
     if outcome == "done":
         (run.dir / "summary.json").write_text(json.dumps(summary, indent=1))
     return summary
@@ -403,24 +404,25 @@ def _should_pause(run: Run, guard: TrainingGuard | None, lock: GpuLock | None) -
     return ""
 
 
-def _wait(run: Run, guard: TrainingGuard | None, lock: GpuLock | None) -> bool:
-    """Block until the run may continue, holding no VRAM meanwhile. False means stop for good."""
+def _wait(run: Run, guard: TrainingGuard | None, lock: GpuLock | None) -> str:
+    """Block until the run may continue, holding no VRAM meanwhile. A non-empty result is the reason
+    to stop for good (kept in status.json, so a stopped run says why)."""
     run.offload()
     if lock is not None:
         lock.release()
     while True:
         action = run.control()
         if action == "stop":
-            return False
+            return "stop requested from the app"
         if action != "pause":
             if guard is not None:
                 decision = guard.hold()
                 if decision.action is Action.STOP:
-                    return False
+                    return decision.reason
             if lock is not None:
                 lock.wait_to_resume(run.cfg.run_id)
             run.return_to_device()
-            return True
+            return ""
         time.sleep(2)
 
 

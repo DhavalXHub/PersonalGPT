@@ -90,6 +90,8 @@ def test_stop_from_the_app_checkpoints_and_exits(
     summary = train(tiny_train_config(token_files, tiny_config), run)
     assert summary["outcome"] == "stopped" and summary["steps"] == 0
     assert not (run / "summary.json").exists()
+    status = json.loads((run / "status.json").read_text())
+    assert status["state"] == "stopped" and status["reason"] == "stop requested from the app"
 
 
 @pytest.mark.parametrize(("step", "expected"), [(0, 1e-3), (9, 1e-2), (10, 1e-2), (100, 1e-3), (500, 1e-3)])

@@ -1,10 +1,21 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import type { Source } from "../../api/types";
 import { Answer } from "./Answer";
 
-function html(text: string): string {
-  return renderToStaticMarkup(<Answer text={text} sources={[]} onOpenSource={() => undefined} />);
+function html(text: string, sources: Source[] = []): string {
+  return renderToStaticMarkup(<Answer text={text} sources={sources} onOpenSource={() => undefined} />);
 }
+
+const SOURCE: Source = {
+  n: 1,
+  chunk_id: 7,
+  path: "C:/demo/allotment.md",
+  label: "allotment.md",
+  page: 2,
+  heading: "Water",
+  text: "The troughs close in November.",
+};
 
 describe("answers are text, never live markup (section 13)", () => {
   it("drops raw HTML written by the model", () => {
@@ -31,5 +42,23 @@ describe("answers are text, never live markup (section 13)", () => {
     const out = html("[click](javascript:alert(1))");
     expect(out).not.toContain("<a");
     expect(out).not.toContain("href");
+  });
+});
+
+describe("an answer that cites nothing still shows what it was given", () => {
+  it("lists the passages under an uncited answer", () => {
+    const out = html("The troughs close late in the year.", [SOURCE]);
+    expect(out).toContain("This answer cites no passage");
+    expect(out).toContain("allotment.md");
+    expect(out).toContain("page 2");
+  });
+
+  it("does not add the list when the answer cites its passage", () => {
+    const out = html("The troughs close in November [1].", [SOURCE]);
+    expect(out).not.toContain("This answer cites no passage");
+  });
+
+  it("adds nothing when there were no passages", () => {
+    expect(html("Hello.")).not.toContain("This answer cites no passage");
   });
 });

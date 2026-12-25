@@ -104,6 +104,17 @@ test("My files answers cite the passage and say when nothing matches", async ({ 
   await expect(page.getByText("Not in your files.", { exact: false })).toBeVisible();
 });
 
+test("an answer that cites nothing lists the passages it was written from", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "My files off" }).click();
+  await ask(page, "What is the yearly plot fee? (uncited)");
+  await expect(page.getByRole("status").filter({ hasText: "Answer finished." })).toBeAttached();
+  await expect(page.getByText("This answer cites no passage", { exact: false })).toBeVisible();
+  await page.screenshot({ path: "../.cache/playwright/uncited.png" });
+  await page.getByRole("button", { name: /^1 handbook\.pdf/ }).click();
+  await expect(page.getByRole("dialog", { name: "Source 1" }).locator("mark")).toBeVisible();
+});
+
 test("a dropped file is read whole, and a long one is searched with a notice", async ({ page }) => {
   await page.goto("/");
   const picker = page.locator('input[type="file"]');

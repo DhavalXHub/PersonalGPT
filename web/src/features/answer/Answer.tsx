@@ -5,7 +5,7 @@ import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 import type { Source } from "../../api/types";
 import { citedNumbers, remarkCitations } from "./citations";
-import { SourceNote } from "./SourceNote";
+import { locationLabel, SourceNote } from "./SourceNote";
 
 interface AnswerProps {
   text: string;
@@ -129,10 +129,13 @@ export function Answer({ text, sources, onOpenSource }: AnswerProps) {
   return (
     <CitingContext value={citing}>
     <div className="answer-grid">
-      <div ref={body} className="prose-answer min-w-0">
-        <ReactMarkdown remarkPlugins={[remarkGfm, [remarkCitations, { count: sources.length }]]} rehypePlugins={[rehypeHighlight]} components={COMPONENTS} skipHtml>
-          {text}
-        </ReactMarkdown>
+      <div className="min-w-0">
+        <div ref={body} className="prose-answer">
+          <ReactMarkdown remarkPlugins={[remarkGfm, [remarkCitations, { count: sources.length }]]} rehypePlugins={[rehypeHighlight]} components={COMPONENTS} skipHtml>
+            {text}
+          </ReactMarkdown>
+        </div>
+        {cited.length === 0 && sources.length > 0 && <Uncited sources={sources} onOpen={onOpenSource} />}
       </div>
       {cited.length > 0 && (
         <aside aria-label="Sources for this answer" style={{ minHeight: marginHeight }} className="answer-margin relative">
@@ -158,6 +161,35 @@ export function Answer({ text, sources, onOpenSource }: AnswerProps) {
       )}
     </div>
     </CitingContext>
+  );
+}
+
+/** An answer that cites none of its passages still lists them, so it can be checked against the files. */
+function Uncited({ sources, onOpen }: { sources: Source[]; onOpen: (source: Source) => void }) {
+  return (
+    <div className="mt-4 border-t border-line pt-3">
+      <p className="text-caption text-muted">This answer cites no passage. It was written from these:</p>
+      <ul className="mt-1.5 flex flex-wrap gap-1.5">
+        {sources.map((source) => {
+          const where = locationLabel(source);
+          return (
+            <li key={source.n}>
+              <button
+                type="button"
+                className="inline-flex max-w-72 items-baseline gap-1.5 rounded-control border border-line bg-paper px-2 py-1 text-left text-caption hover:border-accent/60 focus-visible:border-accent"
+                onClick={() => {
+                  onOpen(source);
+                }}
+              >
+                <span className="font-semibold text-accent num">{source.n}</span>
+                <span className="min-w-0 truncate text-ink">{source.label}</span>
+                {where && <span className="shrink-0 text-muted">{where}</span>}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 

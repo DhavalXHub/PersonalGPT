@@ -91,7 +91,8 @@ def script(messages: Sequence[Message], tools: Sequence[ToolSpec]) -> MockReply:
     passage = re.search(r'<document n="1"[^>]*>\s*(.+?)\s*</document>', last_user, re.DOTALL)
     if passage:
         first = re.split(r"(?<=[.!?])\s", " ".join(passage.group(1).split()), maxsplit=1)[0]
-        return MockReply(f"Your files say: {first} [1]")
+        cite = "" if "uncited" in last_user.lower() else " [1]"  # a model that forgets to cite
+        return MockReply(f"Your files say: {first}{cite}")
     if "bean" in last_user.lower():
         return MockReply(BEANS, thinking=THINKING)
     return MockReply(

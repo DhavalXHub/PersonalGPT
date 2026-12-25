@@ -201,8 +201,23 @@ export interface Settings {
   voice: string | null;
   speech_language: string | null;
   speak_replies: boolean | null;
+  style_adapter: boolean | null;
   font_scale: number | null;
 }
+
+/** The last style-tuning run. "left off" means it did not beat the untuned model. */
+export type StyleStatus =
+  | { state: "none" }
+  | {
+      state: "on" | "switched off" | "left off";
+      model: string;
+      label: string;
+      reason: string | null;
+      trained_at: number | null;
+      train_passages: number | null;
+      style_distance?: [number | null, number | null];
+      tests?: Record<string, [number, number]>;
+    };
 
 export interface SpeechOptions {
   voices: string[];

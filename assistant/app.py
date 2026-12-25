@@ -18,7 +18,9 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
+from assistant import style
 from assistant import voice as speech
+from assistant.catalog import CATALOG
 from assistant.chat import ChatService, Extension, TurnOptions, sse
 from assistant.config import Settings
 from assistant.conversations import Conversations, Personas
@@ -78,7 +80,45 @@ def build_services(
     services = Services(settings, db, conversations, personas, manager, tools, chat, uploads, files, memory)
     if extensions is not None:
         chat.extensions = [*extensions(services), *chat.extensions]
+    manager.style_adapter = lambda model_id: _style_adapter(services, model_id)
     return services
+
+
+def style_view(s: Services) -> dict[str, Any]:
+    """The last style-tuning run as the Settings screen shows it. "left off" means it did not win."""
+    status = style.adapter_status(s.settings.personal / "style")
+    if status is None:
+        return {"state": "none"}
+    model = str(status.get("model"))
+    if not status.get("turn_on"):
+        state = "left off"
+    else:
+        state = "switched off" if s.db.get_setting("style_adapter") is False else "on"
+    view: dict[str, Any] = {
+        "state": state,
+        "model": model,
+        "label": next((e.label for e in CATALOG if e.id == model), model),
+        "reason": status.get("reason"),
+        "trained_at": status.get("time"),
+        "train_passages": status.get("train_passages"),
+    }
+    comparison = status.get("comparison")
+    if isinstance(comparison, dict):
+        view["style_distance"] = [comparison.get("style_delta_base"), comparison.get("style_delta_tuned")]
+        view["tests"] = comparison.get("other")
+    return view
+
+
+def _style_model(s: Services) -> str | None:
+    status = style.adapter_status(s.settings.personal / "style")
+    return str(status["model"]) if status and status.get("turn_on") else None
+
+
+def _style_adapter(s: Services, model_id: str) -> Path | None:
+    view = style_view(s)
+    if view["state"] != "on" or view["model"] != model_id:
+        return None
+    return s.settings.personal / "style" / "adapter.gguf"
 
 
 async def scan_all(s: Services) -> None:
@@ -164,6 +204,7 @@ ALLOWED_SETTINGS = {
     "voice",
     "speech_language",
     "speak_replies",
+    "style_adapter",
     "send_on_enter",
     "font_scale",
 }
@@ -459,9 +500,16 @@ def create_app(services: Services, token: str | None = None) -> Any:
         unknown = set(body.values) - ALLOWED_SETTINGS
         if unknown:
             raise HTTPException(400, f"Unknown setting(s): {', '.join(sorted(unknown))}")
+        style_before = _style_model(s)
         for key, value in body.values.items():
             s.db.set_setting(key, value)
+        if "style_adapter" in body.values and style_before is not None:
+            await s.models.restart(style_before)  # the next answer starts it with or without the adapter
         return await get_settings()
+
+    @app.get("/api/style")
+    async def get_style() -> dict[str, Any]:
+        return style_view(s)
 
     # -- uploads -----------------------------------------------------------------------------------
     from fastapi import UploadFile

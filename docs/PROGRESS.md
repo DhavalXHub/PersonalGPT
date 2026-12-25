@@ -4,7 +4,7 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 
 ## Status
 
-**Phase:** 4 (assistant), with Phase 3's Forge runs continuing in the background as section 4D allows. Phase 4's last exit item, the model shortlist measurement, is running. Phase 5 is built and merged, and Phase 6's voice is built (decision 10); their measured exits wait for the GPU.
+**Phase:** 4 (assistant), with Phase 3's Forge runs continuing in the background as section 4D allows. Phase 4's last exit item, the model shortlist measurement, is running. Phases 5 and 6 (voice, images, style tuning) are built (decision 10); their measured exits wait for the GPU.
 
 ### Done
 - Phase 0: machine confirmed (see `docs/BUDGET.md`), versions and licences checked, model options listed; `PLAN.md`, `ARCHITECTURE.md`, `DECISIONS.md`, `BUDGET.md`, `LICENSES.md` and `SECURITY_REVIEW.md` written.
@@ -22,13 +22,18 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
   - **Evaluation scripts:** `evals/files_eval.py` and `evals/memory_eval.py`.
   - **Files dropped into a chat:** a short file is read whole; a long one is searched per question, with a notice saying so.
   - **Tests:** the full pytest suite passes; 11 Playwright tests pass.
-- Phase 6 voice so far (PR #5):
+- Phase 6 voice so far (PR #5, merged into `main` at `de3aabb`):
   - **Push to talk:** hold and release, or tap to listen hands-free and tap again; Space or Enter work on the button. The browser makes 16 kHz WAV; recordings are kept in memory only.
   - **Speech to text:** Whisper large-v3 turbo on the GPU when it fits the plan, else Whisper small (GPU, then CPU); English only until the speech evaluation supports more (decision 29).
   - **Spoken answers:** Kokoro 82M on the CPU through llama-server; read a sentence group at a time while the answer streams, with Stop, Escape and speed; "Read aloud" on every answer; voice, speed and on/off in Settings.
   - **Speech evaluation:** `evals/speech_eval.py` with 99 clips: 25 recorded FLEURS clips each for English, Hindi and Gujarati, and 24 synthetic Kokoro questions, each labelled.
   - **Fixed on the way:** uploads over 2 MB (dropped files and recordings) were refused by the security layer's JSON limit; the upload routes are now matched exactly.
   - **Tests:** 46 voice test cases in pytest, 5 voice Playwright tests (fake microphone), axe in both themes.
+- Phase 6 style tuning so far (PR #6):
+  - `scripts\style-tune.ps1` is the one command: QLoRA on `personal\writing`, GGUF export, comparison with and without the adapter, and the on/off decision (decision 30). Settings shows the result and can switch a winning adapter off.
+  - An invented writer, Odile Brannock, with 120 notes on 30 topics, proves it (`evals/style_writer.py`).
+  - Checked on the real 0.8B model on the CPU: 2 LoRA steps, export of 144 tensors, and llama-server loaded the adapter and changed its answers. The QLoRA run on the GPU waits for the shortlist.
+  - Tests: 15 in `tests/test_style.py` (training on a tiny random Qwen3.5 resumes exactly; export names match gguf-py's table) and 4 app tests.
 - Phase 6 images so far: an image sent to a model that cannot see (any model on the CPU, where the vision projector is not loaded) is no longer passed on; the answer says why. `evals/image_eval.py` draws 26 invented pictures (colours, counts, sizes, digits, shapes) with one-word answers.
 
 ### Running
@@ -44,7 +49,7 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
   - Then `answers` on the test split, `evals.memory_eval`, and the hidden-instruction run (Phase 5 exit).
   - Then the speech runs: `python -m evals.speech_eval stt --model whisper-large-v3-turbo --device gpu` (word error rates, VRAM, and the Hindi and Gujarati decision), `stt --model whisper-small --device cpu`, and `latency` (end of speech to the first spoken word) with the chosen chat model.
   - Then `python -m evals.image_eval` (26 invented pictures through the vision projector; Phase 6 "an image question works or is listed").
-- GPU-free meanwhile: style tuning code with invented samples.
+  - Then `scripts\style-tune.ps1 -Samples datasets\style\invented -Out runs\style\invented` (the style-tuning proof).
 
 ### Blocked
 - Nothing.

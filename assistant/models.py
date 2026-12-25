@@ -80,6 +80,8 @@ class ModelManager:
         self._stt: Transcriber | None = None
         self._tts: Speaker | None = None
         self._voice_lock = asyncio.Lock()
+        # Model id -> the style adapter to load with it, if one won its evaluation and is switched on.
+        self.style_adapter: Callable[[str], Path | None] = lambda _model_id: None
 
     # -- what exists -------------------------------------------------------------------------------
     def list_models(self) -> list[dict[str, Any]]:
@@ -341,6 +343,13 @@ class ModelManager:
     async def close(self) -> None:
         await self.unload()
 
+    async def restart(self, model_id: str) -> None:
+        """Close a chat model's servers so the next answer starts it again (after the style changes)."""
+        async with self._loading:
+            for key in [k for k in self._engines if k[0] == model_id]:
+                with contextlib.suppress(Exception):
+                    await self._engines.pop(key).close()
+
     # -- real engines ------------------------------------------------------------------------------
     async def _default_factory(self, model_id: str, device: Device) -> Engine:
         if model_id.startswith("forge:"):
@@ -351,9 +360,13 @@ class ModelManager:
         from assistant.engines.llamacpp import LlamaCppEngine, LlamaServer
 
         e = entry(model_id)
-        server = LlamaServer(self.server_spec(e, device))
+        server = LlamaServer(self.chat_spec(e, device))
         await server.start()
         return LlamaCppEngine(server, e.id, e.label, e.tools, e.thinking, e.vision and device == "gpu")
+
+    def chat_spec(self, e: ModelEntry, device: Device) -> Any:
+        """A chat model's server, with its style adapter (llama-server --lora) when one applies."""
+        return dataclasses.replace(self.server_spec(e, device), lora=self.style_adapter(e.id))
 
     def server_spec(self, e: ModelEntry, device: Device, context: int = 8192) -> Any:
         from assistant.engines.llamacpp import ServerSpec

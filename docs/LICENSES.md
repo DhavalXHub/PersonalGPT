@@ -7,6 +7,7 @@ PersonalGPT's own code is © DhavalXHub, all rights reserved. It uses the third-
 | Item | Licence | Source | Used for |
 |---|---|---|---|
 | Qwen3.5-4B, Qwen3.5-0.8B (GGUF, projectors) | Apache 2.0 | `ggml-org/Qwen3.5-4B-GGUF`, `ggml-org/Qwen3.5-0.8B-GGUF` | Chat candidate, small model, vision |
+| Qwen3.5-0.8B (safetensors) | Apache 2.0 | `Qwen/Qwen3.5-0.8B` at commit 2fc06364715b; weights checked against the published SHA-256, small files against their git blob ids | Base weights for style tuning only; the app serves the GGUF |
 | Gemma 4 E4B-it (GGUF) | Apache 2.0 | `ggml-org/gemma-4-E4B-it-GGUF` | Chat candidate |
 | Granite 4.2 3B (GGUF) | Apache 2.0 | `ibm-granite/granite-4.2-3b-GGUF` | Chat candidate |
 | Ministral 3 3B Instruct 2512 (GGUF) | Apache 2.0 | `mistralai/Ministral-3-3B-Instruct-2512-GGUF` | Chat candidate |

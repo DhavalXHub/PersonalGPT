@@ -92,6 +92,9 @@ test("voice settings save, and the page passes axe in both themes", async ({ pag
   await page.getByLabel("Read the answer aloud when I ask by voice").uncheck();
   await expect.poll(async () => (await (await page.request.get("/api/settings")).json() as { voice: string; speak_replies: boolean })).toMatchObject({ voice: "bf_emma", speak_replies: false });
   await expect(page.getByText("Spoken questions and spoken answers are in English.")).toBeVisible();
+  // No style-tuning run has finished in the test server, so Settings says how to make one.
+  await expect(page.getByRole("heading", { name: "Writing style" })).toBeVisible();
+  await expect(page.getByText("No style adapter yet.", { exact: false })).toBeVisible();
   for (const theme of ["light", "dark"] as const) {
     await switchTheme(page, theme);
     await expectAccessible(page);

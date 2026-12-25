@@ -30,6 +30,7 @@ class World:
         self.engines: dict[tuple[str, str], MockEngine] = {}
         self.context_tokens = 4096
         self.vision = False
+        self.manager: Any = None
 
     async def factory(self, model_id: str, device: str) -> Engine:
         def run(messages: Sequence[Message], tools: Sequence[ToolSpec]) -> MockReply:
@@ -69,6 +70,7 @@ def app_settings(tmp_path: Path) -> Settings:
 @pytest.fixture
 def client(settings: Settings, world: World) -> Iterator[TestClient]:
     manager = ModelManager(settings, factory=world.factory, lock=GpuLock(settings.runs))
+    world.manager = manager
     services = build_services(settings, models=manager)
     app = create_app(services, token=TOKEN)
     with TestClient(app, base_url=BASE) as c:
@@ -360,3 +362,62 @@ def test_images_reach_only_a_model_that_can_see(client: TestClient, world: World
     else:
         assert sent == []
         assert any("cannot see images" in n for n in notices)
+
+
+# -- style adapter -------------------------------------------------------------------------------------
+def finished_tuning(settings: Settings, model: str, turn_on: bool) -> Path:
+    folder = settings.personal / "style"
+    folder.mkdir(parents=True, exist_ok=True)
+    result = {"model": model, "turn_on": turn_on, "reason": "better style and no worse elsewhere",
+              "train_passages": 100, "time": 1_798_000_000.0}  # fmt: skip
+    (folder / "result.json").write_text(json.dumps(result), encoding="utf-8")
+    (folder / "adapter.gguf").write_bytes(b"GGUF")
+    return folder / "adapter.gguf"
+
+
+def test_no_style_adapter_until_a_run_finishes(client: TestClient, world: World) -> None:
+    assert client.get("/api/style").json() == {"state": "none"}
+    manager = world.manager
+    assert manager.style_adapter("qwen3.5-4b") is None
+
+
+def test_a_winning_adapter_is_used_for_its_own_model_until_switched_off(
+    client: TestClient, settings: Settings, world: World
+) -> None:
+    adapter = finished_tuning(settings, "qwen3.5-0.8b", turn_on=True)
+    manager = world.manager
+    assert manager.style_adapter("qwen3.5-0.8b") == adapter
+    assert manager.style_adapter("qwen3.5-4b") is None  # tuned for another model
+    status = client.get("/api/style").json()
+    assert status["state"] == "on" and status["model"] == "qwen3.5-0.8b" and status["label"] == "Qwen3.5 0.8B"
+    binary = settings.models / "engines" / "llama.cpp-b1" / "llama-server.exe"
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"")  # the spec only needs the path
+    small = manager.chat_spec(entry("qwen3.5-0.8b"), "cpu")
+    assert small.lora == adapter and "--lora" in small.args(port=1, key="k")
+    assert manager.chat_spec(entry("qwen3.5-4b"), "gpu").lora is None
+
+    client.put("/api/settings", json={"values": {"style_adapter": False}})
+    assert manager.style_adapter("qwen3.5-0.8b") is None
+    assert client.get("/api/style").json()["state"] == "switched off"
+
+
+def test_a_losing_adapter_is_never_used(client: TestClient, settings: Settings, world: World) -> None:
+    finished_tuning(settings, "qwen3.5-0.8b", turn_on=False)
+    manager = world.manager
+    client.put("/api/settings", json={"values": {"style_adapter": True}})
+    assert manager.style_adapter("qwen3.5-0.8b") is None
+    assert client.get("/api/style").json()["state"] == "left off"
+
+
+def test_switching_the_style_restarts_that_model(
+    client: TestClient, settings: Settings, world: World
+) -> None:
+    finished_tuning(settings, "qwen3.5-0.8b", turn_on=True)
+    cid = new_conversation(client, model_id="qwen3.5-0.8b")
+    events(client.post(f"/api/conversations/{cid}/messages", json={"text": "Hello"}))
+    first = world.engines[("qwen3.5-0.8b", "cpu")]
+    client.put("/api/settings", json={"values": {"style_adapter": False}})
+    assert first.closed
+    events(client.post(f"/api/conversations/{cid}/messages", json={"text": "Hello again"}))
+    assert world.engines[("qwen3.5-0.8b", "cpu")] is not first

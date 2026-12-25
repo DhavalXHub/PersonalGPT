@@ -25,7 +25,7 @@ jobs:
         with:
           python-version: "3.12"
           enable-cache: true
-      - run: uv sync --frozen
+      - run: uv sync --frozen --group tune  # peft and bitsandbytes, for the style-tuning tests and types
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pyright
@@ -33,7 +33,7 @@ jobs:
       - run: uv run python scripts/repo_check.py
       - name: pip-audit
         run: |
-          uv export --frozen --no-emit-project --no-hashes --format requirements.txt -o "$RUNNER_TEMP/requirements.txt"
+          uv export --frozen --group tune --no-emit-project --no-hashes --format requirements.txt -o "$RUNNER_TEMP/requirements.txt"
           uv run pip-audit --disable-pip --no-deps -r "$RUNNER_TEMP/requirements.txt" --progress-spinner off
 
   secrets:

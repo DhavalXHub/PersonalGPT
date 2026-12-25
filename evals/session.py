@@ -82,12 +82,14 @@ async def ask(
 
 
 @asynccontextmanager
-async def serve(model_id: str, device: Device = "gpu", context: int = 8192) -> AsyncGenerator[Session]:
-    """Start llama-server for a catalogued model and stop it afterwards."""
+async def serve(
+    model_id: str, device: Device = "gpu", context: int = 8192, lora: Path | None = None
+) -> AsyncGenerator[Session]:
+    """Start llama-server for a catalogued model (with a LoRA adapter, if given) and stop it afterwards."""
     e = entry(model_id)
     manager = ModelManager(Settings(root=ROOT))
     # Text-only: the vision projector is measured separately, when the vision model is chosen.
-    spec = dataclasses.replace(manager.server_spec(e, device, context), mmproj=None)
+    spec = dataclasses.replace(manager.server_spec(e, device, context), mmproj=None, lora=lora)
     before = query_gpu()
     started = time.perf_counter()
     server = LlamaServer(spec)

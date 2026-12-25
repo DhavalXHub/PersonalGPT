@@ -477,6 +477,23 @@ def test_answering_again_or_editing_keeps_the_picture(client: TestClient, world:
     assert [[m.images for m in call if m.images] for call in calls] == [[(PNG,)]] * 3
 
 
+def test_deleting_a_conversation_deletes_its_pictures(client: TestClient, settings: Settings) -> None:
+    def send_picture() -> str:
+        image = client.post("/api/images", files={"file": ("leaf.png", PNG)}).json()
+        cid = new_conversation(client)
+        body = {"text": "What is on this leaf?", "image_ids": [image["id"]]}
+        events(client.post(f"/api/conversations/{cid}/messages", json=body))
+        return cid
+
+    gone, kept = send_picture(), send_picture()
+    uploads = settings.personal / "uploads"
+    assert len(list(uploads.iterdir())) == 2
+    assert client.delete(f"/api/conversations/{gone}").status_code == 204
+    assert len(list(uploads.iterdir())) == 1
+    again = client.post(f"/api/conversations/{kept}/regenerate", json={})
+    assert again.status_code == 200  # the other chat's picture is still there to send again
+
+
 # -- style adapter -------------------------------------------------------------------------------------
 def finished_tuning(settings: Settings, model: str, turn_on: bool) -> Path:
     folder = settings.personal / "style"

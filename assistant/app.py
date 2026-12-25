@@ -374,8 +374,10 @@ def create_app(services: Services, token: str | None = None) -> Any:
 
     @app.delete("/api/conversations/{cid}", status_code=204)
     async def delete_conversation(cid: str) -> Response:
+        sent = s.conversations.image_ids(cid)
         if not s.conversations.delete(cid):
             raise HTTPException(404, "No such conversation.")
+        s.uploads.delete(sent - s.conversations.image_ids())  # keep a picture another chat still uses
         s.files.forget_cached_vectors()  # its dropped files went with it (foreign keys cascade)
         shutil.rmtree(s.settings.personal / "attachments" / cid, ignore_errors=True)
         return Response(status_code=204)

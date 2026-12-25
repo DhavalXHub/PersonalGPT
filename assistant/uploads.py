@@ -4,6 +4,7 @@ The type is decided from the file's first bytes, never from its name or the brow
 """
 
 import re
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +47,12 @@ class Uploads:
         image_id = new_id()
         (self.directory / f"{image_id}.{kind}").write_bytes(data)
         return {"id": image_id, "kind": kind, "bytes": len(data)}
+
+    def delete(self, image_ids: Iterable[str]) -> None:
+        for image_id in image_ids:
+            if ID.match(image_id):
+                for path in self.directory.glob(f"{image_id}.*"):
+                    path.unlink(missing_ok=True)
 
     def read_image(self, image_id: str) -> bytes:
         if not ID.match(image_id):

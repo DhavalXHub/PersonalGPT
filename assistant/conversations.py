@@ -105,6 +105,12 @@ class Conversations:
     def delete(self, cid: str) -> bool:
         return self.db.execute("DELETE FROM conversations WHERE id = ?", (cid,)) > 0
 
+    def image_ids(self, cid: str | None = None) -> set[str]:
+        """The saved pictures sent in one conversation, or in any when `cid` is None."""
+        sql = "SELECT meta FROM messages WHERE meta LIKE '%image_ids%'"
+        rows = self.db.all(sql + " AND conversation_id = ?", (cid,)) if cid else self.db.all(sql)
+        return {i for r in rows for i in json.loads(r["meta"]).get("image_ids", [])}
+
     def messages(self, cid: str) -> list[StoredMessage]:
         rows = self.db.all("SELECT * FROM messages WHERE conversation_id = ? ORDER BY position", (cid,))
         return [StoredMessage.from_row(r) for r in rows]

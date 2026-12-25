@@ -65,13 +65,14 @@ class Conversations:
     def search(self, query: str = "", limit: int = 200) -> list[dict[str, Any]]:
         if query.strip():
             phrase = '"' + query.replace('"', '""') + '"'
+            # The full-text match runs once, as a subquery: inside a join it ran per message.
             rows = self.db.all(
-                "SELECT DISTINCT c.* FROM conversations c "
-                "LEFT JOIN messages m ON m.conversation_id = c.id "
-                "LEFT JOIN messages_fts f ON f.rowid = m.rowid AND messages_fts MATCH ? "
-                "WHERE c.title LIKE ? OR f.rowid IS NOT NULL "
+                "SELECT c.* FROM conversations c "
+                "WHERE c.title LIKE ? OR c.id IN ("
+                "  SELECT m.conversation_id FROM messages_fts f JOIN messages m ON m.rowid = f.rowid "
+                "  WHERE messages_fts MATCH ?) "
                 "ORDER BY c.pinned DESC, c.updated DESC LIMIT ?",
-                (phrase, f"%{query}%", limit),
+                (f"%{query}%", phrase, limit),
             )
         else:
             rows = self.db.all(

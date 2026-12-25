@@ -5,6 +5,9 @@ import type { Conversation } from "../../api/types";
 import { Button } from "../../components/Button";
 import { Modal } from "../../components/Modal";
 
+/** The server sends at most this many conversations (assistant/conversations.py, `search`). */
+const LIST_LIMIT = 200;
+
 interface ConversationListProps {
   conversations: Conversation[];
   activeId: string | null;
@@ -48,6 +51,11 @@ export function ConversationList(props: ConversationListProps) {
         {conversations.length === 0 && <p className="px-3 py-2 text-ui text-muted">{query ? "No conversation matches." : "No conversations yet."}</p>}
         {pinned.length > 0 && <Group title="Pinned" items={pinned} {...props} onRenameStart={setRenaming} onDeleteStart={setDeleting} activeId={activeId} />}
         {rest.length > 0 && <Group title={pinned.length > 0 ? "Recent" : null} items={rest} {...props} onRenameStart={setRenaming} onDeleteStart={setDeleting} activeId={activeId} />}
+        {conversations.length >= LIST_LIMIT && (
+          <p className="px-3 py-2 text-ui text-muted">
+            {query ? `Showing the ${String(LIST_LIMIT)} most recent matches. Add a word to narrow it.` : `Showing the ${String(LIST_LIMIT)} most recent. Search to find older ones.`}
+          </p>
+        )}
       </div>
       <RenameDialog
         conversation={renaming}

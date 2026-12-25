@@ -203,3 +203,20 @@ def test_a_folder_of_20000_files_is_read_and_searched(tmp_path: Path) -> None:
     rescan = asyncio.run(index.scan(fid))
     assert rescan["unchanged"] == 20_000 and rescan["indexed"] == 0
     print(f"20,000 files indexed in {took:.0f} s")  # noqa: T201  (shown with -s)
+
+
+@pytest.mark.slow  # building 1,000 conversations takes about 25 s
+def test_lists_and_search_stay_quick_with_1000_conversations(settings: Settings) -> None:
+    s = services_with(settings, Factory())
+    for i in range(1000):
+        cid = s.conversations.create(title=f"Garden question {i}")["id"]
+        for j in range(10):
+            role = "user" if j % 2 == 0 else "assistant"
+            s.conversations.add_message(cid, role, f"Row {j} of bed {i}: sow beans, carrots and leeks.")
+    timings: dict[str, float] = {}
+    for query in ("", "carrots", "bed 517", "Garden question 999", "nothing like this"):
+        started = time.perf_counter()
+        found = s.conversations.search(query)
+        timings[query] = time.perf_counter() - started
+        assert len(found) == {"": 200, "carrots": 200, "bed 517": 1, "Garden question 999": 1}.get(query, 0)
+    assert max(timings.values()) < 0.25, timings  # with the match inside a join, "bed 517" took 0.68 s

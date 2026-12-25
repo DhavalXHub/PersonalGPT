@@ -63,6 +63,7 @@ class TurnOptions:
     thinking: bool = False
     model_id: str | None = None
     images: tuple[bytes, ...] = ()
+    image_ids: tuple[str, ...] = ()  # the saved uploads behind `images`, so answering again can resend them
     max_tokens: int = 1024
     mode: str | None = None  # "chat" or "files"; None follows the conversation's setting
     pasted: tuple[str, ...] = ()  # long pastes, sent apart from the typed message and kept as data
@@ -104,6 +105,7 @@ def _user_meta(opts: TurnOptions) -> dict[str, Any] | None:
     meta: dict[str, Any] = {}
     if opts.images:
         meta["images"] = len(opts.images)
+        meta["image_ids"] = list(opts.image_ids)
     if opts.pasted:
         meta["pasted"] = list(opts.pasted)
     return meta or None

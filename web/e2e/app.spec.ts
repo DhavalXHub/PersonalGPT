@@ -231,7 +231,7 @@ test("the impatient user: Enter twice sends once, Stop keeps what came, leaving 
   await composer.press("Enter");
   await expect(page.getByText("Step 2:", { exact: false })).toBeVisible();
   const url = page.url();
-  await page.getByRole("button", { name: "New conversation" }).click();
+  await page.getByRole("button", { name: "New conversation", exact: true }).click();
   await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
   await page.goto(url);
   await expect(page.getByText("Another long answer please", { exact: true })).toHaveCount(1);

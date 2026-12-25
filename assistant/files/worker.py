@@ -25,6 +25,9 @@ RECYCLE_AFTER = 100
 CRASHED = "the reader stopped unexpectedly (the file may be damaged or too large)"
 
 
+NO_LIMITS = "the file reader could not start with its memory limit, so the file was not read"
+
+
 @dataclass
 class Extracted:
     sections: list[Section] = field(default_factory=list[Section])
@@ -55,7 +58,10 @@ class IsolatedReader:
         request = json.dumps({"path": str(path), "max_chars": self.max_chars}).encode() + b"\n"
         with self._lock:
             if self._proc is None or self._proc.poll() is not None or self._served >= self.recycle_after:
-                self._start()
+                try:
+                    self._start()
+                except OSError:
+                    return Extracted(error=NO_LIMITS)
             assert self._proc is not None and self._proc.stdin is not None
             try:
                 self._proc.stdin.write(request)
@@ -99,7 +105,12 @@ class IsolatedReader:
             stderr=subprocess.DEVNULL,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        job.assign(proc)
+        try:
+            job.assign(proc)  # the memory cap and kill-on-close come from the job
+        except OSError:
+            proc.kill()  # never leave a reader running without its limits
+            proc.wait()
+            raise
         assert proc.stdout is not None
         self._lines = queue.Queue()
         threading.Thread(target=_pump, args=(proc.stdout, self._lines), daemon=True).start()

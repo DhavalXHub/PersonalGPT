@@ -73,7 +73,7 @@ Plenty; `docs/AUDIT.md` and the "Failures" section of `docs/FORGE.md` keep the r
 - The calculator could freeze the server with nested powers.
 - A cancelled model load left a server holding GPU memory.
 - Spoken questions longer than about five seconds were briefly written to a temporary file, despite the promise that recordings are not saved.
-- Three training runs stopped because Windows' paging file on C: grew under memory pressure.
+- Four F3 training runs stopped partway: Windows' paging file on C: grew under memory pressure, and the guard stopped them, as designed (`docs/FORGE.md`, failure 6).
 
 Each fix has a test.
 

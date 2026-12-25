@@ -1,10 +1,9 @@
 # One-time setup: checks the hardware, installs the Python and web environments, downloads the
 # models the budget allows and picks the ones that fit. Only this script uses the network.
-#   -Dev        also installs Playwright browsers
 #   -Shortlist  also downloads every shortlisted model (for re-running the model comparison)
 #   -ForgeData  also downloads the Forge training and evaluation datasets
 #   -Tune       also installs style-tuning packages and the base weights
-param([switch]$Dev, [switch]$Shortlist, [switch]$ForgeData, [switch]$Tune)
+param([switch]$Shortlist, [switch]$ForgeData, [switch]$Tune)
 
 . "$PSScriptRoot\env.ps1" -Online
 Set-Location $script:Root
@@ -29,7 +28,6 @@ if (Test-Path web\package.json) {
     try {
         Invoke-Checked npm.cmd @('ci', '--no-audit')
         Invoke-Checked npm.cmd @('run', 'build')
-        if ($Dev) { Invoke-Checked npx @('playwright', 'install', 'chromium', 'firefox', 'webkit') }
     } finally { Pop-Location }
 }
 

@@ -91,6 +91,11 @@ class MemoryStore:
         clean = " ".join(text.split())[:MAX_MEMORY]
         if not clean:
             raise ValueError("A memory needs some text.")
+        same = self.db.one("SELECT id FROM memories WHERE text = ?", (clean,))
+        if same is not None:  # asking again, or answering again, keeps one copy
+            row = self.get(same["id"])
+            assert row is not None
+            return row
         mid, t = new_id(), now()
         self.db.execute(
             "INSERT INTO memories(id, text, origin, created, updated) VALUES (?, ?, ?, ?, ?)",

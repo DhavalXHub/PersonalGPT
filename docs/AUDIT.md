@@ -62,3 +62,17 @@ The app was used in a real browser as the five people against the end-to-end ser
 
 Round 1 result: 3 high, 12 medium and 8 low findings, all fixed except 1.25 (low, recorded) and the two open from round 0 (0.11, 0.12, which need you). Round 2 must find nothing critical, high or medium to count toward the exit rule.
 
+
+## Round 2 (Phase 10)
+
+The round 1 fixes were merged as one change, then checked again: the impatient user was tried in a real browser and the remaining low items were fixed. A fresh code review of the round 1 diff and of the remaining code, against Ponytail's checklist, is still to run: the reviewer stopped at the usage limit and resumes when it resets. This round counts toward the exit rule only after that review.
+
+| # | Severity | Finding | Where | Status |
+|---|---|---|---|---|
+| 2.1 | – | Impatient user: Enter pressed twice sends the question once; Stop keeps the part that came, and it is still there after a reload; starting a new conversation in the middle of an answer loses nothing | – | No finding (`web/e2e/app.spec.ts`) |
+| 2.2 | low | 1.25, first part: at shutdown, background scans were cancelled but not awaited before the database closed | `assistant/app.py`, `assistant/__main__.py` | Fixed: shutdown waits for them, and the GPU watcher stops before the models close (`tests/test_app.py`) |
+| 2.3 | low | 1.25, second part: two processes clearing the same stale GPU lock could delete a fresh lock the other had just taken | `forge/gpulock.py` | Fixed: the lock is removed only if it is still the dead one (`tests/test_gpulock.py`) |
+| 2.4 | low | 1.25, third part: answering a "remember …" message again stored a second copy | `assistant/memory.py` | Fixed: the same text is stored once (`tests/test_memory.py`) |
+| 2.5 | low | 1.25, fourth part: answering again or editing a question sent with a picture dropped the picture | `assistant/app.py`, `assistant/chat.py` | Fixed: the saved picture is sent again (`tests/test_app.py`) |
+| 2.6 | low | 1.25, fifth part: if the parse worker could not join its job object, it ran without its 768 MB cap and was never stopped | `assistant/files/worker.py` | Fixed: the worker is killed and the file is reported as not read (`tests/test_files.py`) |
+| 2.7 | medium | `scripts\setup.ps1 -Dev` downloaded Playwright's own Chromium, Firefox and WebKit from Playwright's host, a source section 6G does not list; decision 22 had already moved the browser tests to the Edge that ships with Windows | `scripts/setup.ps1`, `docs/RUNBOOK.md` | Fixed: the option is gone; Firefox and WebKit stay under Needs you |

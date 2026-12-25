@@ -127,6 +127,24 @@ def test_memory_cap_stops_a_greedy_process() -> None:
     job.close()
 
 
+def test_reader_without_its_limits_reads_nothing_and_leaves_no_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: list[subprocess.Popen[bytes]] = []
+
+    def refuse(_job: KillOnCloseJob, proc: subprocess.Popen[bytes]) -> None:
+        started.append(proc)
+        raise OSError("assign refused")
+
+    monkeypatch.setattr(KillOnCloseJob, "assign", refuse)
+    note = tmp_path / "note.txt"
+    note.write_text("Beans need canes.", encoding="utf-8")
+    with IsolatedReader() as reader:
+        result = reader.read(note)
+    assert result.error is not None and "memory limit" in result.error
+    assert started and all(p.poll() is not None for p in started)
+
+
 def test_passages_are_exact_slices_within_size(tmp_path: Path) -> None:
     text = " ".join(f"Sentence number {i} is about beans and canes." for i in range(300))
     sections = [Section(text, 3, "Garden")]

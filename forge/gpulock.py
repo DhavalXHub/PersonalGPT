@@ -33,6 +33,8 @@ class GpuLock:
         if info is None:
             return None
         if not _alive(info):
+            if _read(self.lock_path) != info:
+                return self.holder()  # another job replaced the dead lock meanwhile: never remove theirs
             self.lock_path.unlink(missing_ok=True)
             return None
         return info

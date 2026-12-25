@@ -6,6 +6,7 @@ temporary database. `assistant.__main__` builds the real one.
 
 import asyncio
 import contextlib
+import dataclasses
 import shutil
 import tempfile
 import time
@@ -268,8 +269,10 @@ def create_app(services: Services, token: str | None = None) -> Any:
         if s.extra.get("scan_on_start", True):
             s.background(scan_all(s))
         yield
-        for task in list(s.tasks):
+        tasks = list(s.tasks)
+        for task in tasks:
             task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)  # let each stop before the database closes
         await s.models.close()
         s.db.close()
 
@@ -385,27 +388,34 @@ def create_app(services: Services, token: str | None = None) -> Any:
         return PlainTextResponse(text, media_type="text/markdown; charset=utf-8", headers=headers)
 
     # -- chat --------------------------------------------------------------------------------------
+    def with_images(opts: TurnOptions, ids: Sequence[str]) -> TurnOptions:
+        try:
+            images = tuple(s.uploads.read_image(i) for i in ids)
+        except UploadError as exc:
+            raise HTTPException(400, str(exc)) from None
+        return dataclasses.replace(opts, images=images, image_ids=tuple(ids))
+
+    def saved_image_ids(cid: str, mid: str | None) -> list[str]:
+        """The pictures sent with a question (the last one when `mid` is None), to send them again."""
+        users = [m for m in s.conversations.messages(cid) if m.role == "user" and mid in (None, m.id)]
+        return list(users[-1].meta.get("image_ids", [])) if users else []
+
     @app.post("/api/conversations/{cid}/messages")
     async def send(cid: str, body: SendBody) -> StreamingResponse:
         conversation_or_404(cid)
-        try:
-            images = tuple(s.uploads.read_image(i) for i in body.image_ids)
-        except UploadError as exc:
-            raise HTTPException(400, str(exc)) from None
         opts = TurnOptions(
             thinking=body.thinking,
             model_id=body.model_id,
-            images=images,
             max_tokens=body.max_tokens,
             pasted=tuple(body.pasted),
         )
-        return stream(s.chat.send(cid, body.text, opts))
+        return stream(s.chat.send(cid, body.text, with_images(opts, body.image_ids)))
 
     @app.post("/api/conversations/{cid}/regenerate")
     async def regenerate(cid: str, body: TurnBody) -> StreamingResponse:
         conversation_or_404(cid)
         opts = TurnOptions(thinking=body.thinking, model_id=body.model_id, max_tokens=body.max_tokens)
-        return stream(s.chat.regenerate(cid, opts))
+        return stream(s.chat.regenerate(cid, with_images(opts, saved_image_ids(cid, None))))
 
     @app.post("/api/conversations/{cid}/messages/{mid}/edit")
     async def edit(cid: str, mid: str, body: SendBody) -> StreamingResponse:
@@ -416,7 +426,8 @@ def create_app(services: Services, token: str | None = None) -> Any:
             max_tokens=body.max_tokens,
             pasted=tuple(body.pasted),
         )
-        return stream(s.chat.edit(cid, mid, body.text, opts))
+        ids = body.image_ids or saved_image_ids(cid, mid)
+        return stream(s.chat.edit(cid, mid, body.text, with_images(opts, ids)))
 
     @app.post("/api/conversations/{cid}/stop")
     async def stop(cid: str) -> dict[str, bool]:

@@ -89,6 +89,17 @@ def test_typed_remember_is_stored_at_once_without_asking_the_model(client: TestC
     assert asked == [] and [m["text"] for m in memories(client)] == ["my plot is number 7"]
 
 
+def test_answering_a_remember_again_keeps_one_copy(client: TestClient) -> None:
+    cid = new_conversation(client)
+    events(
+        client.post(f"/api/conversations/{cid}/messages", json={"text": "Remember that my plot is number 7"})
+    )
+    evs = events(client.post(f"/api/conversations/{cid}/regenerate", json={}))
+    assert any(e["type"] == "memory_saved" for e in evs)
+    events(client.post(f"/api/conversations/{cid}/messages", json={"text": "remember my plot is number 7"}))
+    assert [m["text"] for m in memories(client)] == ["my plot is number 7"]
+
+
 def test_suggestions_wait_for_approval(client: TestClient, world: World) -> None:
     calls = iter([(ToolCall("m1", "remember", '{"text": "Mira prefers tea to coffee"}'),)])
 

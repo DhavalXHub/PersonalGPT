@@ -28,7 +28,6 @@ Options:
 
 | Option | Adds | Size |
 |---|---|---:|
-| `-Dev` | Playwright's Chromium, Firefox and WebKit for the browser tests | not measured |
 | `-Shortlist` | the other models compared in the shortlist, and EmbeddingGemma | 21.4 GB |
 | `-ForgeData` | Forge training and evaluation datasets | 9.6 GB |
 | `-Tune` | style-tuning packages and the Qwen3.5 0.8B base weights | 1.8 GB |

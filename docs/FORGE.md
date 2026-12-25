@@ -206,3 +206,13 @@ Honest record of what went wrong, newest last.
    O(n log n) merge for chunks over 64 bytes. The old loop was quadratic, and a long run of
    letters or symbols could stall a worker. A property test shows both paths give identical
    tokens; so did all 35 long chunks in 20 FineWeb row groups.
+6. **F3 runs stopped by the system-drive guard.** Four F3 runs stopped partway (rope-s1337 at
+   1,550 steps, rmsnorm-s1337 at 192, rmsnorm-s1339 at 1,080 and qknorm-s1337 at 2,967). Each time,
+   heavy CPU work ran beside training: evaluations, the full test suite, browser tests. Windows'
+   paging file on C: grew under the memory pressure, and the guard stops a job when C: loses more
+   than 3 GB while it runs (decision 21), as it was meant to. The runs resume from their
+   checkpoints. Two lessons: heavy CPU jobs should not run beside training on a 24 GB laptop, and
+   a stopped run should say why. Stopped runs now keep their reason in `status.json`. The queue
+   behind these runs started before that change, so their status files have no reason. The first
+   three were seen as C: drops while they happened. The fourth is put down to the same cause
+   because its timing matches, not because a reason was recorded.

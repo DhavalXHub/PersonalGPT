@@ -460,6 +460,23 @@ def test_images_reach_only_a_model_that_can_see(client: TestClient, world: World
         assert any("cannot see images" in n for n in notices)
 
 
+def test_answering_again_or_editing_keeps_the_picture(client: TestClient, world: World) -> None:
+    world.vision = True
+    image = client.post("/api/images", files={"file": ("leaf.png", PNG)}).json()
+    cid = new_conversation(client)
+    body = {"text": "What is on this leaf?", "image_ids": [image["id"]]}
+    events(client.post(f"/api/conversations/{cid}/messages", json=body))
+    events(client.post(f"/api/conversations/{cid}/regenerate", json={}))
+    question = next(
+        m for m in client.get(f"/api/conversations/{cid}").json()["messages"] if m["role"] == "user"
+    )
+    events(
+        client.post(f"/api/conversations/{cid}/messages/{question['id']}/edit", json={"text": "Which leaf?"})
+    )
+    calls = world.engines[("qwen3.5-4b", "gpu")].calls
+    assert [[m.images for m in call if m.images] for call in calls] == [[(PNG,)]] * 3
+
+
 # -- style adapter -------------------------------------------------------------------------------------
 def finished_tuning(settings: Settings, model: str, turn_on: bool) -> Path:
     folder = settings.personal / "style"
@@ -517,6 +534,25 @@ def test_switching_the_style_restarts_that_model(
     assert first.closed
     events(client.post(f"/api/conversations/{cid}/messages", json={"text": "Hello again"}))
     assert world.engines[("qwen3.5-0.8b", "cpu")] is not first
+
+
+def test_background_work_finishes_before_the_database_closes(settings: Settings, world: World) -> None:
+    manager = ModelManager(settings, factory=world.factory, lock=GpuLock(settings.runs))
+    services = build_services(settings, models=manager)
+    finished: list[int] = []
+
+    async def scan() -> None:
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            await asyncio.sleep(0.05)  # a scan finishing its batch
+            row = services.db.one("SELECT 1 AS one")
+            finished.append(row["one"] if row else 0)
+            raise
+
+    with TestClient(create_app(services, token=TOKEN), base_url=BASE) as c:
+        c.portal.call(services.background, scan())  # type: ignore[union-attr]
+    assert finished == [1]
 
 
 def test_health_reports_its_checks(client: TestClient) -> None:

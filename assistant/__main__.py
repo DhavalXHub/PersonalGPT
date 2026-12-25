@@ -34,8 +34,10 @@ def main() -> None:
     async def lifespan(a: Any) -> AsyncGenerator[None]:
         watcher = asyncio.create_task(services.models.watch())
         async with original(a):
-            yield
-        watcher.cancel()
+            try:
+                yield
+            finally:
+                watcher.cancel()  # before the models close, so it cannot unload one mid-shutdown
 
     inner.router.lifespan_context = lifespan
     logging.getLogger("uvicorn.access").disabled = True

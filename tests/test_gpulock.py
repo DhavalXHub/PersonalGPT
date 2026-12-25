@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+import forge.gpulock as gpulock
 from forge.gpulock import GpuBusyError, GpuLock
 
 
@@ -25,6 +26,24 @@ def test_lock_left_by_a_dead_process_is_cleared(tmp_path: Path) -> None:
     lock = GpuLock(tmp_path)
     lock.lock_path.write_text(json.dumps({"pid": int(dead.stdout), "job": "ghost", "since": 0}))
     assert lock.try_acquire("train")
+
+
+def test_clearing_a_dead_lock_never_removes_a_fresh_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock = GpuLock(tmp_path)
+    lock.lock_path.write_text(json.dumps({"pid": 1, "job": "ghost", "since": 0}))
+    fresh = {"pid": 2, "job": "other", "since": 1}
+
+    def alive(info: dict[str, object]) -> bool:
+        if info["job"] == "ghost":
+            lock.lock_path.write_text(json.dumps(fresh))  # another job clears the ghost and locks first
+            return False
+        return True
+
+    monkeypatch.setattr(gpulock, "_alive", alive)
+    assert lock.holder() == fresh
+    assert json.loads(lock.lock_path.read_text()) == fresh
 
 
 def test_acquire_times_out_when_busy(tmp_path: Path) -> None:

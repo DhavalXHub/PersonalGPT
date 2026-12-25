@@ -6,7 +6,9 @@ Nothing leaves the machine. After the one-time setup downloads, the app makes no
 
 Built with AI assistance (Claude Code), from a written specification. Every number below comes from a script in this repository and its saved output.
 
-![The answer screen, light theme, with invented data and the test model](docs/images/answer.png)
+![Demo: the invented demo folder is read; a question answered from it with its source; a question it cannot answer; a to-do waiting for approval; Forge studio](docs/images/demo.gif)
+
+*The demo uses the mock model from the browser tests and invented data, so the answers are scripted. The real model's measured quality is under [Measured results](#measured-results). Made by `web/e2e/readme-gif.spec.ts` and `scripts/readme_gif.py`.*
 
 ## What it does
 
@@ -20,7 +22,7 @@ Built with AI assistance (Claude Code), from a written specification. Every numb
 
 | | |
 |---|---|
-| ![My files, dark theme](docs/images/files.png) | ![Forge studio, dark theme, invented demo curves](docs/images/forge-studio.png) |
+| ![An answer with its source, light theme](docs/images/answer.png) | ![My files, dark theme](docs/images/files.png) |
 
 ## How it fits together
 

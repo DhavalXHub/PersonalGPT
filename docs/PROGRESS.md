@@ -4,7 +4,7 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 
 ## Status
 
-**Phase:** 10 (find and fix), round 1 done (`docs/AUDIT.md`): 3 high, 12 medium and 8 low findings, all fixed with tests except one low group recorded for round 2. Phases 4 to 9 are built and measured, apart from the full offline check, which needs a gap with the GPU free. Forge: F3's ablation queue is still running in the background (12 of 18 runs done, 3 to resume); F4 to F6 follow.
+**Phase:** 10 (find and fix) round 2 and 11 (docs) in parallel. Round 1's findings are fixed and merged (PR #17). In round 2, the impatient user found nothing, and the low group left from round 1 is fixed with tests; round 2 still needs its fresh code review, which stopped at the usage limit. Phase 11 drafts are written: README with a demo GIF, `docs/LEARN.md`, `docs/INTERVIEW.md` and `docs/BRAG.md`. They link measured results only, and the Forge parts wait for F3 to F6. Forge: F3's ablation queue is running (its last three runs after the resumes); F4 to F6 follow.
 
 ### Done
 - Phase 0: machine confirmed (see `docs/BUDGET.md`), versions and licences checked, model options listed; `PLAN.md`, `ARCHITECTURE.md`, `DECISIONS.md`, `BUDGET.md`, `LICENSES.md` and `SECURITY_REVIEW.md` written.
@@ -56,6 +56,9 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
   - **High:** the calculator could freeze the server; the GPU lock could be given up while a model loaded; a cancelled load left llama-server holding GPU memory.
   - **Medium:** a model switch in one conversation cut off another's answer; dropped files did not block `remember`; the socket guard missed most evaluations; pages on other localhost ports could use the API; spoken questions over about five seconds were briefly written to a temporary file, despite "recordings are not saved"; documents that did not match the code; Whisper's close blocked the server; unknown Forge ids; the conversation summary was not wrapped as data; the error page blamed an update when the server had stopped; no first steps for a new user; sources invisible at narrow widths.
   - **Checks after the fixes:** ruff, ruff format and pyright clean; every fast pytest passes; 17 vitest and 28 Playwright tests pass (9 are the design screenshots, run on demand).
+
+- Phase 10 round 2, so far (`docs/AUDIT.md`, 2.1–2.6): impatient user in a real browser, no finding (Enter twice sends once; Stop keeps what came, and it survives a reload; leaving mid-answer loses nothing). Round 1's low group is fixed with tests: shutdown waits for background scans before the database closes; clearing a dead GPU lock never removes a fresh one; "remember" stores the same text once; answering again or editing keeps the picture; the parse worker is killed if it cannot get its memory cap.
+- Phase 11 drafts: `README.md` (what it does, a diagram, measured results with their files, Forge so far, privacy, hardware, setup, tests, known problems), a demo GIF made from the browser tests' mock model and invented data (`web/e2e/readme-gif.spec.ts`, `scripts/readme_gif.py`, which needs no image library), `docs/LEARN.md`, `docs/INTERVIEW.md` (20 questions, 5 experiments) and `docs/BRAG.md` (3 resume bullets, a LinkedIn post, a 2-minute demo script, all described as AI-assisted).
 
 ### Running
 - The shortlist finished (table below in "Next"); the 18 F3 ablation runs started (`runs/f3-queue.log`). `f3-gpt2-s1337` finished its 3,600 steps.

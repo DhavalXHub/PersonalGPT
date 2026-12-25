@@ -259,7 +259,8 @@ def test_an_export_that_lists_a_system_folder_or_has_a_bad_checksum_is_refused(
     nested = tmp_path / "crafted-nested.db"  # one folder inside another would share files (M3)
     nested.write_bytes(db_bytes)
     conn = sqlite3.connect(nested)
-    for fid, path in (("x", tmp_path / "notes"), ("y", tmp_path / "notes" / "sub")):
+    outside = tmp_path.parent / f"{tmp_path.name}-notes"  # outside the app's folder, which is refused first
+    for fid, path in (("x", outside), ("y", outside / "sub")):
         conn.execute("INSERT INTO folders(id, path, added, kind) VALUES (?, ?, 0, 'user')", (fid, str(path)))
     conn.commit()
     conn.close()
@@ -277,6 +278,36 @@ def test_an_export_that_lists_a_system_folder_or_has_a_bad_checksum_is_refused(
     )
     assert response.status_code == 400 and "damaged" in response.json()["detail"]
     assert [c["title"] for c in client.get("/api/conversations").json()] == ["Bean planting"]
+
+
+def test_a_missing_folder_is_still_checked_against_the_system_and_app_folders(
+    client: TestClient, settings: Settings, tmp_path: Path
+) -> None:
+    """Round 6, row 6.6: a folder missing at restore time skipped every rule after "does not exist", so a
+    crafted export could list a folder inside the app or a system folder, to be read once it appears."""
+    import os
+
+    fill(client, settings)
+    db_bytes = zipfile.ZipFile(io.BytesIO(export(client))).read("personalgpt.db")
+
+    def restore(folder: Path) -> Any:
+        crafted = tmp_path / "crafted.db"
+        crafted.write_bytes(db_bytes)
+        conn = sqlite3.connect(crafted)
+        conn.execute("INSERT INTO folders(id, path, added, kind) VALUES ('x', ?, 0, 'user')", (str(folder),))
+        conn.commit()
+        conn.close()
+        archive = hostile({"personalgpt.db": crafted.read_bytes()})
+        return client.post("/api/privacy/restore", files={"file": ("x.zip", archive, "application/zip")})
+
+    refused = [settings.root / "personal" / "style" / "not-yet"]
+    if sys.platform == "win32":
+        refused.append(Path(os.environ.get("PROGRAMDATA", "C:\\ProgramData")) / "SomeApp" / "logs-not-yet")
+    for folder in refused:
+        response = restore(folder)
+        assert response.status_code == 400 and "cannot be added" in response.json()["detail"], folder
+    elsewhere = tmp_path.parent / f"{tmp_path.name}-on-another-computer"  # missing, and allowed: not here
+    assert restore(elsewhere).status_code == 200
 
 
 @pytest.mark.parametrize("cid", ["C:", "..", "../../x", "a" * 31, "A" * 32])

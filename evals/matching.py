@@ -8,6 +8,7 @@ accents and Devanagari or Gujarati digits.
 
 import re
 import unicodedata
+from typing import Any
 
 NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 WORD = re.compile(r"[^\W\d_]{3,}")
@@ -47,3 +48,10 @@ def matches(answer: str, text: str) -> bool:
 
 def any_match(answers: list[str], text: str) -> bool:
     return any(matches(a, text) for a in answers)
+
+
+def answered_by(events: list[dict[str, Any]]) -> list[str]:
+    """Which model answered, and on which device, from each turn's own record. A turn that fell back to
+    the small model on the CPU must not be credited to the model the evaluation asked for (row 6.4)."""
+    done = [e.get("meta") or {} for e in events if e.get("type") == "done"]
+    return sorted({f"{m['model']} on the {m.get('device', '?')}" for m in done if "model" in m})

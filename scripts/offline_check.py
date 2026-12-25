@@ -35,7 +35,7 @@ import psutil
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "runs" / "offline-check"
-CHECKS = ("chat", "tool", "files", "not_in_files", "memory", "speech", "image", "forge", "export")
+CHECKS = ("chat", "tool", "files", "not_in_files", "memory", "speech", "image", "forge", "export", "pages")
 
 
 def outside(address: str) -> bool:
@@ -275,6 +275,24 @@ class Checks:
         response.raise_for_status()
         names = zipfile.ZipFile(io.BytesIO(response.content)).namelist()
         return {"ok": "personalgpt.db" in names, "files_in_export": len(names)}
+
+    def pages(self) -> dict[str, Any]:
+        """The Privacy, Resources and Evaluation pages' data, from the running app (must-haves 10 to 12)."""
+        privacy = self.client.get("/api/privacy").json()
+        resources = self.client.get("/api/resources").json()
+        evaluation = self.client.get("/api/evaluations", timeout=120).json()
+        with_results = [s["title"] for s in evaluation["sections"] if s["updated"] is not None]
+        shown = [bool(privacy["locations"]), resources["gpu"] is not None, bool(resources["loaded"])]
+        return {
+            "ok": privacy["network"]["guard"] is True and all(shown) and len(evaluation["sections"]) > 0,
+            "guard_on": privacy["network"]["guard"],
+            "refused_by_guard": privacy["network"]["refused"],
+            "remembered": privacy["remembered"],
+            "gpu_used_mib": resources["gpu"]["used_mib"] if resources["gpu"] else None,
+            "loaded": resources["loaded"],
+            "evaluation_sections": len(evaluation["sections"]),
+            "sections_with_results": len(with_results),
+        }  # fmt: skip
 
 
 def adapters_up() -> list[str]:

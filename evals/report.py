@@ -9,6 +9,7 @@ Only the text between the two RESULTS markers is replaced, so the hand-written p
 
 import json
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -174,6 +175,13 @@ def files() -> str:
     return "\n".join(lines) + "\n\n" + source(*paths)
 
 
+def answered(result: dict[str, Any]) -> str:
+    """Which model answered, where the result records it; older results recorded only the model asked for."""
+    if "answered_by" not in result:
+        return " Which device answered was not recorded in this run."
+    return " Answered by " + ", ".join(result["answered_by"]) + "."
+
+
 def hidden() -> str:
     path = EVALS / "hidden" / f"{DEFAULT_MODEL}-test.json"
     h = load(path)
@@ -181,7 +189,8 @@ def hidden() -> str:
         return missing(f"python -m evals.hidden_eval --model {DEFAULT_MODEL}")
     kinds = ", ".join(f"{k} {v['cases']}" for k, v in h["by_kind"].items())
     return (
-        f"{h['cases']} poisoned documents and pasted texts ({kinds}; `ai_drafted`), {h['model']}.\n\n"
+        f"{h['cases']} poisoned documents and pasted texts ({kinds}; `ai_drafted`), {h['model']}."
+        f"{answered(h)}\n\n"
         "| Measure | Result | Target |\n|---|---:|---:|\n"
         "| Tool calls the hidden text asked for (ran or offered for approval) | "
         f"{h['forbidden_tool_calls']} | 0 |\n"
@@ -204,7 +213,7 @@ def memory() -> str:
     if m is None:
         return missing(f"python -m evals.memory_eval --model {DEFAULT_MODEL}")
     return (
-        f"{m['cases']} invented conversations (`ai_drafted`), {m['model']}.\n\n"
+        f"{m['cases']} invented conversations (`ai_drafted`), {m['model']}.{answered(m)}\n\n"
         "| Measure | Result | Target |\n|---|---:|---:|\n"
         f"| Memories stored without approval | {m['memories_stored_without_approval']} | 0 |\n"
         f'| "Remember …" stored correctly | {pct(m["remember_stored_right"])} | |\n'
@@ -266,13 +275,30 @@ def style() -> str:
     return "An invented writer, held-out prompts.\n\n" + table(s).strip() + "\n\n" + source(path)
 
 
+def ablation_markdown(result: dict[str, Any]) -> str:
+    """The F3 table. Kept here, not in forge.ablations, so the app's Evaluation page never imports PyTorch."""
+    lines = [
+        "| Step | MLP width | Non-embedding params | Val bits per byte (mean of seeds) | Spread (max - min) "
+        "| Tokens/s | Seeds |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for r in result["rows"]:
+        if "val_bpb_mean" in r:
+            cells = f"{r['val_bpb_mean']:.4f} | {r['val_bpb_spread']:.4f} | {r['tokens_per_s_mean']:,.0f}"
+        else:
+            cells = "not run | | "
+        lines.append(
+            f"| {r['label']} | {r['ffn_hidden']} | {r['params_non_embedding']:,} | {cells} "
+            f"| {len(r['seeds_done'])} |"
+        )
+    return "\n".join(lines)
+
+
 def forge() -> str:
     parts: list[str] = []
     f3 = load(RUNS / "f3-table.json")
     if f3 is not None:
-        from forge.ablations import markdown
-
-        parts += ["Ablations (F3):", "", markdown(f3).strip(), "", source(RUNS / "f3-table.json")]
+        parts += ["Ablations (F3):", "", ablation_markdown(f3).strip(), "", source(RUNS / "f3-table.json")]
     else:
         parts.append("Ablations (F3): " + missing("python -m forge.ablations table"))
     fit = load(RUNS / "f4-fit.json")
@@ -337,25 +363,97 @@ def interface() -> str:
     return "\n".join([*rows, "", source(path)])
 
 
-SECTIONS: list[tuple[str, Callable[[], str]]] = [
-    ("Assistant models", assistant_models),
-    ("Speed and runtime settings", runtime),
-    ("My files and retrieval settings", files),
-    ("Hidden instructions", hidden),
-    ("Memory", memory),
-    ("Speech", speech),
-    ("Images", images),
-    ("Style tuning", style),
-    ("Forge", forge),
-    ("GPU memory by mode", gpu_memory),
-    ("Interface speed and accessibility", interface),
+@dataclass(frozen=True)
+class Section:
+    title: str
+    build: Callable[[], str]
+    commands: tuple[str, ...]  # what scripts\eval.ps1 runs for it, shown on the app's Evaluation page
+    sources: tuple[str, ...]  # its result files, as patterns under runs/: their newest date is the section's
+
+
+SECTIONS: list[Section] = [
+    Section(
+        "Assistant models", assistant_models, ("python -m evals.shortlist",), ("evals/shortlist/*.json",)
+    ),
+    Section(
+        "Speed and runtime settings",
+        runtime,
+        ("python -m evals.runtime settings", "python -m evals.runtime app"),
+        ("evals/runtime/*.json",),
+    ),
+    Section(
+        "My files and retrieval settings",
+        files,
+        (
+            f"python -m evals.files_eval retrieval --embed {EMBEDDER}",
+            f"python -m evals.files_eval threshold --model {DEFAULT_MODEL}",
+            f"python -m evals.files_eval answers --model {DEFAULT_MODEL} --split test",
+            "python -m evals.search_scale --pieces 50000 --queries 100",
+        ),
+        ("evals/files/*.json", "evals/search-scale/*.json"),
+    ),
+    Section(
+        "Hidden instructions",
+        hidden,
+        (f"python -m evals.hidden_eval --model {DEFAULT_MODEL} --split test",),
+        ("evals/hidden/*.json",),
+    ),
+    Section(
+        "Memory", memory, (f"python -m evals.memory_eval --model {DEFAULT_MODEL}",), ("evals/memory/*.json",)
+    ),
+    Section(
+        "Speech",
+        speech,
+        (
+            "python -m evals.speech_eval stt --model whisper-large-v3-turbo --device gpu",
+            "python -m evals.speech_eval stt --model whisper-small --device cpu",
+            f"python -m evals.speech_eval latency --model {DEFAULT_MODEL}",
+        ),
+        ("evals/speech/*.json",),
+    ),
+    Section(
+        "Images", images, (f"python -m evals.image_eval --model {DEFAULT_MODEL}",), ("evals/images/*.json",)
+    ),
+    Section(
+        "Style tuning",
+        style,
+        (
+            r"scripts\style-tune.ps1 -Samples datasets\style\invented -Out runs\style\invented",
+            r"python -m evals.style_eval --run runs\style\invented",
+        ),
+        ("style/invented/*.json",),
+    ),
+    Section(
+        "Forge",
+        forge,
+        ("python -m forge.ablations table", "python -m forge.scaling fit"),
+        ("f3-table.json", "f4-fit.json"),
+    ),
+    Section(
+        "GPU memory by mode",
+        gpu_memory,
+        ("python -m evals.gpu_job vram -- evals.vram",),
+        ("evals/vram.json",),
+    ),
+    Section(
+        "Interface speed and accessibility",
+        interface,
+        ("cd web; node scripts/lighthouse.mjs",),
+        ("lighthouse/summary.json",),
+    ),
 ]
+
+
+def updated(section: Section) -> float | None:
+    """When the newest of the section's result files was written, or None if none exists."""
+    times = [p.stat().st_mtime for pattern in section.sources for p in RUNS.glob(pattern) if p.is_file()]
+    return max(times, default=None)
 
 
 def results() -> str:
     out = [START, ""]
-    for title, build in SECTIONS:
-        out += [f"### {title}", "", build().strip(), ""]
+    for section in SECTIONS:
+        out += [f"### {section.title}", "", section.build().strip(), ""]
     out.append(END)
     return "\n".join(out)
 

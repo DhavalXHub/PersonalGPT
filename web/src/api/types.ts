@@ -236,3 +236,28 @@ export interface SpeechPlan {
   chunks: string[];
   reason: string | null;
 }
+
+export interface PrivacyPage {
+  network: {
+    guard: boolean;
+    refused: number;
+    check: {
+      time: number;
+      file: string;
+      passed: number;
+      total: number;
+      outside_connections: number;
+      looks: number | null;
+      failed_looks: number | null;
+      wifi_off: boolean;
+    } | null;
+  };
+  locations: { what: string; path: string; exists: boolean }[];
+  indexed: { folders: number; files: number; passages: number };
+  remembered: { memories: number; notes: number; todos: number };
+}
+
+export interface EvaluationPage {
+  command: string;
+  sections: { title: string; markdown: string; commands: string[]; updated: number | null }[];
+}

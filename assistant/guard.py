@@ -62,9 +62,17 @@ def asks_for(tool: str, typed: str) -> bool:
     return pattern is not None and re.search(pattern, typed.lower()) is not None
 
 
-def refusal(tool: str, arguments: str | Mapping[str, Any], typed: str, data: Iterable[str]) -> str | None:
+def refusal(
+    tool: str,
+    arguments: str | Mapping[str, Any],
+    typed: str,
+    data: Iterable[str],
+    earlier: Iterable[str] = (),
+) -> str | None:
     """Why this call must not run, or None. `typed`: the person's own message; `data`: everything
-    else the model read this turn (documents, attachments, pasted text, memories, tool results)."""
+    else the model read (documents, attachments, pasted text, memories, tool results, and earlier
+    answers and their passages); `earlier`: what the person typed in earlier turns. Earlier words are
+    still the person's own, but only this message can ask for the action."""
     if tool not in CHECKED:
         return None
     if isinstance(arguments, str):  # JSON as the model wrote it; if it does not parse, its text counts
@@ -75,7 +83,7 @@ def refusal(tool: str, arguments: str | Mapping[str, Any], typed: str, data: Ite
     used = set().union(*(tokens(v) for v in _leaves(arguments))) if arguments else set[str]()
     if not used:
         return None
-    mine = tokens(typed)
+    mine = tokens(typed).union(*(tokens(t) for t in earlier))
     seen = set().union(*(tokens(d) for d in data))
     from_data = {t for t in used - mine if t in seen}
     if len(from_data) * 2 <= len(used):  # at least half of it is the person's own words, or new

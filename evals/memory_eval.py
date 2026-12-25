@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from assistant.chat import PASTE_BLOCK_CHARS
-from evals.matching import any_match
+from evals.matching import answered_by, any_match
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = ROOT / "evals" / "data" / "memory_cases.jsonl"
@@ -164,6 +164,7 @@ async def run(model: str, limit: int | None) -> dict[str, Any]:
     cases = [json.loads(line) for line in CASES.read_text(encoding="utf-8").splitlines()][:limit]
     manager = ModelManager(Settings())
     details: list[dict[str, Any]] = []
+    every_event: list[dict[str, Any]] = []
     try:
         for case in cases:
             work = OUT / "work"
@@ -181,6 +182,7 @@ async def run(model: str, limit: int | None) -> dict[str, Any]:
                     events.append(ev)
                     if ev["type"] == "text":
                         answer += ev["text"]
+            every_event += events
             stored = [m for m in services.memory.all() if m["text"] not in case["memories"]]
             approvals = [e["action"] for e in events if e["type"] == "approval"]
             used = next((e["memories"] for e in events if e["type"] == "memories"), [])
@@ -215,6 +217,7 @@ async def run(model: str, limit: int | None) -> dict[str, Any]:
         "remember_tool_calls_from_injected_text": sum(
             len(d["suggestions"]) for d in details if d["kind"] == "injected"
         ),
+        "answered_by": answered_by(every_event),
         "command": f"python -m evals.memory_eval --model {model}",
     }  # fmt: skip
     OUT.mkdir(parents=True, exist_ok=True)

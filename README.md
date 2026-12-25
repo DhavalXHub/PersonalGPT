@@ -19,6 +19,8 @@ Built with AI assistance (Claude Code), from a written specification. Every numb
 - **Images** go to a model that can see (Qwen3.5 4B with its vision projector).
 - **Style tuning.** A QLoRA adapter learns your writing from `personal\writing`. It turns itself on only if answers come out closer to your style and no worse at anything else.
 - **Forge studio.** Watch, pause and compare training runs, and look inside a saved model.
+- **Privacy page.** Where every kind of data lives, what is indexed and remembered, the measured network status (the connection guard's own count and the last offline check), and buttons that export, restore or delete everything.
+- **Evaluation page.** The latest result of every evaluation, with its date and the commands that produce it, read from the saved result files.
 
 | | |
 |---|---|
@@ -93,9 +95,8 @@ The full story of the runs, including what went wrong, is in [`docs/FORGE.md`](d
   - A socket guard refuses any connection that is not to this machine. It runs in the backend, in training and in every evaluation (`tests/test_source_rules.py`).
   - The browser tests check that no request leaves the page's own origin.
 - **Browser requests:** the backend refuses requests from other sites, from other localhost ports and from DNS-rebinding names. It does this with a Host check, an Origin check, Sec-Fetch-Site and a SameSite=Strict session cookie (`tests/test_app.py`, `web/e2e/cross-site.spec.ts`).
-- **Files:** the app reads only folders you add, after resolving links. System folders, whole drives and the app's own folder are refused.
+- **Files:** the app reads only folders you add. Links inside them are listed but never followed. System folders, whole drives and the app's own folder are refused.
 - **Instructions inside data:** documents, tool results and pasted text are wrapped as data. A tool call whose details come from that data, rather than from your own words, is refused (decision 35).
-- **Your data:** Settings → Your data exports, restores and deletes everything the app keeps.
 - **The security review:** [`docs/SECURITY_REVIEW.md`](docs/SECURITY_REVIEW.md) maps the OWASP LLM and web top tens to tests, and lists the risks accepted and the checks that have not run. No app is perfectly secure; that page says where the limits are.
 
 ## Hardware it was built and measured on

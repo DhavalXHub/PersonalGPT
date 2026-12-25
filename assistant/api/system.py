@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from assistant import backup
+from assistant import backup, privacy
 from assistant.services import Services, style_model, style_view
 
 # Each setting and the type it must have (web/src/api/types.ts); None clears a setting.
@@ -103,6 +103,44 @@ def routes(s: Services) -> APIRouter:
             },
             "drives": drives,
         }
+
+    # -- privacy and evaluation pages --------------------------------------------------------------
+    @router.get("/api/privacy")
+    async def privacy_page() -> dict[str, Any]:
+        demo = str(s.settings.demo_files.resolve())
+        folders = [f for f in s.files.folders() if f["path"] != demo]
+        notes = s.db.one("SELECT COUNT(*) AS n FROM notes")
+        todos = s.db.one("SELECT COUNT(*) AS n FROM todos")
+        return {
+            "network": privacy.network(s.settings.runs),
+            "locations": privacy.locations(s.settings),
+            "indexed": {
+                "folders": len(folders),
+                "files": sum(f["indexed_files"] for f in folders),
+                "passages": sum(f["passages"] for f in folders),
+            },
+            "remembered": {
+                "memories": len(s.memory.all()),
+                "notes": notes["n"] if notes else 0,
+                "todos": todos["n"] if todos else 0,
+            },
+        }
+
+    @router.get("/api/evaluations")
+    async def evaluations() -> dict[str, Any]:
+        """The section 10 results as `docs/EVALUATION.md` shows them, each with its commands and the date
+        of its newest result file. Built from the saved files on each request: nothing is cached."""
+        return await asyncio.to_thread(read_evaluations)
+
+    def read_evaluations() -> dict[str, Any]:
+        from evals import report
+
+        sections = [
+            {"title": sec.title, "markdown": sec.build().strip(), "commands": list(sec.commands),
+             "updated": report.updated(sec)}
+            for sec in report.SECTIONS
+        ]  # fmt: skip
+        return {"command": r"scripts\eval.ps1", "sections": sections}
 
     @router.get("/api/models")
     async def models() -> dict[str, Any]:

@@ -12,7 +12,15 @@ from hypothesis import strategies as st
 from assistant.files import extract as extract_module
 from assistant.files.chunk import MAX_CHUNK_CHARS, MAX_WORDS, chunk_sections
 from assistant.files.extract import ExtractError, Section, decode, extract
-from assistant.files.paths import LINK_NOT_FOLLOWED, FolderError, check_folder, inside, walk
+from assistant.files.paths import (
+    LINK_NOT_FOLLOWED,
+    ONLINE_ONLY,
+    THROUGH_LINK,
+    FolderError,
+    check_folder,
+    inside,
+    walk,
+)
 from assistant.files.worker import IsolatedReader, extract_isolated
 from assistant.winjob import KillOnCloseJob
 from evals.docgen import make_docx, make_pdf
@@ -362,3 +370,44 @@ def test_links_in_a_folder_are_listed_but_never_followed(
     assert inside(folder, folder / "notes.md") is None
     assert inside(folder, folder / "more" / "inner.md") is None
     assert followed == []
+
+
+def test_online_only_files_and_folders_are_listed_but_never_read(tmp_path: Path) -> None:
+    """A OneDrive file that lives only in the cloud is a placeholder: opening or reading it makes the sync
+    client download it, a connection the socket guard cannot see, and gigabytes on the drive. Scans read
+    every one (round 6, row 6.2). Windows marks them with attributes; this test sets the one a user can."""
+    if sys.platform != "win32":
+        pytest.skip("file attributes are Windows only")
+    import ctypes
+
+    folder = (tmp_path / "notes").resolve()
+    write(folder / "here.md", "# Here\n\nOn this disk.")
+    cloud = write(folder / "cloud.md", "# Cloud\n\nOnly a placeholder in real life.")
+    synced = folder / "synced"
+    write(synced / "inner.md", "Inside an online-only folder.")
+    kernel = ctypes.windll.kernel32
+    for path in (cloud, synced):
+        assert kernel.SetFileAttributesW(str(path), kernel.GetFileAttributesW(str(path)) | 0x1000)  # OFFLINE
+    found = {p.relative_to(folder).as_posix(): reason for p, reason in walk(folder)}
+    assert found == {"cloud.md": ONLINE_ONLY, "here.md": None, "synced": ONLINE_ONLY}
+    assert inside(folder, cloud) is None and inside(folder, synced / "inner.md") is None  # read_file too
+    assert inside(folder, folder / "here.md") == folder / "here.md"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")
+def test_a_folder_typed_through_a_link_is_refused_before_it_is_followed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Adding a folder resolved the typed path, which follows any link on the way: a symbolic link can lead
+    to a network path, and following it contacts that host (round 6, row 6.5)."""
+    import _winapi
+
+    real = tmp_path / "real"
+    write(real / "notes" / "beans.md", "Beans.")
+    _winapi.CreateJunction(str(real), str(tmp_path / "via"))
+    followed = _follows(monkeypatch, [tmp_path / "via"])
+    with pytest.raises(FolderError, match="goes through a link"):
+        check_folder(str(tmp_path / "via" / "notes"), tmp_path / "app")
+    assert followed == []
+    assert THROUGH_LINK.startswith("That path goes through a link")
+    assert check_folder(str(real / "notes"), tmp_path / "app") == (real / "notes").resolve()

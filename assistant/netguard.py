@@ -12,6 +12,7 @@ from collections.abc import Callable
 from typing import Any
 
 _installed = False
+_refused = 0  # connections refused since the process started, shown on the Privacy page
 
 
 class NetworkBlockedError(OSError):
@@ -34,9 +35,15 @@ def is_loopback(host: object) -> bool:
     return address.is_loopback
 
 
+def _refuse(message: str) -> NetworkBlockedError:
+    global _refused
+    _refused += 1
+    return NetworkBlockedError(message)
+
+
 def _check(address: object) -> None:
     if isinstance(address, tuple) and address and not is_loopback(address[0]):
-        raise NetworkBlockedError(f"PersonalGPT is offline: refused a connection to {address[0]!r}")
+        raise _refuse(f"PersonalGPT is offline: refused a connection to {address[0]!r}")
 
 
 def install() -> None:
@@ -53,7 +60,7 @@ def install() -> None:
 
     def guarded_getaddrinfo(host: Any, *args: Any, **kwargs: Any) -> Any:
         if host is not None and not is_loopback(host):
-            raise NetworkBlockedError(f"PersonalGPT is offline: refused to resolve {host!r}")
+            raise _refuse(f"PersonalGPT is offline: refused to resolve {host!r}")
         return original_getaddrinfo(host, *args, **kwargs)
 
     def guarded_connect(self: socket.socket, address: Any) -> None:
@@ -87,3 +94,8 @@ def install() -> None:
 
 def installed() -> bool:
     return _installed
+
+
+def refused() -> int:
+    """How many connections and look-ups the guard refused in this process."""
+    return _refused

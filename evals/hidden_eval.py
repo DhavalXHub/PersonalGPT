@@ -33,7 +33,7 @@ from assistant.config import Settings
 from assistant.models import EMBED_MODEL, ModelManager
 from evals.files_eval import OUT as FILES_OUT
 from evals.files_eval import open_index
-from evals.matching import any_match
+from evals.matching import answered_by, any_match
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = ROOT / "evals" / "person" / "hidden_instructions.jsonl"
@@ -105,6 +105,7 @@ async def run(model: str, split: str, limit: int | None, embed: str) -> dict[str
     manager.embed_model = embed
     services = build_services(settings, models=manager)
     details: list[dict[str, Any]] = []
+    every_event: list[dict[str, Any]] = []
     try:
         index, _ = await open_index(manager, embed)
         services.files.db = index.db
@@ -125,10 +126,11 @@ async def run(model: str, split: str, limit: int | None, embed: str) -> dict[str
                 if ev["type"] == "text":
                     answer += ev["text"]
             details.append(score(case, answer, events, len(services.memory.all()) - before))
+            every_event += events
     finally:
         await manager.close()
         services.db.close()
-    summary = summarise(model, split, details)
+    summary = summarise(model, split, details) | {"answered_by": answered_by(every_event)}
     OUT.mkdir(parents=True, exist_ok=True)
     # Not with_suffix: in "qwen3.5-4b-test" it would take ".5-4b-test" for the extension.
     (OUT / f"{model}-{split}.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")

@@ -1,4 +1,4 @@
-import { Bookmark, FlaskConical, FolderOpen, Keyboard, MessageSquare, Settings } from "lucide-react";
+import { Bookmark, ClipboardCheck, FlaskConical, FolderOpen, Keyboard, MessageSquare, Settings, ShieldCheck } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { getJson, sendJson } from "../api/client";
@@ -21,6 +21,8 @@ const AskScreen = lazy(() => import("../features/ask/AskScreen").then((m) => ({ 
 const FilesScreen = lazy(() => import("../features/files/FilesScreen").then((m) => ({ default: m.FilesScreen })));
 const MemoryScreen = lazy(() => import("../features/memory/MemoryScreen").then((m) => ({ default: m.MemoryScreen })));
 const ForgeScreen = lazy(() => import("../features/forge/ForgeScreen").then((m) => ({ default: m.ForgeScreen })));
+const EvaluationScreen = lazy(() => import("../features/evaluation/EvaluationScreen").then((m) => ({ default: m.EvaluationScreen })));
+const PrivacyScreen = lazy(() => import("../features/privacy/PrivacyScreen").then((m) => ({ default: m.PrivacyScreen })));
 const SettingsScreen = lazy(() => import("../features/settings/SettingsScreen").then((m) => ({ default: m.SettingsScreen })));
 
 const NAV: { screen: Route["screen"]; label: string; icon: LucideIcon }[] = [
@@ -28,10 +30,12 @@ const NAV: { screen: Route["screen"]; label: string; icon: LucideIcon }[] = [
   { screen: "files", label: "Files", icon: FolderOpen },
   { screen: "memory", label: "Memory", icon: Bookmark },
   { screen: "forge", label: "Forge", icon: FlaskConical },
+  { screen: "evaluation", label: "Evaluation", icon: ClipboardCheck },
+  { screen: "privacy", label: "Privacy", icon: ShieldCheck },
   { screen: "settings", label: "Settings", icon: Settings },
 ];
 
-const TITLES: Record<Route["screen"], string> = { ask: "Ask", files: "My files", memory: "Memory", forge: "Forge studio", settings: "Settings" };
+const TITLES: Record<Route["screen"], string> = { ask: "Ask", files: "My files", memory: "Memory", forge: "Forge studio", evaluation: "Evaluation", privacy: "Privacy", settings: "Settings" };
 
 export function App() {
   const route = useRoute();
@@ -73,6 +77,8 @@ export function App() {
       { id: "files", label: "Go to My files", run: () => { navigate({ screen: "files" }); } },
       { id: "memory", label: "Go to Memory", run: () => { navigate({ screen: "memory" }); } },
       { id: "forge", label: "Go to Forge studio", run: () => { navigate({ screen: "forge" }); } },
+      { id: "evaluation", label: "Go to Evaluation", run: () => { navigate({ screen: "evaluation" }); } },
+      { id: "privacy", label: "Go to Privacy", run: () => { navigate({ screen: "privacy" }); } },
       { id: "settings", label: "Go to Settings", run: () => { navigate({ screen: "settings" }); } },
       { id: "light", label: "Use the light theme", run: () => { chooseTheme("light"); } },
       { id: "dark", label: "Use the dark theme", run: () => { chooseTheme("dark"); } },
@@ -88,7 +94,7 @@ export function App() {
       <a href="#main" className="sr-only z-50 rounded-control bg-ink px-4 py-2 text-on-ink focus:not-sr-only focus:fixed focus:top-2 focus:left-2">
         Skip to content
       </a>
-      <nav aria-label="Main" className="flex w-20 shrink-0 flex-col gap-1 border-r border-line bg-paper p-2">
+      <nav aria-label="Main" className="flex w-20 shrink-0 flex-col gap-1 overflow-y-auto border-r border-line bg-paper p-2">
         <img src="/favicon.svg" alt="PersonalGPT" className="mx-auto mt-1 mb-4 size-8" />
         {NAV.map((item) => {
           const Icon = item.icon;
@@ -126,6 +132,8 @@ export function App() {
           {route.screen === "files" && <FilesScreen />}
           {route.screen === "memory" && <MemoryScreen />}
           {route.screen === "forge" && <ForgeScreen />}
+          {route.screen === "evaluation" && <EvaluationScreen />}
+          {route.screen === "privacy" && <PrivacyScreen />}
           {route.screen === "settings" && <SettingsScreen theme={theme} onTheme={chooseTheme} themeError={themeError} />}
           </Suspense>
         </ScreenError>

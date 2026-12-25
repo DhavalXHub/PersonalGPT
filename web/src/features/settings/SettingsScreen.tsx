@@ -4,7 +4,6 @@ import { Notice } from "../../components/Notice";
 import { Personas } from "./Personas";
 import { Voice } from "./VoiceSettings";
 import { WritingStyle } from "./WritingStyle";
-import { YourData } from "./YourData";
 
 interface SettingsScreenProps {
   theme: ThemeChoice;
@@ -43,7 +42,6 @@ export function SettingsScreen({ theme, onTheme, themeError }: SettingsScreenPro
         <Voice />
         <WritingStyle />
         <Personas />
-        <YourData />
       </div>
     </div>
   );

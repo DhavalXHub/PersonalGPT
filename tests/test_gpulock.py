@@ -113,3 +113,29 @@ def test_a_lock_file_open_elsewhere_is_read_as_absent_and_deleted_on_a_retry(
     assert lock.holder() is None  # unreadable for a moment: no crash
     lock.release()  # the delete fails twice, then succeeds
     assert busy == {"reads": 0, "deletes": 0} and not lock.lock_path.exists()
+
+
+def test_a_waiting_job_never_overwrites_another_jobs_request(tmp_path: Path) -> None:
+    """Round 6, row 6.4: a paused training run, seeing the assistant's name on the lock, asked it to give
+    the GPU up by overwriting the request an evaluation keeps for its whole run. The evaluation's models
+    then went to the CPU and training took the GPU back midway."""
+    import os
+    import time
+
+    lock = GpuLock(tmp_path)
+    now = time.time()  # a record older than its process reads as a reused pid, so as dead
+    evaluation = {"pid": os.getppid(), "job": "files-retrieval", "since": now}  # another live process
+    lock.lock_path.write_text(json.dumps({"pid": os.getppid(), "job": "assistant", "since": now}))
+    lock.request_path.write_text(json.dumps(evaluation))
+    assert not lock.wait_to_resume("train f5", poll=0.01, waiting=lambda _holder: False)
+    assert json.loads(lock.request_path.read_text()) == evaluation
+
+
+def test_release_with_a_job_name_leaves_another_jobs_lock_alone(tmp_path: Path) -> None:
+    lock = GpuLock(tmp_path)
+    assert lock.try_acquire("vram")
+    lock.release("assistant")  # a model manager inside the evaluation letting its models go
+    holder = lock.holder()
+    assert holder is not None and holder["job"] == "vram"
+    lock.release("vram")
+    assert lock.holder() is None

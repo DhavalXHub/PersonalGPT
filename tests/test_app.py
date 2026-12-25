@@ -4,6 +4,8 @@ import asyncio
 import dataclasses
 import json
 import os
+import subprocess
+import sys
 import time
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -22,6 +24,7 @@ from assistant.engines.mock import MockEngine, MockReply
 from assistant.models import EMBED_MODEL, ModelManager
 from assistant.services import build_services
 from forge.gpulock import GpuLock
+from forge.paths import ROOT
 
 BASE = "http://127.0.0.1:8765"
 TOKEN = "test-session-token"
@@ -1029,3 +1032,130 @@ def test_questions_are_embedded_on_the_cpu_and_the_gpu_embedder_lives_only_while
         assert getattr(query, "stopped", False)
 
     asyncio.run(flow())
+
+
+def test_the_privacy_page_shows_where_data_lives_and_the_measured_network_status(
+    client: TestClient, settings: Settings
+) -> None:
+    """Section 8 must-have 10 (row 6.1). The network status is measured: the guard's own count and the
+    newest saved offline check, never a claim. A damaged result file is skipped, not shown."""
+    checks = settings.runs / "offline-check"
+    checks.mkdir()
+    old = {"time": 100.0, "checks": [{"check": "chat", "ok": False}], "outside_connections": [1]}
+    ran = [{"check": "chat", "ok": True}, {"check": "files", "ok": True}, {"check": "speech", "ok": False}]
+    new = {"time": 200.0, "checks": ran, "outside_connections": [], "looks": 320, "failed_looks": 0}
+    (checks / "a.json").write_text(json.dumps(new), encoding="utf-8")
+    (checks / "b.json").write_text(json.dumps(old), encoding="utf-8")
+    (checks / "c.json").write_text("{not json", encoding="utf-8")
+    page = client.get("/api/privacy").json()
+    check = page["network"]["check"]
+    assert check["file"] == "runs/offline-check/a.json"
+    assert (check["passed"], check["total"], check["outside_connections"], check["looks"]) == (2, 3, 0, 320)
+    assert isinstance(page["network"]["refused"], int)
+    where = {row["what"].split(",")[0]: row for row in page["locations"]}
+    assert where["Conversations"]["path"] == str(settings.db_path)
+    assert all(Path(row["path"]).is_relative_to(settings.root) for row in page["locations"])
+    assert page["indexed"] == {
+        "folders": 0,
+        "files": 0,
+        "passages": 0,
+    }  # the invented demo files are not yours
+    assert page["remembered"] == {"memories": 0, "notes": 0, "todos": 0}
+    client.post("/api/memories", json={"text": "Invented fact: the test bike is blue."})
+    assert client.get("/api/privacy").json()["remembered"]["memories"] == 1
+
+
+def test_the_privacy_page_says_when_no_offline_check_has_run(client: TestClient) -> None:
+    assert client.get("/api/privacy").json()["network"]["check"] is None
+
+
+def test_the_evaluation_page_shows_saved_results_and_the_command_for_the_rest(
+    client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Section 8 must-have 12 (row 6.1): every section of docs/EVALUATION.md, built from the saved result
+    files; a section with no result says so and gives its command, with no number."""
+    from evals import report
+
+    monkeypatch.setattr(report, "ROOT", settings.root)
+    monkeypatch.setattr(report, "RUNS", settings.runs)
+    monkeypatch.setattr(report, "EVALS", settings.runs / "evals")
+    page = client.get("/api/evaluations").json()
+    assert [s["title"] for s in page["sections"]] == [s.title for s in report.SECTIONS]
+    for section in page["sections"]:
+        assert section["updated"] is None and "Not run yet" in section["markdown"], section["title"]
+        assert section["commands"], section["title"]
+    lighthouse = settings.runs / "lighthouse" / "summary.json"
+    lighthouse.parent.mkdir()
+    ask = {"performance": 97, "accessibility": 100, "best_practices": 96, "lcp_ms": 812, "tbt_ms": 0}
+    lighthouse.write_text(json.dumps({"lighthouse": "13.0.0", "preset": "desktop", "screens": {"ask": ask}}))
+    shown = {s["title"]: s for s in client.get("/api/evaluations").json()["sections"]}
+    ui = shown["Interface speed and accessibility"]
+    assert ui["updated"] == pytest.approx(lighthouse.stat().st_mtime)
+    assert "| Ask | 97 | 100 | 96 | 812 ms | 0 ms |" in ui["markdown"]
+    assert "runs/lighthouse/summary.json" in ui["markdown"]
+
+
+def test_the_evaluation_page_loads_neither_pytorch_nor_pyarrow(tmp_path: Path) -> None:
+    """Building every section, Forge's F3 table included, must stay light: the page runs inside the app."""
+    (tmp_path / "runs").mkdir()
+    (tmp_path / "runs" / "f3-table.json").write_text(json.dumps({"rows": [{"label": "GPT-2 baseline",
+        "ffn_hidden": 1536, "params_non_embedding": 10, "val_bpb_mean": 1.5, "val_bpb_spread": 0.01,
+        "tokens_per_s_mean": 1000, "seeds_done": [1]}]}))  # fmt: skip
+    code = (
+        "import sys\nfrom evals import report\n"
+        "text = ''.join(s.build() for s in report.SECTIONS)\n"
+        "print('GPT-2 baseline' in text, 'torch' in sys.modules, 'pyarrow' in sys.modules)\n"
+    )
+    env = {**os.environ, "PERSONALGPT_ROOT": str(tmp_path), "CUDA_VISIBLE_DEVICES": ""}
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, cwd=ROOT, env=env, timeout=120
+    )
+    assert result.stdout.split() == ["True", "False", "False"], result.stderr
+
+
+def test_resources_show_gpu_memory_ram_drives_and_what_is_loaded(
+    client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Must-have 11 (row 6.1): VRAM, RAM and loaded models, and who holds the GPU while training runs."""
+    from forge import gpustat
+
+    reading = gpustat.GpuStat(temp_c=51, power_w=None, sm_clock_mhz=None, mem_used_mib=2048,
+                              mem_total_mib=6141, util_pct=40)  # fmt: skip
+    monkeypatch.setattr(gpustat, "query_gpu", lambda: reading)
+    first = client.get("/api/resources").json()
+    assert first["gpu"] == {"used_mib": 2048, "total_mib": 6141, "temp_c": 51, "util_pct": 40}
+    assert first["ram"]["app_gb"] > 0 and first["ram"]["free_gb"] > 0
+    assert set(first["drives"]) == {"project", "system"} and first["loaded"] == []
+    assert first["gpu_busy_with"] is None
+    (settings.runs / "gpu.lock").write_text(
+        json.dumps({"pid": os.getppid(), "job": "train f5", "since": time.time()})
+    )
+    cid = new_conversation(client)
+    client.post(f"/api/conversations/{cid}/messages", json={"text": "hello"})
+    later = client.get("/api/resources").json()
+    assert later["gpu_busy_with"] == "train f5"
+    assert {"id": "qwen3.5-0.8b", "device": "cpu"} in later["loaded"]
+    monkeypatch.setattr(gpustat, "query_gpu", lambda: None)
+    assert client.get("/api/resources").json()["gpu"] is None  # no GPU found, said plainly
+
+
+def test_a_model_manager_inside_an_evaluation_keeps_the_evaluations_lock(
+    settings: Settings, world: World
+) -> None:
+    """Round 6, row 6.4: evals/vram.py makes and closes a manager for each row inside one held GPU lock.
+    Closing released that lock (same process), the next model took it as "assistant", and a paused
+    training run could then take the GPU midway."""
+    lock = GpuLock(settings.runs)
+
+    async def go() -> None:
+        with lock.held("vram"):
+            for _ in range(2):
+                manager = ModelManager(settings, factory=world.factory, lock=lock)
+                await manager.chat_engine("qwen3.5-4b")
+                assert ("qwen3.5-4b", "gpu") in world.engines
+                await manager.close()
+                holder = lock.holder()
+                assert holder is not None and holder["job"] == "vram"
+
+    asyncio.run(go())
+    assert lock.holder() is None  # held() lets it go at the end

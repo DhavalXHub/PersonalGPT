@@ -22,7 +22,8 @@ export function ResourcesPopover() {
   );
 }
 
-function ResourcesBody() {
+/** `section`: shown as a section of a page, with a heading the size of the page's others. */
+export function ResourcesBody({ section = false }: { section?: boolean }) {
   const [data, setData] = useState<Resources | null>(null);
   const [error, setError] = useState(false);
   useEffect(() => {
@@ -53,7 +54,7 @@ function ResourcesBody() {
   const gpu = data.gpu;
   return (
     <div className="flex flex-col gap-3 text-ui">
-      <h2 className="font-semibold">Resources</h2>
+      <h2 className={section ? "text-h3 font-semibold" : "font-semibold"}>Resources</h2>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 num">
         <dt className="text-muted">GPU memory</dt>
         <dd>{gpu ? `${(gpu.used_mib / 1024).toFixed(1)} of ${(gpu.total_mib / 1024).toFixed(1)} GB` : "no GPU found"}</dd>

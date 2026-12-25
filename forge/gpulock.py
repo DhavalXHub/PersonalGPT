@@ -52,9 +52,11 @@ class GpuLock:
             json.dump({"pid": os.getpid(), "job": job, "since": time.time()}, handle)
         return True
 
-    def release(self) -> None:
+    def release(self, job: str | None = None) -> None:
+        """Let the lock go if this process holds it, and, when `job` is given, only under that name: a
+        model manager inside an evaluation must never drop the evaluation's lock (round 6, row 6.4)."""
         info = _read(self.lock_path)
-        if info is not None and info.get("pid") == os.getpid():
+        if info is not None and info.get("pid") == os.getpid() and job in (None, info.get("job")):
             _unlink(self.lock_path)
 
     def request_pause(self, job: str) -> None:
@@ -90,7 +92,9 @@ class GpuLock:
         try:
             while self.pause_requested() or not self.try_acquire(job):
                 holder = str((self.holder() or {}).get("job", "another job"))
-                if holder == ASSISTANT_JOB and not asked:
+                # Ask the assistant to give the GPU up, but never over another job's waiting request: that
+                # job (an evaluation) would lose the GPU to this one midway (round 6, row 6.4).
+                if holder == ASSISTANT_JOB and not asked and not self.pause_requested():
                     self.request_pause(job)
                     asked = True
                 if waiting is not None and not waiting(holder):

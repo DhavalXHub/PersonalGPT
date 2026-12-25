@@ -108,24 +108,6 @@ def table() -> dict[str, Any]:
     return result
 
 
-def markdown(result: dict[str, Any]) -> str:
-    lines = [
-        "| Step | MLP width | Non-embedding params | Val bits per byte (mean of seeds) | Spread (max - min) "
-        "| Tokens/s | Seeds |",
-        "|---|---|---|---|---|---|---|",
-    ]
-    for r in result["rows"]:
-        if "val_bpb_mean" in r:
-            cells = f"{r['val_bpb_mean']:.4f} | {r['val_bpb_spread']:.4f} | {r['tokens_per_s_mean']:,.0f}"
-        else:
-            cells = "not run | | "
-        lines.append(
-            f"| {r['label']} | {r['ffn_hidden']} | {r['params_non_embedding']:,} | {cells} "
-            f"| {len(r['seeds_done'])} |"
-        )
-    return "\n".join(lines)
-
-
 def run_all() -> None:
     from forge.train import TrainConfig, run_config
 
@@ -147,7 +129,9 @@ def main() -> None:
     elif args.action == "run":
         run_all()
     else:
-        print(markdown(table()))  # noqa: T201
+        from evals.report import ablation_markdown
+
+        print(ablation_markdown(table()))  # noqa: T201
 
 
 if __name__ == "__main__":

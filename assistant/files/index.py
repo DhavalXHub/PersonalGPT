@@ -25,7 +25,16 @@ from assistant.db import Database, new_id, now
 from assistant.engines.base import Embedder, Reranker, embedder_id
 from assistant.files.chunk import chunk_sections
 from assistant.files.extract import SUPPORTED
-from assistant.files.paths import FolderError, check_folder, inside, on_local_drive, overlap, walk, within
+from assistant.files.paths import (
+    FolderError,
+    check_folder,
+    inside,
+    on_local_drive,
+    overlap,
+    through_link,
+    walk,
+    within,
+)
 from assistant.files.worker import Extracted, IsolatedReader, extract_isolated
 
 EMBED_BATCH = 16
@@ -253,6 +262,11 @@ class FileIndex:
         root = Path(folder["path"])
         if not on_local_drive(root):  # its drive letter now names a network share (row 5.1)
             self._set_state(folder_id, "error", "This folder is no longer on a drive of this computer.")
+            return {}
+        if through_link(root):  # replaced by a link since it was added: never followed (row 6.5)
+            self._set_state(
+                folder_id, "error", "This folder, or one above it, is now a link. Links are not followed."
+            )
             return {}
         if not root.is_dir():
             self._set_state(folder_id, "error", "The folder is no longer there.")

@@ -96,3 +96,20 @@ def test_the_file_reader_and_training_on_the_cpu_are_offline_too(start: str) -> 
         [sys.executable, "-c", code], input=b"", capture_output=True, timeout=120, check=True
     )
     assert done.stdout.decode().strip().splitlines()[-1] == "True"
+
+
+def test_the_guard_counts_what_it_refused() -> None:
+    """The Privacy page shows how many connections the guard refused since the app started (row 6.1).
+    Loopback is allowed and not counted."""
+    result = _run_guarded(
+        "import socket\n"
+        "for fn in (lambda: socket.getaddrinfo('example.com', 443),\n"
+        "           lambda: socket.socket().connect(('10.255.255.1', 80))):\n"
+        "    try:\n"
+        "        fn()\n"
+        "    except OSError:\n"
+        "        pass\n"
+        "socket.getaddrinfo('127.0.0.1', 80)\n"
+        "print(netguard.refused())\n"
+    )
+    assert result.stdout.strip() == "2", result.stderr

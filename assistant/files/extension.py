@@ -16,7 +16,7 @@ from typing import Any
 from assistant.chat import ToolOutcome, TurnContext, wrap_data
 from assistant.engines.base import ToolCall, ToolSpec
 from assistant.files.index import FileIndex, Hit
-from assistant.files.paths import inside, on_local_drive, readable
+from assistant.files.paths import inside, on_local_drive, readable, through_link
 from assistant.files.worker import extract_isolated
 from assistant.tools import ToolInputError, check_args
 
@@ -184,7 +184,7 @@ class FilesExtension:
         matches: list[Path] = []
         for folder in self.index.folders():
             root = Path(folder["path"])
-            if not on_local_drive(root):  # its drive letter now names a network share (row 5.1)
+            if not on_local_drive(root) or through_link(root):  # a share, or now a link (rows 5.1, 6.5)
                 continue
             candidate = Path(raw)
             found = inside(root, candidate if candidate.is_absolute() else root / candidate)

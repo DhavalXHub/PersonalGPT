@@ -33,6 +33,7 @@ from assistant.engines.mock import (
 )
 from assistant.models import ModelManager
 from assistant.services import Services, build_services
+from evals import report
 from forge.gpulock import GpuLock
 
 
@@ -163,6 +164,15 @@ FORGE_TEXT = (
 ) * 4
 
 
+def seed_results(settings: Settings) -> None:
+    """One invented result file (made-up numbers), so the Evaluation page has a table to draw."""
+    summary = settings.runs / "lighthouse" / "summary.json"
+    summary.parent.mkdir(parents=True, exist_ok=True)
+    screen = {"performance": 90, "accessibility": 100, "best_practices": 100, "lcp_ms": 1000, "tbt_ms": 0}
+    result = {"lighthouse": "invented", "preset": "desktop", "screens": {"ask": screen}}
+    summary.write_text(json.dumps(result))
+
+
 def seed_forge(settings: Settings) -> None:
     """Two invented training runs with made-up curves (labelled as such) and a tiny untrained model, so the
     studio has something to draw. No GPU, no real training."""
@@ -266,6 +276,7 @@ def main() -> None:
             path.write_bytes(b"GGUF")
         (tmp / "runs").mkdir()
         settings = DemoSettings(root=tmp, port=args.port, personal_dir=tmp / "personal")
+        report.ROOT, report.RUNS, report.EVALS = tmp, settings.runs, settings.runs / "evals"  # the test runs
         demo = Demo()
         manager = ModelManager(
             settings,
@@ -280,6 +291,7 @@ def main() -> None:
         if not args.fresh:
             seed(services)
             seed_forge(settings)
+            seed_results(settings)
         app = create_app(services)
         logging.getLogger("uvicorn.access").disabled = True
         uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False, log_level="warning")

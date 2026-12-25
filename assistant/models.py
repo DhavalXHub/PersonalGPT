@@ -187,7 +187,7 @@ class ModelManager:
     def _release_gpu_if_idle(self) -> None:
         """The one place the lock is let go: only when nothing is on the GPU or on its way there."""
         if not self._gpu_in_use():
-            self.lock.release()
+            self.lock.release(ASSISTANT_JOB)  # never the lock an evaluation in this process holds
 
     def _gpu_busy(self) -> bool:
         """An answer streams from a model on the GPU, or an embedding or rerank call runs there."""
@@ -211,7 +211,7 @@ class ModelManager:
             async with self._loading, self._retrieval_lock, self._voice_lock:
                 if not self._gpu_busy():
                     await self.unload(device="gpu")
-                    self.lock.release()
+                    self.lock.release(ASSISTANT_JOB)
                     break
             await asyncio.sleep(0.05)
         logs.event("gpu_yielded", job=(self.lock.holder() or {}).get("job"))

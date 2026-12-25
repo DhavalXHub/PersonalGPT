@@ -69,14 +69,14 @@ no file names, no error messages. It rotates at 2 MB and keeps three old files. 
 
 ## Back up
 
-In the app: **Settings → Your data → Export everything** saves `personalgpt-export-<date>.zip` with
+In the app: **Privacy → Your data → Export everything** saves `personalgpt-export-<date>.zip` with
 everything the app keeps. The zip is not encrypted, so keep it somewhere only you can read.
 
 Without the app: stop it, then copy the `personal\` folder.
 
 ## Restore
 
-In the app: **Settings → Your data → Restore from an export**, choose the zip, and confirm. Everything
+In the app: **Privacy → Your data → Restore from an export**, choose the zip, and confirm. Everything
 in the app is replaced by the export. The restore refuses archives that are not PersonalGPT exports,
 that contain links or paths outside their folder, that expand far beyond their size, or whose
 database is damaged or from a newer version; nothing changes unless every check passes.
@@ -85,7 +85,7 @@ Without the app: stop it, then put a copied `personal\` folder back in place.
 
 ## Delete everything
 
-**Settings → Your data → Delete everything**, then type `delete everything`. Every chat, memory,
+**Privacy → Your data → Delete everything**, then type `delete everything`. Every chat, memory,
 note, to-do, setting, persona, image and file sent in chats, and the style adapter is removed, and
 the database is compacted so the deleted text is not left in the file. Your own folders and
 `personal\writing\` are not touched.

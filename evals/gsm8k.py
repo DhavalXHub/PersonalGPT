@@ -4,8 +4,6 @@ import random
 import re
 from typing import Any
 
-import pyarrow.parquet as pq
-
 from assistant.engines.base import Message
 from assistant.engines.llamacpp import LlamaCppEngine
 from evals.session import ROOT, ask
@@ -20,6 +18,8 @@ NUMBER = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
 
 
 def load(n: int = SAMPLE) -> list[dict[str, Any]]:
+    import pyarrow.parquet as pq  # here, so the app's Evaluation page does not load pyarrow
+
     rows = pq.read_table(DATA).to_pylist()
     random.Random(SEED).shuffle(rows)  # noqa: S311  (a fixed sample, not a secret)
     return rows[:n]

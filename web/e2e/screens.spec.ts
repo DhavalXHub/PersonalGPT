@@ -81,6 +81,15 @@ for (const theme of ["light", "dark"] as const) {
         .toBe(true); // charts settle on their cards' width a frame after the layout does
       await shoot(page, "9-forge", theme, width);
 
+      await page.goto("/#/evaluation");
+      await expect(page.getByRole("table").first()).toBeVisible();
+      await shoot(page, "10-evaluation", theme, width);
+
+      await page.goto("/#/privacy");
+      await expect(page.getByRole("heading", { name: "Where it lives" })).toBeVisible();
+      await expect(page.getByText("GPU memory")).toBeVisible(); // the resources have been read
+      await shoot(page, "11-privacy", theme, width);
+
       // A spoken question being answered aloud (the mock speaker's audio is long enough to catch).
       await page.goto("/");
       await page.getByRole("button", { name: /^Talk/ }).hover();

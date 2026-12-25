@@ -84,7 +84,8 @@ class TurnContext:
     data_blocks: list[str] = field(default_factory=list[str])
     tools: list[ToolSpec] = field(default_factory=list[ToolSpec])
     tool_data: list[str] = field(default_factory=list[str])  # this turn's tool results
-    earlier_data: list[str] = field(default_factory=list[str])  # pasted text of earlier messages
+    earlier_data: list[str] = field(default_factory=list[str])  # earlier pastes, answers and passages
+    earlier_typed: list[str] = field(default_factory=list[str])  # what the person typed in earlier turns
     events: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
     meta: dict[str, Any] = field(default_factory=dict[str, Any])
     answer_override: str | None = None  # e.g. "not in your files" without asking the model
@@ -388,7 +389,9 @@ class ChatService:
 
     async def _run_tool(self, call: ToolCall, ctx: TurnContext) -> ToolOutcome:
         data = [*ctx.data_blocks, *ctx.tool_data, *ctx.earlier_data]
-        reason = guard.refusal(call.name, call.arguments, ctx.user_text, data) if data else None
+        reason = (
+            guard.refusal(call.name, call.arguments, ctx.user_text, data, ctx.earlier_typed) if data else None
+        )
         if reason is not None:
             logs.event("tool_refused", logging.WARNING, tool=call.name, reason="from data")
             return ToolOutcome(
@@ -437,11 +440,17 @@ class ChatService:
         ]
         messages = [Message("system", self._system(ctx))]
         ctx.earlier_data = [conv["summary"]] if conv.get("summary") else []
+        ctx.earlier_typed = []
         for m in stored[:-1]:
             content = m.content
+            if m.role == "user":
+                ctx.earlier_typed.append(m.content)
             if m.role == "user" and m.meta.get("pasted"):
                 ctx.earlier_data.extend(m.meta["pasted"])
                 content = "\n\n".join([*pasted_blocks(m.meta["pasted"]), content])
+            if m.role == "assistant":  # model output, and the passages it read, are data in later turns
+                ctx.earlier_data.append(m.content)  # too, as they are once summarised (round 6, row 6.3)
+                ctx.earlier_data.extend(str(src.get("text", "")) for src in m.meta.get("sources") or [])
             messages.append(Message(m.role, content))  # type: ignore[arg-type]
         last = stored[-1] if stored else None
         user_text = ctx.user_text if last is None else last.content

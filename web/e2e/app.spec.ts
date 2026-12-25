@@ -181,6 +181,12 @@ for (const theme of ["light", "dark"] as const) {
     await page.goto("/#/memory");
     await expect(page.getByRole("heading", { name: /saved memor/ })).toBeVisible();
     await expectAccessible(page);
+    await page.goto("/#/evaluation");
+    await expect(page.getByRole("heading", { name: "Interface speed and accessibility" })).toBeVisible();
+    await expectAccessible(page);
+    await page.goto("/#/privacy");
+    await expect(page.getByRole("heading", { name: "Where it lives" })).toBeVisible();
+    await expectAccessible(page);
     await page.keyboard.press("Control+k");
     await expect(page.getByLabel("Type a command")).toBeFocused();
     await expectAccessible(page);
@@ -310,4 +316,24 @@ test("on a narrow screen the conversation list opens from its button", async ({ 
   await list.getByText("Which beans climb").click();
   await expect(page).toHaveURL(conversation);
   await expect(list).toBeHidden(); // choosing a conversation closes the list on a narrow screen
+});
+
+test("no screen makes the window itself scroll: each screen scrolls inside its own area", async ({ page }) => {
+  // A hidden file input with no positioned parent stretched the whole page under Privacy (round 6).
+  await page.setViewportSize({ width: 768, height: 700 });
+  const loaded: [string, string][] = [
+    ["#/ask", "New conversation"],
+    ["#/files", "Folders"],
+    ["#/memory", "Memory"],
+    ["#/forge", "Forge studio"],
+    ["#/evaluation", "Interface speed and accessibility"],
+    ["#/privacy", "Your data"],
+    ["#/settings", "Settings"],
+  ];
+  for (const [hash, heading] of loaded) {
+    await page.goto(`/${hash}`);
+    await expect(page.getByRole("heading", { name: heading, exact: true }).first()).toBeVisible();
+    const [height, view] = await page.evaluate(() => [document.scrollingElement?.scrollHeight ?? 0, window.innerHeight]);
+    expect(height, hash).toBeLessThanOrEqual(view);
+  }
 });

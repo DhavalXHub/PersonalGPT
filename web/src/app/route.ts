@@ -5,11 +5,16 @@ export type Route =
   | { screen: "files" }
   | { screen: "memory" }
   | { screen: "forge" }
+  | { screen: "evaluation" }
+  | { screen: "privacy" }
   | { screen: "settings" };
+
+const SCREENS = ["files", "memory", "forge", "evaluation", "privacy", "settings"] as const;
 
 export function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("/");
-  if (parts[0] === "settings" || parts[0] === "files" || parts[0] === "memory" || parts[0] === "forge") return { screen: parts[0] };
+  const screen = SCREENS.find((name) => name === parts[0]);
+  if (screen) return { screen };
   return { screen: "ask", conversationId: parts[0] === "ask" && parts[1] ? parts[1] : null };
 }
 

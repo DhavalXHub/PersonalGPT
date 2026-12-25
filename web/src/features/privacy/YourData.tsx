@@ -59,7 +59,7 @@ export function YourData() {
       });
   };
   return (
-    <section aria-labelledby="your-data">
+    <section aria-labelledby="your-data" className="relative">
       <h2 id="your-data" className="text-h3 font-semibold">
         Your data
       </h2>

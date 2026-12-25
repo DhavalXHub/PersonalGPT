@@ -10,6 +10,7 @@ archives that expand far beyond their size, and checks the database before anyth
 """
 
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -23,7 +24,7 @@ from typing import Any
 
 from assistant.db import MIGRATIONS, Database
 from assistant.files import attachments
-from assistant.files.paths import FolderError, check_folder, on_local_drive, overlap, within
+from assistant.files.paths import FolderError, check_folder, check_place, on_local_drive, overlap, within
 
 FORMAT = 1
 DIRS = ("uploads", "attachments", "style")
@@ -163,6 +164,10 @@ def _check_folder(folder: str, kind: str, app_root: Path, own: tuple[Path, Path]
         check_folder(folder, app_root)
     except FolderError as exc:
         if "does not exist" not in str(exc):  # a folder on another computer may be missing here
+            raise BackupError(f"This export lists a folder that cannot be added: {folder}.") from None
+        try:  # missing, but the rules that need only its path still apply (round 6, row 6.6)
+            check_place(Path(os.path.abspath(folder)), app_root)  # noqa: PTH100  (reads nothing on disk)
+        except FolderError:
             raise BackupError(f"This export lists a folder that cannot be added: {folder}.") from None
 
 

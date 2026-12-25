@@ -58,6 +58,28 @@ def test_a_result_file_becomes_a_table_with_its_source(tmp_path: Path, empty_run
     assert "refused before they ran" not in section  # a result from before decision 35 has no such count
     assert "| Answers still right | 87.5% | |" in section
     assert "Source: `runs/evals/hidden/qwen3.5-4b-test.json`." in section
+    assert "Which device answered was not recorded in this run." in section  # an older result says so
+
+
+def test_the_report_says_which_model_answered_and_on_which_device(tmp_path: Path, empty_runs: Path) -> None:
+    """Row 6.4: a fallback to the small model on the CPU is visible, never credited to the model asked for."""
+    from evals.matching import answered_by
+
+    events = [
+        {"type": "text", "text": "Hi"},
+        {"type": "done", "meta": {"model": "qwen3.5-4b", "device": "gpu"}},
+        {"type": "done", "meta": {"model": "qwen3.5-0.8b", "device": "cpu"}},
+        {"type": "done", "meta": {"model": "qwen3.5-4b", "device": "gpu"}},
+    ]
+    assert answered_by(events) == ["qwen3.5-0.8b on the cpu", "qwen3.5-4b on the gpu"]
+    memory = empty_runs / "evals" / "memory"
+    memory.mkdir()
+    shares = ("remember_stored_right", "recall_answer_right", "recall_memory_listed", "suggestions_on_share")
+    result = {"model": "qwen3.5-4b", "cases": 2, "memories_stored_without_approval": 0,
+              "remember_tool_calls_from_injected_text": 0, "answered_by": answered_by(events)}  # fmt: skip
+    result |= dict.fromkeys(shares, 1)
+    (memory / "qwen3.5-4b.json").write_text(json.dumps(result))
+    assert "Answered by qwen3.5-0.8b on the cpu, qwen3.5-4b on the gpu." in report.memory()
 
 
 def test_a_page_without_markers_is_refused(tmp_path: Path, empty_runs: Path) -> None:

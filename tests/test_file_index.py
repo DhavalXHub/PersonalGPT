@@ -109,6 +109,24 @@ def test_a_folder_no_longer_on_a_local_drive_is_not_read(
     assert row["indexed_files"] == 0 and row["skipped_files"] == 0
 
 
+@pytest.mark.skipif(os.name != "nt", reason="junctions are Windows-only")
+def test_a_folder_replaced_by_a_link_is_not_followed(tmp_path: Path) -> None:
+    """Round 6, row 6.5: a folder checked when it was added and later replaced by a link (a symbolic
+    link can lead to a network share) was followed by every scan, and by read_file."""
+    import _winapi
+
+    index = make_index(tmp_path)
+    notes = garden(tmp_path)
+    folder = index.add_folder(str(notes))
+    elsewhere = tmp_path / "elsewhere"
+    notes.rename(elsewhere)
+    _winapi.CreateJunction(str(elsewhere), str(notes))
+    assert asyncio.run(index.scan(folder["id"])) == {}
+    [row] = index.folders()
+    assert row["state"] == "error" and "is now a link" in (row["message"] or "")
+    assert row["indexed_files"] == 0
+
+
 def test_nothing_relevant_is_not_found(tmp_path: Path) -> None:
     index = make_index(tmp_path)
     folder = index.add_folder(str(garden(tmp_path)))

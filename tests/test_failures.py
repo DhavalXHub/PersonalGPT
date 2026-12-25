@@ -183,6 +183,32 @@ def test_a_500_mb_file_is_skipped_with_its_reason(tmp_path: Path) -> None:
     assert problem["reason"] == "larger than 50 MB"
 
 
+def test_damaged_pdfs_are_listed_and_the_rest_of_the_folder_is_read(tmp_path: Path) -> None:
+    """Real PDFs cut short, overwritten in the middle, or with their page tree removed."""
+    from evals.docgen import make_pdf
+
+    folder = tmp_path / "pdfs"
+    folder.mkdir()
+    good = make_pdf(["The allotment gate code changes in March.", "Page two: the water troughs."])
+    (folder / "good.pdf").write_bytes(good)
+    (folder / "cut-short.pdf").write_bytes(good[: len(good) // 2])
+    middle = len(good) // 3
+    (folder / "overwritten.pdf").write_bytes(good[:middle] + b"\x00\xff" * 200 + good[middle + 400 :])
+    (folder / "no-pages.pdf").write_bytes(good.replace(b"/Pages", b"/Nopes"))
+    (folder / "empty.pdf").write_bytes(b"")
+    index = make_index(tmp_path)
+    fid = index.add_folder(str(folder))["id"]
+    counts = asyncio.run(index.scan(fid))
+    problems = {Path(p["path"]).name: p["reason"] for p in index.problems(fid)}
+    assert "good.pdf" not in problems
+    assert counts["indexed"] + counts["errors"] == 5 and counts["indexed"] >= 1
+    assert all(reason and "Traceback" not in reason for reason in problems.values())
+    assert set(problems) <= {"cut-short.pdf", "overwritten.pdf", "no-pages.pdf", "empty.pdf"}
+    assert "empty.pdf" in problems
+    hits = asyncio.run(index.search("When does the allotment gate code change?", folder_ids=[fid])).hits
+    assert hits and "gate code" in hits[0].text
+
+
 @pytest.mark.slow  # about 4.5 minutes on this laptop; CI runs it too
 def test_a_folder_of_20000_files_is_read_and_searched(tmp_path: Path) -> None:
     folder = tmp_path / "many"

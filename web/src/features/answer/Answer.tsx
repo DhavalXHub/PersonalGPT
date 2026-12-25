@@ -64,7 +64,24 @@ function CiteSup({ className, children, ...rest }: ComponentPropsWithoutRef<"sup
   );
 }
 
-const COMPONENTS = { span: CitedSpan, sup: CiteSup };
+// Links and images in an answer stay text. A click would leave this offline app, and a link written
+// by instructions hidden in a document could carry your words in its address (section 13).
+function LinkText({ href, children }: ComponentPropsWithoutRef<"a">) {
+  const label = typeof children === "string" ? children : null;
+  return (
+    <span className="answer-link">
+      {children}
+      {href && href !== label && <span className="text-muted"> ({href})</span>}
+    </span>
+  );
+}
+
+function ImageText({ alt, src }: ComponentPropsWithoutRef<"img">) {
+  const target = typeof src === "string" && src ? ` (${src})` : "";
+  return <span className="text-muted">[image{alt ? `: ${alt}` : ""}{target}]</span>;
+}
+
+const COMPONENTS = { span: CitedSpan, sup: CiteSup, a: LinkText, img: ImageText };
 
 /**
  * An answer set as prose, with each cited sentence linked to its passage in the margin.

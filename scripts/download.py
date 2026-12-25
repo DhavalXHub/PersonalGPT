@@ -42,7 +42,10 @@ def file_hashes(path: Path) -> tuple[str, str]:
 
 
 def fetch(url: str, target: Path, size: int) -> None:
-    host = urlparse(url).hostname or ""
+    parsed = urlparse(url)
+    if parsed.scheme != "https":
+        raise VerifyError(f"{url}: only https downloads are allowed")
+    host = parsed.hostname or ""
     if host not in APPROVED_HOSTS:
         raise VerifyError(f"{url}: host {host} is not an approved source")
     part = target.with_name(target.name + ".part")

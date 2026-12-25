@@ -39,3 +39,20 @@ def test_model_loads_stay_on_this_laptop_and_fetch_no_code() -> None:
         assert keyword(call, "local_files_only") is True, f"{where}:{line} may download"
         assert keyword(call, "use_kernels") is False, f"{where}:{line} may fetch and run Hub kernel code"
         assert keyword(call, "use_safetensors") is True, f"{where}:{line} may load a pickle"
+
+
+def test_downloads_take_only_https_from_the_approved_hosts(tmp_path: Path) -> None:
+    """scripts/download.py refuses other schemes (file:, http:) and hosts before it opens anything."""
+    import pytest
+
+    from scripts.download import VerifyError, fetch
+
+    for url in (
+        "file:///C:/Windows/win.ini",
+        "http://huggingface.co/x.gguf",
+        "https://example.com/x.gguf",
+        "ftp://github.com/x",
+    ):
+        with pytest.raises(VerifyError):
+            fetch(url, tmp_path / "x.gguf", 1)
+    assert not list(tmp_path.iterdir())

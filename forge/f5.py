@@ -111,7 +111,7 @@ def plan() -> dict[str, Any]:
         f"parameters, {TOKENS_PER_PARAM} tokens per parameter, {chosen['tokens_per_s']:,.0f} tokens/s "
         f"measured, about {chosen['hours']:.1f} GPU hours planned."
     )
-    write_config(CONFIG, config("f5-fineweb", cfg, steps, notes))
+    write_config(CONFIG, config("f5-fineweb-edu", cfg, steps, notes))
     return {"candidate": name, "steps": steps, **chosen}
 
 

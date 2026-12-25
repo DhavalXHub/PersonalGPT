@@ -90,10 +90,21 @@ def overlap(folder: Path, added: Iterable[Path]) -> str | None:
     return None
 
 
+def within(folder: Path, candidate: Path) -> Path | None:
+    """`candidate` made absolute, if its text alone puts it inside `folder` on a local drive, else None.
+    Checked before anything touches the path: resolving a network path (//host/share) makes Windows
+    contact that host, and send it the person's sign-in, where the socket guard cannot see."""
+    lexical = Path(os.path.abspath(candidate))  # noqa: PTH100  (removes ".." without reading the disk; resolve() would read it)
+    return lexical if lexical.is_relative_to(folder) and on_local_drive(lexical) else None
+
+
 def inside(folder: Path, candidate: Path) -> Path | None:
     """The file's real path if it lies inside `folder` (already resolved), else None."""
+    lexical = within(folder, candidate)
+    if lexical is None:
+        return None
     try:
-        real = candidate.resolve(strict=True)
+        real = lexical.resolve(strict=True)
     except OSError:
         return None
     return real if real.is_relative_to(folder) and real.is_file() else None

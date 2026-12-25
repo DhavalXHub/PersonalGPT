@@ -189,18 +189,31 @@ class ModelManager:
         if not self._gpu_in_use():
             self.lock.release()
 
+    def _gpu_busy(self) -> bool:
+        """An answer streams from a model on the GPU, or an embedding or rerank call runs there."""
+        answers = any(self._users[id(e)] for (_, device), e in self._engines.items() if device == "gpu")
+        calls = any(
+            getattr(r, "in_flight", 0) for (_, device), r in self._retrieval.items() if device == "gpu"
+        )
+        return answers or calls
+
     async def yield_gpu_if_asked(self) -> bool:
         """Give the GPU to a job that asks for it: nothing new goes onto it (`_claim_gpu`), answers
-        streaming from it finish (each is capped at the answer limit), then its models are unloaded."""
+        streaming from it (each capped at the answer limit) and retrieval calls finish, then its models
+        are unloaded. Checked again under the locks: a load in progress may have handed a model to a turn."""
         if not self._we_hold_gpu() or not self.lock.pause_requested():
             return False
-        for engine in [e for (_, device), e in list(self._engines.items()) if device == "gpu"]:
-            await self._wait_idle(engine)
-        # Loads happen under these locks, so none is in progress once all three are held. No other path
-        # holds two of them, so taking all three in this order cannot deadlock.
-        async with self._loading, self._retrieval_lock, self._voice_lock:
-            await self.unload(device="gpu")
-            self.lock.release()
+        while True:
+            for engine in [e for (_, device), e in list(self._engines.items()) if device == "gpu"]:
+                await self._wait_idle(engine)
+            # Loads happen under these locks, so none is in progress once all three are held. No other
+            # path holds two of them, so taking all three in this order cannot deadlock.
+            async with self._loading, self._retrieval_lock, self._voice_lock:
+                if not self._gpu_busy():
+                    await self.unload(device="gpu")
+                    self.lock.release()
+                    break
+            await asyncio.sleep(0.05)
         logs.event("gpu_yielded", job=(self.lock.holder() or {}).get("job"))
         return True
 
@@ -217,9 +230,14 @@ class ModelManager:
         return True
 
     async def watch(self, interval_s: float = 3.0) -> None:
+        """Apply the two GPU rules every few seconds for as long as the app runs. One failed look is
+        logged and the next one tried: a watcher that died would leave training waiting for ever."""
         while True:
-            await self.yield_gpu_if_asked()
-            await self.keep_gpu_rule()
+            try:
+                await self.yield_gpu_if_asked()
+                await self.keep_gpu_rule()
+            except Exception as exc:  # noqa: BLE001  (logged; the watcher must outlive one failed look)
+                logs.event("gpu_watch_failed", logging.ERROR, error=type(exc).__name__, detail=str(exc)[:200])
             await asyncio.sleep(interval_s)
 
     # -- engines -----------------------------------------------------------------------------------
@@ -490,8 +508,10 @@ class ModelManager:
         loaded = (e.id, "gpu") in self._engines
         if self.planned_gpu_gb() + (0.0 if loaded else e.vram_gb) > VRAM_PLAN_GB:
             async with self._voice_lock:
-                await stt.close()
-                self._stt = None
+                stt = self._stt  # read again: a transcriber may have been replaced while this waited
+                if stt is not None and stt.device == "gpu":
+                    await stt.close()
+                    self._stt = None
 
     async def speaker(self) -> Speaker:
         """Kokoro on the CPU: it speaks about four times faster than real time there (decision 29)."""

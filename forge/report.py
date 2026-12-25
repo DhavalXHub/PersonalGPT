@@ -164,7 +164,7 @@ def main() -> None:
     if args.device == "cuda":
         from forge.gpulock import GpuLock
 
-        lock = GpuLock().acquire(f"bpb {args.run.name}")
+        lock = GpuLock().held(f"bpb {args.run.name}")  # asks the assistant to let go of the GPU first
     with lock:
         print(json.dumps(full_bpb(args.run, args.best, args.device), indent=1))  # noqa: T201
 

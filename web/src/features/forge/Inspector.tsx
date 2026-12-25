@@ -79,13 +79,13 @@ export function Inspector({ runId }: { runId: string }) {
               <div className="flex gap-3 text-ui">
                 <label className="flex items-center gap-2">
                   Layer
-                  <select value={layer} onChange={(e) => { setLayer(Number(e.target.value)); }} className="min-h-9 rounded-control border border-line bg-raised px-2">
+                  <select value={layer} onChange={(e) => { setLayer(Number(e.target.value)); }} className="min-h-11 rounded-control border border-line bg-raised px-2">
                     {Array.from({ length: view.layers }, (_, i) => <option key={i} value={i}>{i + 1}</option>)}
                   </select>
                 </label>
                 <label className="flex items-center gap-2">
                   Head
-                  <select value={head} onChange={(e) => { setHead(Number(e.target.value)); }} className="min-h-9 rounded-control border border-line bg-raised px-2">
+                  <select value={head} onChange={(e) => { setHead(Number(e.target.value)); }} className="min-h-11 rounded-control border border-line bg-raised px-2">
                     {Array.from({ length: view.heads }, (_, i) => <option key={i} value={i}>{i + 1}</option>)}
                   </select>
                 </label>

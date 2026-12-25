@@ -15,6 +15,7 @@ from starlette.formparsers import MultiPartParser
 
 from assistant import voice as speech
 from assistant.api import chat, library, studio, system, voice
+from assistant.files.paths import inside
 from assistant.logs import RequestLog
 from assistant.security import LocalOnly
 from assistant.services import Services, scan_all
@@ -49,7 +50,7 @@ def create_app(services: Services, token: str | None = None) -> Any:
     for area in (system, chat, library, studio, voice):
         app.include_router(area.routes(s))
 
-    dist = s.settings.web_dist
+    dist = s.settings.web_dist.resolve()
 
     @app.get("/{path:path}", include_in_schema=False)
     async def web(path: str) -> Response:
@@ -57,9 +58,9 @@ def create_app(services: Services, token: str | None = None) -> Any:
             raise HTTPException(404, "No such endpoint.")
         if not (dist / "index.html").exists():
             return HTMLResponse(PLACEHOLDER)
-        candidate = (dist / path).resolve()
-        if path and candidate.is_file() and candidate.is_relative_to(dist.resolve()):
-            return FileResponse(candidate)
+        found = inside(dist, dist / path) if path else None  # a network path is refused unread
+        if found is not None:
+            return FileResponse(found)
         return FileResponse(dist / "index.html", headers={"cache-control": "no-cache"})
 
     app.add_middleware(RequestLog)

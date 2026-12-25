@@ -12,6 +12,7 @@ import logging
 import re
 import shutil
 import tempfile
+import time
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -236,13 +237,28 @@ def seed_forge(settings: Settings) -> None:
         (run / "status.json").write_text(json.dumps(status))
 
 
+# Each server's invented data lives here, on the project's drive. Playwright ends the server by killing it,
+# which skips the cleanup below, so a start also removes folders that earlier servers left (row 4.28).
+TEMP_ROOT = ROOT / ".cache" / "e2e"
+LEFTOVER_AGE_S = 6 * 3600  # older than any server still running
+
+
+def clean_leftovers(base: Path = TEMP_ROOT, now: float | None = None) -> None:
+    now = time.time() if now is None else now
+    for old in base.glob("pgpt-e2e-*"):
+        if old.is_dir() and now - old.stat().st_mtime > LEFTOVER_AGE_S:
+            shutil.rmtree(old, ignore_errors=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8799)
     parser.add_argument("--fresh", action="store_true", help="no conversations or runs: the first start")
     args = parser.parse_args()
     netguard.install()
-    tmp = Path(tempfile.mkdtemp(prefix="pgpt-e2e-"))
+    TEMP_ROOT.mkdir(parents=True, exist_ok=True)
+    clean_leftovers()
+    tmp = Path(tempfile.mkdtemp(prefix="pgpt-e2e-", dir=TEMP_ROOT))
     try:
         for model_id in ("qwen3.5-4b", "qwen3.5-0.8b", "gemma-4-e4b"):
             path = entry(model_id).path(tmp / "models")

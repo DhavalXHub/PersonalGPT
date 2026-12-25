@@ -97,12 +97,27 @@ def _limit(sections: list[Section], max_chars: int) -> tuple[list[Section], list
 
 
 HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
+HEADING_SEP = " / "
+# Raise when a change here changes what is stored for a file: at the next start every file is read again.
+# 2: headings are paths (row 4.18).
+READER_VERSION = 2
+
+
+def heading_path(stack: list[tuple[int, str]], level: int, text: str) -> str:
+    """The new heading under the ones above it, like "Plot 7 journal: 2 March 2026 / Harvest". A passage
+    under "Harvest" then says which journal it is from: alone, three weeks' harvests look the same, and
+    the model once added them up (round 4, row 4.18). `stack` is updated in place."""
+    while stack and stack[-1][0] >= level:
+        stack.pop()
+    stack.append((level, text))
+    return HEADING_SEP.join(t for _, t in stack)
 
 
 def _markdown(text: str) -> list[Section]:
     """One section per heading, so a citation can name the heading it sits under."""
     sections: list[Section] = []
     heading: str | None = None
+    stack: list[tuple[int, str]] = []
     lines: list[str] = []
     fence = False
     for line in text.splitlines(keepends=True):
@@ -112,7 +127,7 @@ def _markdown(text: str) -> list[Section]:
         if match:
             if "".join(lines).strip():
                 sections.append(Section("".join(lines).strip("\n"), None, heading))
-            heading, lines = match.group(2), [line]
+            heading, lines = heading_path(stack, len(match.group(1)), match.group(2)), [line]
         else:
             lines.append(line)
     if "".join(lines).strip():
@@ -130,6 +145,7 @@ class _HtmlText(html.parser.HTMLParser):
         super().__init__(convert_charrefs=True)
         self.sections: list[Section] = []
         self.heading: str | None = None
+        self.stack: list[tuple[int, str]] = []
         self.parts: list[str] = []
         self.skip = 0
         self.in_heading: list[str] | None = None
@@ -147,7 +163,8 @@ class _HtmlText(html.parser.HTMLParser):
         if tag in self.SKIP and self.skip:
             self.skip -= 1
         elif tag in {"h1", "h2", "h3"} and self.in_heading is not None:
-            self.heading = " ".join("".join(self.in_heading).split()) or None
+            text = " ".join("".join(self.in_heading).split())
+            self.heading = heading_path(self.stack, int(tag[1]), text) if text else self.heading
             self.in_heading = None
         if tag in self.BLOCK:
             self.parts.append("\n")
@@ -206,17 +223,18 @@ def _docx(path: Path) -> list[Section]:
         raise ExtractError("the document's XML could not be read safely") from None
     sections: list[Section] = []
     heading: str | None = None
+    stack: list[tuple[int, str]] = []
     lines: list[str] = []
     for para in root.iter(f"{W}p"):
         text = "".join(t.text or "" for t in para.iter(f"{W}t"))
         style = para.find(f"{W}pPr/{W}pStyle")
-        is_heading = style is not None and (style.get(f"{W}val") or "").lower().startswith(
-            ("heading", "title")
-        )
-        if is_heading and text.strip():
+        name = (style.get(f"{W}val") or "").lower() if style is not None else ""
+        if name.startswith(("heading", "title")) and text.strip():
             if "\n".join(lines).strip():
                 sections.append(Section("\n".join(lines).strip(), None, heading))
-            heading, lines = text.strip(), [text]
+            digits = "".join(ch for ch in name if ch.isdigit())
+            level = 0 if name.startswith("title") else int(digits) if digits else 1
+            heading, lines = heading_path(stack, level, text.strip()), [text]
         else:
             lines.append(text)
     if "\n".join(lines).strip():

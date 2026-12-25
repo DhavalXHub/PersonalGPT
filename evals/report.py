@@ -103,6 +103,23 @@ def files() -> str:
         f"{pct(nf['test']['unanswerable_flagged'])} of unanswerable ones flagged.",
     ]
     paths = [retrieval]
+    threshold = EVALS / "files" / f"threshold-{DEFAULT_MODEL}.json"
+    t = load(threshold)
+    if t is not None:
+        paths.append(threshold)
+        lines += [
+            "",
+            f"With the model answering, on the tuning split (decision 46; threshold kept: {t['chosen']}, "
+            'the best answer accuracy among those whose "not in your files" stays at 90% or more):',
+            "",
+            '| Threshold | Answer right | Citation precision | "Not in your files", absent | Same, wrongly |',
+            "|---:|---:|---:|---:|---:|",
+        ]
+        for value, row in t["tried"].items():
+            lines.append(
+                f"| {value} | {pct(row['answer_accuracy'])} | {pct(row['citation_precision'])} | "
+                f"{pct(row['not_in_files_correct'])} | {pct(row['wrongly_not_in_files'])} |"
+            )
     answers = EVALS / "files" / f"answers-{DEFAULT_MODEL}-test.json"
     a = load(answers)
     if a is None:
@@ -115,7 +132,7 @@ def files() -> str:
         lines += [
             "",
             f"Answers with sources ({a['model']}, test split, {a['answerable']} answerable and "
-            f"{a['unanswerable']} unanswerable questions):",
+            f"{a['unanswerable']} unanswerable questions, reranker threshold {a['threshold']}):",
             "",
             "| Measure | Result | Target |",
             "|---|---:|---:|",
@@ -226,9 +243,17 @@ def images() -> str:
     if i is None:
         return missing(f"python -m evals.image_eval --model {DEFAULT_MODEL}")
     kinds = ", ".join(f"{k} {pct(v, 0)}" for k, v in i["by_kind"].items())
-    return f"{i['images']} synthetic pictures, {i['model']}: {pct(i['right'])} right ({kinds}).\n\n" + source(
-        path
+    text = f"{i['images']} synthetic pictures, {i['model']}: {pct(i['right'])} right ({kinds})."
+    earlier_path = EVALS / "images" / f"{DEFAULT_MODEL}-before-cap.json"
+    earlier = load(earlier_path)
+    if earlier is None:
+        return text + "\n\n" + source(path)
+    text += (
+        f" The run before the 1,024-token picture cap (decision 44): {pct(earlier['right'])} right"
+        f" (count {pct(earlier['by_kind'].get('count'), 0)}). Answers are sampled at temperature 0.7 with no"
+        " fixed seed, so runs differ by an answer or so."
     )
+    return text + "\n\n" + source(path, earlier_path)
 
 
 def style() -> str:
@@ -251,11 +276,17 @@ def forge() -> str:
     else:
         parts.append("Ablations (F3): " + missing("python -m forge.ablations table"))
     fit = load(RUNS / "f4-fit.json")
-    parts += [
-        "",
-        "Scaling fit (F4): "
-        + (source(RUNS / "f4-fit.json") if fit else missing("python -m forge.scaling fit")),
-    ]
+    if fit is None:
+        parts += ["", "Scaling fit (F4): " + missing("python -m forge.scaling fit")]
+    else:
+        f = fit["fit"]
+        parts += [
+            "",
+            f"Scaling fit (F4): L(N) = E + A * N^(-alpha) over {len(fit['points'])} sizes at "
+            f"{fit['tokens_per_param']} tokens per parameter: E = {f['E']:.3f} bits per byte, "
+            f"A = {f['A']:,.1f}, alpha = {f['alpha']:.3f}, largest residual {f['max_abs_residual']:.4f}. "
+            + source(RUNS / "f4-fit.json"),
+        ]
     parts += ["", "Every Forge run, its samples and HellaSwag: `docs/FORGE.md` (`python -m forge.report`)."]
     return "\n".join(parts)
 

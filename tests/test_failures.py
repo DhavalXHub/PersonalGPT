@@ -6,6 +6,7 @@ reader is in tests/test_files.py.
 """
 
 import asyncio
+import dataclasses
 import json
 import os
 import time
@@ -142,9 +143,12 @@ def test_closing_the_window_mid_answer_keeps_what_was_written(settings: Settings
     asyncio.run(leave_early())
     saved = s.conversations.messages(cid)
     assert [m.role for m in saved] == ["user", "assistant"] and saved[-1].content == "Twining"
-    # The conversation is not left busy: the next question is answered.
+    # It is named after its question, not left as "New conversation" (round 4, row 4.20).
+    assert s.conversations.get(cid)["title"] == "Why do beans climb"  # type: ignore[index]
+    # The conversation is not left busy: the next question is answered, and keeps that name.
     events = asyncio.run(collect(s.chat.send(cid, "And peas?", TurnOptions())))
     assert text_of(events) == "Twining stems need something to climb."
+    assert s.conversations.get(cid)["title"] == "Why do beans climb"  # type: ignore[index]
 
 
 def test_two_tabs_cannot_write_two_answers_at_once(settings: Settings) -> None:
@@ -428,7 +432,9 @@ def test_a_failed_summary_keeps_the_healthy_chat_model(settings: Settings) -> No
     async def factory(model_id: str, device: str) -> Engine:
         if model_id == "qwen3.5-0.8b":
             return FailingSummariser()
-        engine = MockEngine(lambda messages, tools: MockReply("Beans climb."), context_tokens=1200)
+        engine = MockEngine(
+            lambda messages, tools: MockReply("Beans climb."), context_tokens=2000
+        )  # the tool descriptions take ~620
         chat_engines.append(engine)
         return engine
 
@@ -514,3 +520,31 @@ def test_a_model_that_keeps_calling_tools_still_gives_an_answer_and_keeps_its_wo
     assert shown.endswith("Two plus two is 4.") and shown.startswith("Let me work it out.")
     assert s.conversations.messages(cid)[-1].content == shown
     assert calls == MAX_TOOL_STEPS
+
+
+def test_the_context_check_counts_the_tool_descriptions(settings: Settings) -> None:
+    """The tools' descriptions go to the model with every turn but were left out of the context check,
+    so a conversation near the limit had its answer cut short (round 4 review, finding 13)."""
+    seen: list[Sequence[ToolSpec]] = []
+
+    def script(messages: Sequence[Message], tools: Sequence[ToolSpec]) -> MockReply:
+        seen.append(tools)
+        return MockReply("Beans climb.")
+
+    chat = MockEngine(script, context_tokens=2000)
+
+    async def factory(model_id: str, device: str) -> Engine:
+        return chat if model_id != "qwen3.5-0.8b" else MockEngine(lambda _m, _t: MockReply("Beans"))
+
+    s = services_with(settings, factory)
+    asyncio.run(collect(s.chat.send(s.conversations.create()["id"], "hi", TurnOptions(max_tokens=64))))
+    system = chat.calls[0][0].content
+    schemas = -(-len(json.dumps([dataclasses.asdict(t) for t in seen[0]])) // 4)
+    assert schemas > 200  # the tools really are offered, and take room
+    budget_without = 2000 - 64 - 256 - (-(-len(system) // 4) + 8) - 8  # left for the message
+    words = "beans " * ((budget_without - schemas // 2) * 4 // 6)  # fits only if the tools are not counted
+    events = asyncio.run(
+        collect(s.chat.send(s.conversations.create()["id"], words, TurnOptions(max_tokens=64)))
+    )
+    errors = [e["message"] for e in events if e["type"] == "error"]
+    assert errors and "tokens but the model can take" in errors[0]

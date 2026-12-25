@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from assistant.db import MIGRATIONS, Database
-from assistant.files.paths import FolderError, check_folder, on_local_drive, overlap
+from assistant.files.paths import FolderError, check_folder, on_local_drive, overlap, within
 
 FORMAT = 1
 DIRS = ("uploads", "attachments", "style")
@@ -37,6 +37,7 @@ _NAME = re.compile(
     r"|attachments/[A-Za-z0-9_-]{1,64}/[^\\:*?\"<>|]{1,400}"
     r"|style/(?:result\.json|adapter\.gguf|table\.md))$"
 )
+FILES_IN_FOLDERS = "SELECT f.path, d.path FROM files f JOIN folders d ON d.id = f.folder_id"
 # Deleting children before parents keeps foreign keys happy; tables added later are wiped at the end.
 DELETE_ORDER = ["pending_actions", "todos", "notes", "memories", "chunks", "sections", "files", "folders",
                 "messages", "conversations", "personas", "settings"]  # fmt: skip
@@ -117,6 +118,11 @@ def _check_database(path: Path, app_root: Path, own: tuple[Path, Path]) -> None:
         columns = {r[1] for r in conn.execute("PRAGMA table_info(folders)")}
         query = "SELECT path, kind FROM folders" if "kind" in columns else "SELECT path, 'user' FROM folders"
         folders = [(str(r[0]), str(r[1])) for r in conn.execute(query)] if "folders" in tables else []
+        files = (
+            [(str(r[0]), str(r[1])) for r in conn.execute(FILES_IN_FOLDERS)]
+            if {"files", "folders"} <= tables
+            else []
+        )
     finally:
         conn.close()
     if version > len(MIGRATIONS):
@@ -130,6 +136,9 @@ def _check_database(path: Path, app_root: Path, own: tuple[Path, Path]) -> None:
             if overlap(Path(folder), added):
                 raise BackupError(f"This export lists folders inside one another: {folder}.")
             added.append(Path(folder))
+    for file, folder in files:  # Remove on a dropped file deletes it: only ever inside its own folder
+        if within(Path(folder), Path(file)) is None:
+            raise BackupError(f"This export lists a file outside its folder: {file[:200]}.")
 
 
 def _check_folder(folder: str, kind: str, app_root: Path, own: tuple[Path, Path]) -> None:
@@ -156,7 +165,10 @@ def restore_zip(
         z = zipfile.ZipFile(archive)
     except zipfile.BadZipFile as exc:
         raise BackupError("This file is not a zip archive.") from exc
-    with z, tempfile.TemporaryDirectory(dir=personal) as tmp:
+    with (
+        z,
+        tempfile.TemporaryDirectory(dir=personal, prefix=".restore-") as tmp,
+    ):  # delete_everything finds a leftover
         members = _check_members(z)
         manifest = json.loads(z.read("manifest.json"))
         if not isinstance(manifest, dict) or manifest.get("format") != FORMAT:
@@ -174,6 +186,10 @@ def restore_zip(
                 raise BackupError("This archive is damaged, so nothing was restored.") from exc
         _check_database(staged / "personalgpt.db", app_root, (demo_files, personal / "attachments"))
         _swap_in(staged, personal, lambda: db.restore_from(staged / "personalgpt.db"))
+    if (personal / "style" / "result.json").exists():
+        # A style adapter from an archive stays switched off until the person switches it on in
+        # Settings: the archive's verdict says it won, but its file is not one this computer made.
+        db.set_setting("style_adapter", False)
     return {"restored": counts(db), "exported": manifest.get("created")}
 
 

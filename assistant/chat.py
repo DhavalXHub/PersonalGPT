@@ -21,6 +21,7 @@ from typing import Any, Protocol
 from assistant import guard, logs
 from assistant.conversations import Conversations, Personas, StoredMessage
 from assistant.engines.base import (
+    IMAGE_TOKENS,
     Done,
     Engine,
     GenerationParams,
@@ -246,9 +247,21 @@ class ChatService:
             yield {"type": "error", "message": str(exc)}
             return
         # While this answer streams, another conversation's model switch waits instead of closing it.
-        with self.models.using(choice.engine):
-            async for event in self._answer(cid, text, opts, stop, conv, choice, user_message_id, started):
-                yield event
+        finished = False
+        try:
+            with self.models.using(choice.engine):
+                async for event in self._answer(
+                    cid, text, opts, stop, conv, choice, user_message_id, started
+                ):
+                    yield event
+            finished = True
+        finally:
+            if not finished:
+                # The window went away (or the answer failed) before the title step: name the conversation
+                # after its question, without a model, rather than leave "New conversation" (row 4.20).
+                now = self.conversations.get(cid)
+                if now is not None and now["title"] == "New conversation":
+                    self.conversations.update(cid, title=plain_title(text))
         if conv["title"] == "New conversation":  # after the answer, so a model switch need not wait
             title = await self._title(text)
             if title:
@@ -441,7 +454,12 @@ class ChatService:
         """Summarise the oldest turns until the prompt fits, and tell the browser it happened."""
         if engine.info.rolling_context:
             return
-        budget = engine.info.context_tokens - ctx.options.max_tokens - 256
+        tools = ctx.tools if engine.info.supports_tools else []
+        schemas = (
+            await engine.count_tokens(json.dumps([dataclasses.asdict(t) for t in tools])) if tools else 0
+        )
+        pictures = IMAGE_TOKENS * len(ctx.options.images)
+        budget = engine.info.context_tokens - ctx.options.max_tokens - 256 - schemas - pictures
         while True:
             history = self._history(cid, ctx)
             size = sum([await engine.count_tokens(m.content) + 8 for m in history])
@@ -493,6 +511,12 @@ class ChatService:
             return ""
         title = text.strip().strip('"').splitlines()[0] if text.strip() else ""
         return title.strip().rstrip(".!").strip('"')[:80]
+
+
+def plain_title(question: str, words: int = 6) -> str:
+    """A title from the question itself: its first few words, for when no model wrote one."""
+    first = " ".join(question.split()[:words])
+    return first.rstrip(".!?,;:")[:80] or "New conversation"
 
 
 _STOPPED = object()

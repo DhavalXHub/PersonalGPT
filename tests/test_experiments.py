@@ -2,6 +2,7 @@
 
 import json
 import xml.etree.ElementTree as ET
+from collections.abc import Generator
 from pathlib import Path
 
 import numpy as np
@@ -128,3 +129,29 @@ def test_the_run_table_lists_only_finished_training_runs(tmp_path: Path) -> None
         if has_config:
             (tmp_path / name / "config.json").write_text(json.dumps({"model": model}))
     assert [row["run_id"] for row in run_table(tmp_path)] == ["f2-done"]
+
+
+def test_measuring_bits_per_byte_on_the_gpu_asks_the_assistant_for_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`forge.report bpb --device cuda` took the lock without asking, so while the app held the GPU it
+    waited an hour and failed (round 4 review, finding 16)."""
+    import contextlib
+    import sys
+
+    from forge import report
+    from forge.gpulock import GpuLock
+
+    asked: list[str] = []
+
+    @contextlib.contextmanager
+    def held(_self: GpuLock, job: str, timeout: float = 0.0) -> Generator[None]:
+        asked.append(job)
+        yield
+
+    monkeypatch.setattr(GpuLock, "held", held)
+    monkeypatch.setattr(GpuLock, "acquire", lambda *_a, **_k: pytest.fail("took the lock without asking"))
+    monkeypatch.setattr(report, "full_bpb", lambda *_a: {"bpb": 1.0})
+    monkeypatch.setattr(sys, "argv", ["report", "bpb", "--run", str(tmp_path / "f5-x"), "--device", "cuda"])
+    report.main()
+    assert asked == ["bpb f5-x"]

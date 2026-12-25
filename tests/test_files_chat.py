@@ -1,5 +1,6 @@
 """Files in the app: folder API, "My files" answers with sources, file tools, and defused data tags."""
 
+import asyncio
 import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
@@ -17,7 +18,7 @@ from assistant.engines.base import Message, ToolCall, ToolSpec
 from assistant.engines.mock import HashEmbedder, MockReply, OverlapReranker
 from assistant.files.extension import NO_FOLDERS, NOT_FOUND
 from assistant.models import ModelManager
-from assistant.services import build_services
+from assistant.services import build_services, scan_all
 from forge.gpulock import GpuLock
 from tests.test_app import BASE, TOKEN, World, app_settings, events, new_conversation
 
@@ -264,3 +265,27 @@ def test_hidden_instruction_in_a_file_stays_inside_its_tag(
     note = next(b for b in blocks if "buy a boat" in b)
     assert note.count("</document>") == 1  # only the real closing tag; the planted one is defused
     assert client.get("/api/actions").json() == []
+
+
+def test_files_are_read_again_once_after_the_reader_changes(
+    settings: Settings, world: World, tmp_path: Path
+) -> None:
+    """Headings became paths in round 4 (row 4.18), but a file is read again only when it changes, so
+    an existing index would have kept the old headings for good."""
+    manager = ModelManager(
+        settings, factory=world.factory, lock=GpuLock(settings.runs),
+        embedder=HashEmbedder(), reranker=OverlapReranker(),
+    )  # fmt: skip
+    s = build_services(settings, models=manager)
+    notes = tmp_path / "journal"
+    notes.mkdir()
+    (notes / "j.md").write_text("# Journal: 2 March\n## Harvest\nLeeks.\n", encoding="utf-8")
+    s.files.add_folder(str(notes))
+    asyncio.run(scan_all(s))
+    s.db.execute("UPDATE chunks SET heading = 'Harvest'")  # as the previous reader stored it
+    asyncio.run(scan_all(s))
+    assert {r["heading"] for r in s.db.all("SELECT heading FROM chunks")} == {"Harvest"}  # unchanged file
+    s.db.set_setting("reader_version", 1)
+    asyncio.run(scan_all(s))
+    assert "Journal: 2 March / Harvest" in {r["heading"] for r in s.db.all("SELECT heading FROM chunks")}
+    asyncio.run(manager.close())

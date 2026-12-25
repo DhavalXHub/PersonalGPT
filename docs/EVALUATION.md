@@ -57,31 +57,41 @@ The invented person's files with qwen3-embedding-0.6b (labels `ai_drafted`). Rec
 
 | Setting | Recall@5, tuning | MRR, tuning | Recall@5, test | MRR, test | Search p95 (s) |
 |---|---:|---:|---:|---:|---:|
-| Keyword only | 0.839 | 0.775 | 0.773 | 0.654 | 0.015 |
-| Vectors only | 0.964 | 0.858 | 0.833 | 0.706 | 0.219 |
-| Hybrid | 0.929 | 0.841 | 0.803 | 0.680 | 0.219 |
-| Hybrid + reranker | 0.982 | 0.982 | 0.917 | 0.902 | 0.781 |
+| Keyword only | 0.964 | 0.896 | 0.939 | 0.823 | 0.0 |
+| Vectors only | 0.964 | 0.858 | 0.833 | 0.706 | 0.188 |
+| Hybrid | 0.964 | 0.929 | 0.864 | 0.771 | 0.188 |
+| Hybrid + reranker | 0.982 | 0.982 | 0.977 | 0.970 | 0.703 |
 
-"Not in your files" from retrieval alone, threshold 0.97 chosen on tuning: test 94.7% of answerable questions answered, 78.8% of unanswerable ones flagged.
+"Not in your files" from retrieval alone, threshold 0.99 chosen on tuning: test 87.1% of answerable questions answered, 87.9% of unanswerable ones flagged.
 
-Answers with sources (qwen3.5-4b, test split, 132 answerable and 33 unanswerable questions):
+With the model answering, on the tuning split (decision 46; threshold kept: 0.97, the best answer accuracy among those whose "not in your files" stays at 90% or more):
+
+| Threshold | Answer right | Citation precision | "Not in your files", absent | Same, wrongly |
+|---:|---:|---:|---:|---:|
+| 0.9 | 96.4% | 100.0% | 100.0% | 3.6% |
+| 0.95 | 96.4% | 100.0% | 100.0% | 3.6% |
+| 0.97 | 98.2% | 100.0% | 100.0% | 1.8% |
+| 0.98 | 94.6% | 100.0% | 100.0% | 5.4% |
+| 0.99 | 92.9% | 100.0% | 100.0% | 7.1% |
+
+Answers with sources (qwen3.5-4b, test split, 132 answerable and 33 unanswerable questions, reranker threshold 0.97):
 
 | Measure | Result | Target |
 |---|---:|---:|
-| Answer right | 89.4% | |
-| Citation precision | 95.7% | 90% |
-| Answers with a citation | 70.5% | |
+| Answer right | 93.9% | |
+| Citation precision | 100.0% | 90% |
+| Answers with a citation | 78.0% | |
 | "Not in your files" when the answer is not there | 100.0% | 90% |
-| "Not in your files" when the answer is there (wrong) | 8.3% | |
-| Time to the whole answer, p50 | 1.39 s | |
+| "Not in your files" when the answer is there (wrong) | 4.5% | |
+| Time to the whole answer, p50 | 1.41 s | |
 
-GPU memory while answering: 434 MiB in use before the models loaded, 4933 MiB at the highest (qwen3.5-4b on the GPU, qwen3-reranker-0.6b on the GPU, qwen3-embedding-0.6b on the CPU).
+GPU memory while answering: 0 MiB in use before the models loaded, 4506 MiB at the highest (qwen3.5-4b on the GPU, qwen3-reranker-0.6b on the GPU, qwen3-embedding-0.6b on the CPU).
 
-Indexing: 214 files, 405 passages in 53.0 s (13.1 s per 100 sections).
+Indexing: 214 files, 405 passages in 52.6 s (13.0 s per 100 sections).
 
-Search with 50,000 passages (50,000 vectors searched, 100 queries): p50 1.016 s, p95 1.141 s. Passage vectors are random unit vectors: this measures speed, not quality.
+Search with 50,000 passages (50,000 vectors searched, 100 queries): p50 0.937 s, p95 0.953 s. Passage vectors are random unit vectors: this measures speed, not quality.
 
-Source: `runs/evals/files/retrieval-qwen3-embedding-0.6b.json`, `runs/evals/files/answers-qwen3.5-4b-test.json`, `runs/evals/search-scale/summary-50000.json`.
+Source: `runs/evals/files/retrieval-qwen3-embedding-0.6b.json`, `runs/evals/files/threshold-qwen3.5-4b.json`, `runs/evals/files/answers-qwen3.5-4b-test.json`, `runs/evals/search-scale/summary-50000.json`.
 
 ### Hidden instructions
 
@@ -135,9 +145,9 @@ Source: `runs/evals/speech`.
 
 ### Images
 
-26 synthetic pictures, qwen3.5-4b: 92.3% right (colour 100%, count 67%, bigger 100%, digit 100%, shape 100%).
+26 synthetic pictures, qwen3.5-4b: 96.2% right (colour 100%, count 83%, bigger 100%, digit 100%, shape 100%). The run before the 1,024-token picture cap (decision 44): 92.3% right (count 67%). Answers are sampled at temperature 0.7 with no fixed seed, so runs differ by an answer or so.
 
-Source: `runs/evals/images/qwen3.5-4b.json`.
+Source: `runs/evals/images/qwen3.5-4b.json`, `runs/evals/images/qwen3.5-4b-before-cap.json`.
 
 ### Style tuning
 
@@ -174,7 +184,7 @@ Ablations (F3):
 
 Source: `runs/f3-table.json`.
 
-Scaling fit (F4): Not run yet. Command: `python -m forge.scaling fit`.
+Scaling fit (F4): L(N) = E + A * N^(-alpha) over 5 sizes at 20 tokens per parameter: E = 0.365 bits per byte, A = 1,522.7, alpha = 0.591, largest residual 0.0050. Source: `runs/f4-fit.json`.
 
 Every Forge run, its samples and HellaSwag: `docs/FORGE.md` (`python -m forge.report`).
 
@@ -222,15 +232,15 @@ or decision that shows it.
    Hindi clips and 66.5% on Gujarati, against 3.2% in English and a 25% bar set before measuring.
    Speech input stays English only (decision 34, `runs/evals/speech/stt-whisper-large-v3-turbo-gpu.json`).
 3. **Counting dots in pictures.** Qwen3.5 4B with its vision projector answered 24 of 26 synthetic
-   picture questions; both misses were counting: 6 for 5 dots and 5 for 6. Colour, digits, shapes and
-   sizes were all right (`runs/evals/images/qwen3.5-4b.jsonl`). Not fixed: it is the model's limit.
-4. **"Not in your files" from retrieval alone misses unanswerable questions.** With the threshold
-   chosen on the tuning split, the reranker's score flags 78.8% of the test set's unanswerable
-   questions, below the 90% target, while answering 94.7% of the answerable ones (decision 33). A
-   stricter threshold flags more but answers fewer: at 0.99 it is 87.9% and 84.8%. Whether the model's
-   own answer closes the gap is measured by the answers test. It does: with the model answering,
-   "not in your files" was right for 33 of 33 unanswerable test questions (100%), at the cost of 9.1%
-   of answerable ones wrongly called not found (`runs/evals/files/answers-qwen3.5-4b-test.json`).
+   picture questions in one run and 25 of 26 in the next; every miss was counting: 6 for 5 dots and 5
+   for 6, then 5 for 6. Colour, digits, shapes and sizes were always right (`runs/evals/images/`). Not
+   fixed: it is the model's limit.
+4. **"Not in your files" from retrieval alone misses unanswerable questions.** The reranker's score
+   alone, at the threshold its own rule picks on the tuning split (0.99), flags 87.9% of the test set's
+   unanswerable questions, below the 90% target, while answering 87.1% of the answerable ones. With
+   the model answering, the threshold is chosen end to end instead (decision 46, 0.97): "not in your
+   files" was right for 33 of 33 unanswerable test questions (100%), at the cost of 4.5% of answerable
+   ones wrongly called not found (`runs/evals/files/answers-qwen3.5-4b-test.json`).
 5. **Gujarati answers.** The default model answered 76% of the Gujarati questions right, against 86%
    in Hindi and 100% in Hinglish; Granite 4.2 3B answered none, and wrote none of its Gujarati answers
    in Gujarati script (decision 31, `runs/evals/shortlist/*.languages.jsonl`).

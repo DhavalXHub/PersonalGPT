@@ -1,5 +1,6 @@
 """Reading files safely: types, encodings, limits, isolation, passages and folder rules."""
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -40,8 +41,47 @@ def test_plain_text_encodings(tmp_path: Path) -> None:
 def test_markdown_sections_follow_headings_but_not_code(tmp_path: Path) -> None:
     text = "Intro line.\n\n# Garden\nBeans here.\n\n```\n# not a heading\n```\n## Shed\nTrays.\n"
     sections, _ = extract(write(tmp_path / "n.md", text))
-    assert [s.heading for s in sections] == [None, "Garden", "Shed"]
+    assert [s.heading for s in sections] == [None, "Garden", "Garden / Shed"]
     assert "# not a heading" in sections[1].text
+
+
+def test_a_heading_carries_the_headings_above_it(tmp_path: Path) -> None:
+    """Three journals' "Harvest" passages looked the same, so the model added up three weeks' leeks
+    when asked about one week (round 4, row 4.18). Each passage now names the headings it sits under."""
+    text = (
+        "# Plot 7 journal: 2 March 2026\n## Harvest\nLeeks.\n### Notes\nDry.\n"
+        "## Weather\nRain.\n# Index\nAll.\n"
+    )
+    sections, _ = extract(write(tmp_path / "j.md", text))
+    assert [s.heading for s in sections] == [
+        "Plot 7 journal: 2 March 2026",
+        "Plot 7 journal: 2 March 2026 / Harvest",
+        "Plot 7 journal: 2 March 2026 / Harvest / Notes",
+        "Plot 7 journal: 2 March 2026 / Weather",
+        "Index",
+    ]
+    page = (
+        "<body><h1>Journal: 8 June</h1><p>Intro.</p><h2>Harvest</h2><p>Leeks.</p>"
+        "<h2>Weather</h2><p>Sun.</p></body>"
+    )
+    sections, _ = extract(write(tmp_path / "j.html", page))
+    assert [s.heading for s in sections] == [
+        "Journal: 8 June",
+        "Journal: 8 June / Harvest",
+        "Journal: 8 June / Weather",
+    ]
+    doc = make_docx(
+        [
+            ("Title", "Journal"),
+            (None, "Intro."),
+            ("Heading2", "Harvest"),
+            (None, "Leeks."),
+            ("Heading1", "Shed"),
+            (None, "Trays."),
+        ]
+    )
+    sections, _ = extract(write(tmp_path / "j.docx", doc))
+    assert [s.heading for s in sections] == ["Journal", "Journal / Harvest", "Journal / Shed"]
 
 
 def test_html_drops_scripts_and_keeps_headings(tmp_path: Path) -> None:
@@ -222,6 +262,20 @@ def test_only_folders_on_this_computers_own_drives_can_be_added(tmp_path: Path, 
     reason = "this computer's own drives" if sys.platform == "win32" or raw.startswith("//") else ""
     with pytest.raises(FolderError, match=reason):
         check_folder(raw.format(root=app_root / "personal"), app_root)
+
+
+def test_a_network_path_is_refused_before_anything_resolves_it(
+    tmp_path: Path, network_resolves: list[str]
+) -> None:
+    """The read_file tool passed the model's path to resolve() before checking that it lay inside an
+    added folder, so a planted line could make Windows contact any host (round 4 review, finding 1)."""
+    folder = tmp_path / "notes"
+    write(folder / "beans.md", "Beans.")
+    folder = Path(os.path.realpath(folder))
+    for raw in (r"\\host\share\beans.md", "//host/share/beans.md", str(folder / ".." / "beans.md")):
+        assert inside(folder, Path(raw)) is None, raw
+    assert network_resolves == []
+    assert inside(folder, folder / "beans.md") == folder / "beans.md"
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")

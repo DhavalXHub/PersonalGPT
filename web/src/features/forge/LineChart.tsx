@@ -34,7 +34,9 @@ const compact = (v: number) => (Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(v >=
 /** One measure, one y-axis. Hover (or focus and arrow keys) shows a crosshair and every series' value there. */
 export function LineChart({ title, series, xLabel, yLabel, format = (y) => y.toPrecision(3), height = 220 }: LineChartProps) {
   const box = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(560);
+  // Null until the box is measured: nothing is drawn at a guessed width (round 4, row 4.21).
+  const [measured, setWidth] = useState<number | null>(null);
+  const width = measured ?? 240;
   const [hover, setHover] = useState<number | null>(null);
   const [table, setTable] = useState(false);
   const id = useId();
@@ -155,79 +157,84 @@ export function LineChart({ title, series, xLabel, yLabel, format = (y) => y.toP
           </table>
         </div>
       ) : (
-        <div ref={box} className="mt-2">
-          <svg
-            width={width}
-            height={height}
-            role="img"
-            aria-labelledby={`${id}-t`}
-            tabIndex={0}
-            onKeyDown={onKey}
-            onBlur={() => {
-              setHover(null);
-            }}
-            className="block max-w-full overflow-visible focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            {yTicks.map((t) => (
-              <g key={`y${t}`}>
-                <line x1={left} x2={left + w} y1={sy(t)} y2={sy(t)} stroke="var(--grid)" strokeWidth={1} />
-                <text x={left - 8} y={sy(t)} dy="0.32em" textAnchor="end" className="fill-muted text-[11px] tabular-nums">
-                  {format(t)}
-                </text>
-              </g>
-            ))}
-            {xTicks.map((t) => (
-              <text key={`x${t}`} x={sx(t)} y={PAD.top + h + 16} textAnchor="middle" className="fill-muted text-[11px] tabular-nums">
-                {compact(t)}
-              </text>
-            ))}
-            <line x1={left} x2={left + w} y1={PAD.top + h} y2={PAD.top + h} stroke="var(--axis)" strokeWidth={1} />
-            <text x={left + w / 2} y={height - 4} textAnchor="middle" className="fill-muted text-[11px]">
-              {xLabel}
-            </text>
-            <text transform={`translate(12 ${PAD.top + h / 2}) rotate(-90)`} textAnchor="middle" className="fill-muted text-[11px]">
-              {yLabel}
-            </text>
-            {series.map((s) => (
-              <path
-                key={s.name}
-                d={s.points.map((p, i) => `${i ? "L" : "M"}${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join("")}
-                fill="none"
-                stroke={`var(--series-${s.slot})`}
-                strokeWidth={2}
-                strokeLinejoin="round"
-                strokeLinecap="round"
-              />
-            ))}
-            {labelled &&
-              series.map((s) => {
-                const last = s.points.at(-1);
-                return last ? (
-                  <text key={`l${s.name}`} x={sx(last.x) + 6} y={sy(last.y)} dy="0.32em" className="fill-ink text-[11px]" stroke="var(--color-raised)" strokeWidth={3} paintOrder="stroke">
-                    {s.name.length > 14 ? `${s.name.slice(0, 13)}…` : s.name}
-                  </text>
-                ) : null;
-              })}
-            {hover !== null && (
-              <g aria-hidden>
-                <line x1={sx(hover)} x2={sx(hover)} y1={PAD.top} y2={PAD.top + h} stroke="var(--axis)" strokeWidth={1} />
-                {readout.map(({ s, p }) =>
-                  p ? <circle key={s.name} cx={sx(p.x)} cy={sy(p.y)} r={4} fill={`var(--series-${s.slot})`} stroke="var(--color-raised)" strokeWidth={2} /> : null,
-                )}
-              </g>
-            )}
-            <rect
-              x={left}
-              y={PAD.top}
-              width={w}
-              height={h}
-              fill="transparent"
-              onPointerMove={onMove}
-              onPointerLeave={() => {
+        <div ref={box} className="mt-2" style={{ minHeight: height }}>
+          {measured !== null && (
+            <svg
+              // A new element for each width. Edge was seen to keep painting a line from an earlier
+              // width beside axes redrawn at the new one, so nothing is left to repaint in place.
+              key={measured}
+              width={width}
+              height={height}
+              role="img"
+              aria-labelledby={`${id}-t`}
+              tabIndex={0}
+              onKeyDown={onKey}
+              onBlur={() => {
                 setHover(null);
               }}
-            />
-          </svg>
+              className="block max-w-full overflow-visible focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              {yTicks.map((t) => (
+                <g key={`y${t}`}>
+                  <line x1={left} x2={left + w} y1={sy(t)} y2={sy(t)} stroke="var(--grid)" strokeWidth={1} />
+                  <text x={left - 8} y={sy(t)} dy="0.32em" textAnchor="end" className="fill-muted text-[11px] tabular-nums">
+                    {format(t)}
+                  </text>
+                </g>
+              ))}
+              {xTicks.map((t) => (
+                <text key={`x${t}`} x={sx(t)} y={PAD.top + h + 16} textAnchor="middle" className="fill-muted text-[11px] tabular-nums">
+                  {compact(t)}
+                </text>
+              ))}
+              <line x1={left} x2={left + w} y1={PAD.top + h} y2={PAD.top + h} stroke="var(--axis)" strokeWidth={1} />
+              <text x={left + w / 2} y={height - 4} textAnchor="middle" className="fill-muted text-[11px]">
+                {xLabel}
+              </text>
+              <text transform={`translate(12 ${PAD.top + h / 2}) rotate(-90)`} textAnchor="middle" className="fill-muted text-[11px]">
+                {yLabel}
+              </text>
+              {series.map((s) => (
+                <path
+                  key={s.name}
+                  d={s.points.map((p, i) => `${i ? "L" : "M"}${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join("")}
+                  fill="none"
+                  stroke={`var(--series-${s.slot})`}
+                  strokeWidth={2}
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                />
+              ))}
+              {labelled &&
+                series.map((s) => {
+                  const last = s.points.at(-1);
+                  return last ? (
+                    <text key={`l${s.name}`} x={sx(last.x) + 6} y={sy(last.y)} dy="0.32em" className="fill-ink text-[11px]" stroke="var(--color-raised)" strokeWidth={3} paintOrder="stroke">
+                      {s.name.length > 14 ? `${s.name.slice(0, 13)}…` : s.name}
+                    </text>
+                  ) : null;
+                })}
+              {hover !== null && (
+                <g aria-hidden>
+                  <line x1={sx(hover)} x2={sx(hover)} y1={PAD.top} y2={PAD.top + h} stroke="var(--axis)" strokeWidth={1} />
+                  {readout.map(({ s, p }) =>
+                    p ? <circle key={s.name} cx={sx(p.x)} cy={sy(p.y)} r={4} fill={`var(--series-${s.slot})`} stroke="var(--color-raised)" strokeWidth={2} /> : null,
+                  )}
+                </g>
+              )}
+              <rect
+                x={left}
+                y={PAD.top}
+                width={w}
+                height={h}
+                fill="transparent"
+                onPointerMove={onMove}
+                onPointerLeave={() => {
+                  setHover(null);
+                }}
+              />
+            </svg>
+          )}
           {hover !== null && (
             <div
               role="status"

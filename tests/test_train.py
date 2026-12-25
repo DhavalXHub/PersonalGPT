@@ -2,14 +2,20 @@ import dataclasses
 import json
 import subprocess
 import sys
+import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 import torch
 
+from forge import train as train_module
 from forge.export import load_run_model
 from forge.gpulock import GpuLock
+from forge.guard import Reading, TrainingGuard
 from forge.model import ModelConfig
 from forge.sample import write_samples
 from forge.train import Run, TrainConfig, lr_at, train
@@ -204,3 +210,114 @@ def test_a_run_waits_for_another_training_job_and_stop_works_meanwhile(
     holder.terminate()
     holder.wait(timeout=30)
     assert "asked" not in json.loads(report.read_text())  # another training job is never asked to pause
+
+
+class PausedRun:
+    """The parts of a Run that `_wait` uses; `answers` are what control.json says, one per look."""
+
+    def __init__(self, run_dir: Path, answers: list[str]) -> None:
+        self.dir, self.answers = run_dir, answers
+        self.cfg = SimpleNamespace(run_id="f5-test", stage="F5", max_steps=10)
+        self.on_device = True
+
+    def offload(self) -> None:
+        self.on_device = False
+
+    def return_to_device(self) -> None:
+        self.on_device = True
+
+    def control(self) -> str:
+        return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+
+    def status(self, state: str, **extra: Any) -> None:
+        pass
+
+
+class AssistantOnTheGpu:
+    """Sensors and lock for one story: the assistant holds the GPU with 3.3 GB of models, and lets go
+    only when the lock asks it to."""
+
+    def __init__(self, on_ac: bool = True) -> None:
+        self.assistant_mib, self.asked, self.on_ac = 3300.0, False, on_ac
+
+    def read(self) -> Reading:
+        return Reading(
+            self.on_ac, 50.0, None, None, 80.0, 40.0, 13.2, gpu_used_mib=300.0 + self.assistant_mib
+        )
+
+    def release(self) -> None:
+        pass
+
+    def wait_to_resume(
+        self, job: str, poll: float = 2.0, waiting: Callable[[str], bool] | None = None
+    ) -> bool:
+        self.asked, self.assistant_mib = True, 0.0  # it unloads its models and hands the lock over
+        return True
+
+
+def finished_within(seconds: float, work: Callable[[], str]) -> str | None:
+    """`work()`'s result, or None if it was still blocked after `seconds` (left running as a daemon)."""
+    out: list[str] = []
+    thread = threading.Thread(target=lambda: out.append(work()), daemon=True)
+    thread.start()
+    thread.join(seconds)
+    return out[0] if out else None
+
+
+def test_a_paused_run_takes_the_gpu_back_from_the_assistant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a chat used the GPU, the guard counted the assistant's models as another program's and
+    paused before the run asked the assistant to let go, so the run never resumed (round 4, finding 2)."""
+    monkeypatch.setattr(train_module, "PAUSE_POLL_S", 0.05)
+    run, world = PausedRun(tmp_path, ["run"]), AssistantOnTheGpu()
+    guard = TrainingGuard(world, own_gpu_mib=lambda: 0.0)
+    wait = cast(Callable[[Any, Any, Any], str], train_module._wait)
+    assert finished_within(5.0, lambda: wait(run, guard, world)) == ""
+    assert world.asked and run.on_device
+
+
+def test_stop_ends_a_pause_for_battery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The guard's hold never read control.json, so Stop did nothing during a heat or battery pause."""
+    monkeypatch.setattr(train_module, "PAUSE_POLL_S", 0.05)
+    run, world = PausedRun(tmp_path, ["run", "stop"]), AssistantOnTheGpu(on_ac=False)
+    guard = TrainingGuard(world, own_gpu_mib=lambda: 0.0)
+    wait = cast(Callable[[Any, Any, Any], str], train_module._wait)
+    assert finished_within(5.0, lambda: wait(run, guard, world)) == "stop requested from the app"
+    assert not run.on_device and not world.asked
+
+
+class SecondProgramOnTheGpu(AssistantOnTheGpu):
+    """The assistant lets go when asked, but another program keeps 2 GB on the GPU throughout."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.asks = 0
+
+    def read(self) -> Reading:
+        return Reading(
+            True, 50.0, None, None, 80.0, 40.0, 13.2, gpu_used_mib=300.0 + 2000.0 + self.assistant_mib
+        )
+
+    def wait_to_resume(
+        self, job: str, poll: float = 2.0, waiting: Callable[[str], bool] | None = None
+    ) -> bool:
+        self.asks += 1
+        return super().wait_to_resume(job, poll, waiting)
+
+
+def test_a_run_kept_out_by_another_program_asks_the_assistant_less_and_less_often(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every ask for the GPU makes an idle assistant unload its model. With another program on the GPU
+    a paused run asked every 15 s for as long as that program stayed (decision 43)."""
+    monkeypatch.setattr(train_module, "PAUSE_POLL_S", 0.01)
+    monkeypatch.setattr(train_module, "PAUSE_MAX_S", 0.16)
+    run, world = PausedRun(tmp_path, ["run"]), SecondProgramOnTheGpu()
+    guard = TrainingGuard(world, own_gpu_mib=lambda: 0.0)
+    wait = cast(Callable[[Any, Any, Any], str], train_module._wait)
+    assert finished_within(1.0, lambda: wait(run, guard, world)) is None  # still paused
+    run.answers = ["stop"]
+    time.sleep(0.3)
+    # Waits of 0.01, 0.02, 0.04, 0.08, then 0.16 each: about 9 asks in a second, not 100.
+    assert 3 <= world.asks <= 14 and not run.on_device

@@ -15,11 +15,13 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from forge.gpulock import GpuLock
+from assistant.files.paths import inside
+from forge.gpulock import GpuLock, process_alive
 
 RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
 MAX_POINTS = 400  # curve points sent per series; longer logs are thinned evenly
 ACTIONS = {"pause": "pause", "resume": "run", "stop": "stop"}
+LIVE_STATES = frozenset({"running", "paused", "waiting"})  # states a trainer process is in
 
 
 class StudioError(ValueError):
@@ -74,12 +76,16 @@ class Studio:
         return path
 
     def alive(self, run_id: str) -> bool:
-        """Is a training process working on this run (holding or waiting for the GPU)?"""
+        """Is a training process working on this run (holding or waiting for the GPU, or paused)? One
+        started elsewhere (the command line, or before the app restarted) records itself in status.json."""
         proc = self._procs.get(run_id)
         if proc is not None and proc.poll() is None:
             return True
         holder = self.lock.holder()
-        return holder is not None and holder.get("job") == run_id
+        if holder is not None and holder.get("job") == run_id:
+            return True
+        status = _read_json(self.runs / run_id / "status.json") or {}
+        return status.get("state") in LIVE_STATES and process_alive(status)
 
     def all_runs(self) -> list[dict[str, Any]]:
         out = []
@@ -179,8 +185,8 @@ class Studio:
         return out
 
     def start(self, config_path: str) -> dict[str, Any]:
-        path = (self.root / config_path).resolve()
-        if not path.is_relative_to(self.configs.resolve()) or path.suffix != ".json" or not path.is_file():
+        path = inside(self.configs.resolve(), self.root.resolve() / config_path)
+        if path is None or path.suffix != ".json":
             raise StudioError("Choose a config from forge/configs.")
         data = _read_json(path)
         if data is None or "run_id" not in data or not RUN_ID.match(str(data["run_id"])):

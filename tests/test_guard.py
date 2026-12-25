@@ -1,5 +1,7 @@
 from dataclasses import dataclass, field
 
+import pytest
+
 from forge.guard import Action, Reading, TrainingGuard
 
 
@@ -222,3 +224,14 @@ def test_training_pauses_while_another_program_holds_the_gpu() -> None:
     assert guard.check(force=True).action is Action.PAUSE
     world.used_mib = 500.0 + 300.0  # the other program let go
     assert guard.check(force=True).action is Action.RUN
+
+
+def test_the_guard_counts_this_processs_own_gpu_memory_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Style tuning built its guard without saying how much of the GPU was its own, so its own 2.35 GB
+    counted as another program's and it paused itself after about every step (round 4, finding 5)."""
+    import torch
+
+    monkeypatch.setattr(torch.cuda, "is_initialized", lambda: True)
+    monkeypatch.setattr(torch.cuda, "memory_reserved", lambda *_: int(2.35 * 2**30))
+    world = SharedGpu(2.35 * 1024 + 500 + 300)  # tuning, its CUDA context, the desktop
+    assert TrainingGuard(world).check(force=True).action is Action.RUN

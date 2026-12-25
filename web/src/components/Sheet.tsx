@@ -9,17 +9,30 @@ interface SheetProps {
   title: string;
   children: ReactNode;
   width?: string;
+  /** Which edge it slides in from. */
+  side?: "left" | "right";
+  /** False for content that brings its own padding, such as the conversation list. */
+  padded?: boolean;
 }
 
-/** A panel that slides in from the right. Focus is trapped inside and returned on close. */
-export function Sheet({ open, onClose, title, children, width = "max-w-xl" }: SheetProps) {
+/** A panel that slides in from one edge. Focus is trapped inside, Escape closes it, and focus returns
+ * to what opened it. */
+export function Sheet({ open, onClose, title, children, width = "max-w-xl", side = "right", padded = true }: SheetProps) {
+  const edge =
+    side === "right"
+      ? "right-0 justify-end"
+      : "left-0 justify-start";
+  const panel =
+    side === "right"
+      ? "border-l data-closed:translate-x-6"
+      : "border-r data-closed:-translate-x-6";
   return (
     <Dialog open={open} onClose={onClose} className="relative z-40">
       <div className="fixed inset-0 bg-scrim" aria-hidden />
-      <div className="fixed inset-y-0 right-0 flex w-full justify-end">
+      <div className={`fixed inset-y-0 ${edge} flex w-full`}>
         <DialogPanel
           transition
-          className={`flex h-full w-full ${width} flex-col border-l border-line bg-paper shadow-xl transition duration-180 ease-out-expo data-closed:translate-x-6 data-closed:opacity-0`}
+          className={`flex h-full w-full ${width} flex-col ${panel} border-line bg-paper shadow-xl transition duration-180 ease-out-expo data-closed:opacity-0`}
         >
           <header className="flex items-center justify-between gap-4 border-b border-line py-2 pr-2 pl-6">
             <DialogTitle className="text-body font-semibold">{title}</DialogTitle>
@@ -27,7 +40,7 @@ export function Sheet({ open, onClose, title, children, width = "max-w-xl" }: Sh
               <X className="size-5" strokeWidth={1.75} />
             </IconButton>
           </header>
-          <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">{children}</div>
+          <div className={`min-h-0 flex-1 overflow-y-auto ${padded ? "px-6 py-5" : ""}`}>{children}</div>
         </DialogPanel>
       </div>
     </Dialog>

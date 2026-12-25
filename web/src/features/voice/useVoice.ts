@@ -48,6 +48,7 @@ export function useVoice({ onError, onHeard }: VoiceOptions) {
   });
   const [speaker] = useState(() => new Speaker(setSpeech, setSpeechError));
   const recording = useRef<Recording | null>(null);
+  const mounted = useRef(true);
   const state = useRef<{ mic: MicState; pressedAt: number; handsFree: boolean; released: boolean; timer: number | null }>({ mic: "idle", pressedAt: 0, handsFree: false, released: false, timer: null });
 
   const move = useCallback((next: MicState) => {
@@ -56,6 +57,7 @@ export function useVoice({ onError, onHeard }: VoiceOptions) {
   }, []);
 
   useEffect(() => {
+    mounted.current = true;
     getJson<Settings>("/api/settings").then((saved) => {
       const rate = saved.speech_rate ?? 1;
       speaker.speed = rate;
@@ -67,6 +69,7 @@ export function useVoice({ onError, onHeard }: VoiceOptions) {
     });
     const current = state.current;
     return () => {
+      mounted.current = false;
       speaker.stop();
       recording.current?.cancel();
       if (current.timer !== null) window.clearTimeout(current.timer);
@@ -121,6 +124,11 @@ export function useVoice({ onError, onHeard }: VoiceOptions) {
     move("starting");
     try {
       const active = await startRecording(setMicLevel);
+      if (!mounted.current) {
+        // The screen closed while the browser asked for the microphone: never record, never send.
+        active.cancel();
+        return;
+      }
       recording.current = active;
       move("listening");
       if (releasedEarly(s)) {

@@ -90,3 +90,25 @@ test("the start dialog lists configs and starts nothing until asked", async ({ p
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
 });
+
+test("the studio's views follow the tabs pattern from the keyboard", async ({ page }) => {
+  // Round 4 review, finding 15: the tabs had no arrow keys and no link to their panel.
+  await page.goto("/#/forge");
+  const training = page.getByRole("tab", { name: "Training" });
+  await training.focus();
+  await page.keyboard.press("ArrowRight");
+  const compare = page.getByRole("tab", { name: "Compare runs" });
+  await expect(compare).toBeFocused();
+  await expect(compare).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tabpanel", { name: "Compare runs" })).toBeVisible();
+  await page.keyboard.press("ArrowLeft");
+  await expect(training).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(page.getByRole("tab", { name: "Side by side" })).toBeFocused();
+  await page.keyboard.press("Home");
+  await expect(training).toHaveAttribute("aria-selected", "true");
+  for (const box of await page.getByRole("checkbox", { name: /^Compare / }).all()) {
+    const size = await box.locator("xpath=..").boundingBox();
+    expect(Math.min(size?.width ?? 0, size?.height ?? 0)).toBeGreaterThanOrEqual(44);
+  }
+});

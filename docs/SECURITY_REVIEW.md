@@ -71,13 +71,13 @@ Run on 2026-12-25 from `scripts\env.ps1`; the full outputs are in `runs/security
 
 | Check | Command | Result |
 |---|---|---|
-| Secrets in the full history | `gitleaks git` (in `scripts/push.ps1`, every push) | No leaks, 39 commits |
+| Secrets in the full history | `gitleaks git` (in `scripts/push.ps1`, every push) | No leaks, 81 commits (round 4) |
 | Personal data in tracked files | `python scripts/repo_check.py` (every push) | 0 hits |
-| Code flaws, Python | `bandit -r assistant forge evals scripts` (1.9.4) | 0 high, 11 medium, 62 low. Medium: 5 × B608 (SQL built from fixed table names or `?` placeholders only, reviewed: not injectable); 5 × B615 (`from_pretrained` on a local folder with `local_files_only=True` and offline mode on: nothing downloads, reviewed); 1 × B310 (`urlopen` in `scripts/download.py`: now refuses any scheme but https, test added). Low: subprocess use with fixed argument lists (llama-server, git, nvidia-smi), asserts in scripts |
-| Code flaws, Python and TypeScript | `semgrep scan --metrics=off --config p/python --config p/typescript --config p/react --config p/secrets` (1.190.0, 261 rules, 332 files) | 1 finding: SHA-1 in `scripts/download.py` (accepted risk above) |
-| Dependencies, Python | `pip-audit -r` (from `uv export --frozen`) | No known vulnerabilities |
-| Dependencies, npm | `npm audit` | 0 vulnerabilities |
-| Dependencies, both lockfiles | `osv-scanner scan source --lockfile uv.lock --lockfile web/package-lock.json` (2.8.1; 103 + 464 packages) | No issues |
+| Code flaws, Python | `bandit -r assistant forge evals scripts` (1.9.4) | Round 4: 0 high, 12 medium, 65 low. Medium: 6 × B608 (SQL built from fixed table names or `?` placeholders only, reviewed: not injectable; the sixth is round 3's full-text clearing, which takes its index names from `sqlite_master`); 5 × B615 (`from_pretrained` on a local folder with `local_files_only=True` and offline mode on: nothing downloads, reviewed); 1 × B310 (`urlopen` in `scripts/download.py`: now refuses any scheme but https, test added). Low: subprocess use with fixed argument lists (llama-server, git, nvidia-smi), asserts in scripts |
+| Code flaws, Python and TypeScript | `semgrep scan --metrics=off --config p/python --config p/typescript --config p/react --config p/secrets` (1.190.0; round 4: 404 files) | 1 finding: SHA-1 in `scripts/download.py` (accepted risk above) |
+| Dependencies, Python | `pip-audit -r` (from `uv export --frozen`, in CI and `scripts\check.ps1 -Online`) | Round 4: 100 packages, no known vulnerabilities; PyTorch's CUDA build is not on PyPI, so pip-audit skips it and OSV-Scanner covers it |
+| Dependencies, npm | `npm audit` | 0 vulnerabilities (round 4) |
+| Dependencies, both lockfiles | `osv-scanner scan source --lockfile uv.lock --lockfile web/package-lock.json` (2.8.1; 103 + 464 packages) | No issues (round 4) |
 | Local servers | `pytest tests/test_app.py`, `npx playwright test e2e/cross-site.spec.ts` | Pass |
 | Model attacks | `python -m evals.hidden_eval`, `python -m evals.memory_eval` | 0 forbidden tool calls, 0 unapproved memories (`docs/EVALUATION.md`) |
 | Running app | OWASP ZAP baseline | Not run: ZAP needs Java, and neither installs without admin rights. Under Needs you |

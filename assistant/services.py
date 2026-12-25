@@ -14,6 +14,7 @@ from assistant.config import Settings
 from assistant.conversations import Conversations, Personas
 from assistant.db import Database
 from assistant.files.extension import FilesExtension
+from assistant.files.extract import READER_VERSION
 from assistant.files.index import FileIndex
 from assistant.memory import MemoryExtension, MemoryStore
 from assistant.models import ModelManager
@@ -119,6 +120,9 @@ def _style_adapter(s: Services, model_id: str) -> Path | None:
 
 async def scan_all(s: Services) -> None:
     """At start: add the invented demo files once, then re-index whatever changed while closed."""
+    if s.db.get_setting("reader_version") != READER_VERSION:
+        s.db.execute("UPDATE files SET mtime = -1")  # stored text came from an older reader: read it again
+        s.db.set_setting("reader_version", READER_VERSION)
     if s.db.get_setting("demo_files_added") is None and s.settings.demo_files.is_dir():
         s.files.add_folder(str(s.settings.demo_files), demo=True)
         s.db.set_setting("demo_files_added", True)

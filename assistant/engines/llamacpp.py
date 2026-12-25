@@ -17,6 +17,7 @@ from typing import Any, Literal
 import httpx
 
 from assistant.engines.base import (
+    IMAGE_TOKENS,
     Done,
     EngineInfo,
     Event,
@@ -73,7 +74,7 @@ class ServerSpec:
         a += ["--flash-attn", "on" if self.flash_attention else "off"]
         a += ["--cache-type-k", self.kv_type, "--cache-type-v", self.kv_type]
         if self.mmproj is not None:
-            a += ["--mmproj", str(self.mmproj)]
+            a += ["--mmproj", str(self.mmproj), "--image-max-tokens", str(IMAGE_TOKENS)]
         else:
             a += ["--no-mmproj"]
         if self.lora is not None:
@@ -323,14 +324,21 @@ class LlamaCppEmbedder:
     query_prefix: str = ""
     document_prefix: str = ""
     device: str = "cpu"
+    in_flight: int = field(default=0, compare=False)  # calls under way: a GPU hand-over waits for them
 
     async def embed(self, texts: Sequence[str], kind: Literal["query", "document"]) -> list[list[float]]:
         prefix = self.query_prefix if kind == "query" else self.document_prefix
         inputs = [prefix + t for t in texts]
-        async with httpx.AsyncClient(base_url=self.server.url, headers=self.server.headers, timeout=120) as c:
-            r = await c.post("/v1/embeddings", json={"input": inputs, "encoding_format": "float"})
-            r.raise_for_status()
-            data = sorted(r.json()["data"], key=lambda d: d["index"])
+        self.in_flight += 1
+        try:
+            async with httpx.AsyncClient(
+                base_url=self.server.url, headers=self.server.headers, timeout=120
+            ) as c:
+                r = await c.post("/v1/embeddings", json={"input": inputs, "encoding_format": "float"})
+                r.raise_for_status()
+                data = sorted(r.json()["data"], key=lambda d: d["index"])
+        finally:
+            self.in_flight -= 1
         return [d["embedding"] for d in data]
 
 
@@ -339,16 +347,23 @@ class LlamaCppReranker:
     server: LlamaServer
     model_id: str = ""
     device: str = "cpu"
+    in_flight: int = field(default=0, compare=False)  # calls under way: a GPU hand-over waits for them
 
     async def rerank(self, query: str, passages: Sequence[str]) -> list[float]:
         if not passages:
             return []
-        async with httpx.AsyncClient(base_url=self.server.url, headers=self.server.headers, timeout=120) as c:
-            r = await c.post(
-                "/v1/rerank", json={"query": query, "documents": list(passages), "top_n": len(passages)}
-            )
-            r.raise_for_status()
-            results = r.json()["results"]
+        self.in_flight += 1
+        try:
+            async with httpx.AsyncClient(
+                base_url=self.server.url, headers=self.server.headers, timeout=120
+            ) as c:
+                r = await c.post(
+                    "/v1/rerank", json={"query": query, "documents": list(passages), "top_n": len(passages)}
+                )
+                r.raise_for_status()
+                results = r.json()["results"]
+        finally:
+            self.in_flight -= 1
         scores = [0.0] * len(passages)
         for item in results:
             scores[int(item["index"])] = float(item["relevance_score"])

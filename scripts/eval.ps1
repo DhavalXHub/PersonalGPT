@@ -51,6 +51,7 @@ Step 'runtime-app' @('-m', 'evals.runtime', 'app')
 
 # My files: retrieval settings, answers with sources, search speed at 50,000 passages.
 GpuStep 'files-retrieval' (@('evals.files_eval', 'retrieval', '--embed', $embed) + $lim)
+GpuStep 'files-threshold' (@('evals.files_eval', 'threshold', '--model', $model) + $lim)
 GpuStep 'files-answers' (@('evals.files_eval', 'answers', '--model', $model, '--split', 'test') + $lim)
 GpuStep 'files-scale' @('evals.search_scale', '--pieces', '50000', '--queries', '100')
 

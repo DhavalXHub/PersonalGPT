@@ -280,3 +280,34 @@ test("pasted text can be made the person's own words", async ({ page }) => {
   await expect(composer).toHaveValue(mine);
   await expect(page.getByRole("list", { name: "Pasted text" })).toHaveCount(0);
 });
+
+test("on a narrow screen the conversation list opens from its button", async ({ page }) => {
+  // 640 px is a 1280 px screen at 200% zoom: the list and its button were both hidden below 768 px
+  // (round 4 review, finding 7; WCAG 1.4.10).
+  await page.setViewportSize({ width: 640, height: 800 });
+  await page.goto("/");
+  await ask(page, "Which beans climb the fence?");
+  await expect(page.getByRole("status").filter({ hasText: "Answer finished." })).toBeAttached();
+  await expect(page).toHaveURL(/#\/ask\/[0-9a-f]+/);
+  const conversation = page.url();
+  await page.goto("/");
+  const list = page.getByRole("navigation", { name: "Conversations" });
+  await expect(list).toBeHidden();
+  const toggle = page.getByRole("button", { name: "Show conversations" });
+  await toggle.click();
+  // It opens as a dialog: focus moves into it, Escape closes it and focus comes back (row 4.19).
+  const dialog = page.getByRole("dialog", { name: "Conversations" });
+  await expect(dialog.getByRole("navigation", { name: "Conversations" })).toBeVisible();
+  // Focus is on the dialog or something in it (Headless UI focuses the dialog itself first).
+  await expect.poll(() => page.evaluate(() => document.activeElement?.closest('[role="dialog"]')?.getAttribute("aria-modal"))).toBe("true");
+  await page.keyboard.press("Tab");
+  await expect.poll(() => page.evaluate(() => document.activeElement?.closest('[role="dialog"]') !== null)).toBe(true);
+  await expectAccessible(page);
+  await page.keyboard.press("Escape");
+  await expect(list).toBeHidden();
+  await expect(toggle).toBeFocused();
+  await toggle.click();
+  await list.getByText("Which beans climb").click();
+  await expect(page).toHaveURL(conversation);
+  await expect(list).toBeHidden(); // choosing a conversation closes the list on a narrow screen
+});

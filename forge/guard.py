@@ -7,7 +7,9 @@ file there grows while the job runs by more than the space C: had above 20 GB wh
 section 7 says this project never takes C: below 20 GB (decisions 21, 41 and 42). Where the page file
 cannot be read, any loss of that size on C: counts. Pause while another program holds more than
 1.5 GB of the GPU: the GPU lock covers this project's jobs only, and two programs overflowing the
-6 GB card push GPU memory into the page file.
+6 GB card push GPU memory into the page file. That rule means something only while the job holds the
+GPU lock; a job waiting for the lock checks the others alone (`other_gpu=False`), because the
+assistant's models fill the GPU until the lock asks it to let go.
 Never touches power limits, fans or clocks: it only reads sensors.
 """
 
@@ -95,7 +97,7 @@ class TrainingGuard:
         project_floor_gb: float = 20.0,
         interval_s: float = 5.0,
         clock: Callable[[], float] = time.monotonic,
-        own_gpu_mib: Callable[[], float] = lambda: 0.0,
+        own_gpu_mib: Callable[[], float] | None = None,
         max_other_gpu_mib: float = 1536.0,
     ) -> None:
         self.sensors = sensors or SystemSensors()
@@ -103,7 +105,7 @@ class TrainingGuard:
         self.min_free_gb, self.interval_s, self.clock = min_free_gb, interval_s, clock
         self.min_system_free_gb, self.max_system_drop_gb = min_system_free_gb, max_system_drop_gb
         self.project_floor_gb = project_floor_gb
-        self.own_gpu_mib, self.max_other_gpu_mib = own_gpu_mib, max_other_gpu_mib
+        self.own_gpu_mib, self.max_other_gpu_mib = own_gpu_mib or torch_gpu_mib, max_other_gpu_mib
         self._system_start: float | None = None
         self._page_file_start: float | None = None
         self._hot_since: float | None = None
@@ -115,15 +117,15 @@ class TrainingGuard:
     def last_reading(self) -> Reading | None:
         return self._last.reading if self._last else None
 
-    def check(self, force: bool = False) -> Decision:
+    def check(self, force: bool = False, other_gpu: bool = True) -> Decision:
         now = self.clock()
         if self._last is not None and not force and now - self._last_at < self.interval_s:
             return self._last
-        self._last = self._decide(self.sensors.read(), now)
+        self._last = self._decide(self.sensors.read(), now, other_gpu)
         self._last_at = now
         return self._last
 
-    def _decide(self, r: Reading, now: float) -> Decision:
+    def _decide(self, r: Reading, now: float, other_gpu: bool = True) -> Decision:
         if r.disk_free_gb < self.min_free_gb:
             return Decision(
                 Action.STOP, f"D: has {r.disk_free_gb:.1f} GB free, below {self.min_free_gb} GB", r
@@ -149,10 +151,6 @@ class TrainingGuard:
                 drop = self._system_start - r.system_free_gb
                 if drop > allowed:
                     return Decision(Action.STOP, f"C: lost {drop:.1f} GB while this job ran", r)
-        if r.gpu_used_mib is not None:
-            other = r.gpu_used_mib - self.own_gpu_mib()
-            if other > self.max_other_gpu_mib:
-                return Decision(Action.PAUSE, f"another program is using {other / 1024:.1f} GB of the GPU", r)
         temp = r.gpu_temp_c
         if temp is not None and temp >= self.hot_c:
             self._hot_since = now if self._hot_since is None else self._hot_since
@@ -167,12 +165,36 @@ class TrainingGuard:
             return Decision(Action.PAUSE, f"{reason}: training waits for AC power", r)
         if self._cooling:
             return Decision(Action.PAUSE, f"GPU at {temp} °C: waiting until it is below {self.cool_c} °C", r)
+        if other_gpu and r.gpu_used_mib is not None:
+            other = r.gpu_used_mib - self.own_gpu_mib()
+            if other > self.max_other_gpu_mib:
+                return Decision(Action.PAUSE, f"another program is using {other / 1024:.1f} GB of the GPU", r)
         return Decision(Action.RUN, "ok", r)
 
-    def hold(self, sleep: Callable[[float], None] = time.sleep, poll_s: float = 15.0) -> Decision:
-        """Block while the guard says pause; return the first run or stop decision."""
-        decision = self.check(force=True)
+    def hold(
+        self,
+        sleep: Callable[[float], None] = time.sleep,
+        poll_s: float = 15.0,
+        stop: Callable[[], bool] = lambda: False,
+        other_gpu: bool = True,
+    ) -> Decision:
+        """Block while the guard says pause; return the first run or stop decision. `stop()` is asked at
+        each wait, so Stop in the app ends a pause for heat or battery too."""
+        decision = self.check(force=True, other_gpu=other_gpu)
         while decision.action is Action.PAUSE:
+            if stop():
+                return Decision(Action.STOP, STOP_REQUESTED, decision.reading)
             sleep(poll_s)
-            decision = self.check(force=True)
+            decision = self.check(force=True, other_gpu=other_gpu)
         return decision
+
+
+CUDA_CONTEXT_MIB = 500  # what nvidia-smi shows for a process beyond torch's own reserved memory
+STOP_REQUESTED = "stop requested from the app"
+
+
+def torch_gpu_mib() -> float:
+    """This process's share of the GPU, so the guard can tell another program's use from its own."""
+    import torch  # only processes that train import torch; reading the guard needs no GPU
+
+    return torch.cuda.memory_reserved() / 2**20 + CUDA_CONTEXT_MIB if torch.cuda.is_initialized() else 0.0

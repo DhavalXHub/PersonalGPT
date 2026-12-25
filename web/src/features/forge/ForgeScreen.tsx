@@ -1,5 +1,6 @@
 import { Pause, Play, Plus, Square } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import type { KeyboardEvent } from "react";
 import { getJson, sendJson } from "../../api/client";
 import { Button } from "../../components/Button";
 import { Modal } from "../../components/Modal";
@@ -34,6 +35,18 @@ export function ForgeScreen() {
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<RunDetail | null>(null);
   const [tab, setTab] = useState<Tab>("training");
+  /** Arrow keys, Home and End move between the views, as the tabs pattern expects. */
+  const onTabKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    const at = TABS.findIndex((t) => t.id === tab);
+    const moves: Record<string, number> = { ArrowRight: at + 1, ArrowLeft: at - 1 + TABS.length, Home: 0, End: TABS.length - 1 };
+    const target = moves[event.key];
+    if (target === undefined) return;
+    event.preventDefault();
+    const next = TABS[target % TABS.length];
+    if (!next) return;
+    setTab(next.id);
+    document.getElementById(`forge-tab-${next.id}`)?.focus();
+  };
   const [compare, setCompare] = useState<string[]>([]);
   const [compared, setCompared] = useState<Record<string, RunDetail>>({});
   const [error, setError] = useState<string | null>(null);
@@ -146,16 +159,18 @@ export function ForgeScreen() {
           {runs?.length === 0 && <li className="px-2 text-ui text-muted">No training runs yet.</li>}
           {runs?.map((r) => (
             <li key={r.id} className="flex items-start gap-2 rounded-control px-2 py-2 hover:bg-surface aria-[current=true]:bg-surface" aria-current={r.id === selected}>
-              <input
-                type="checkbox"
-                className="mt-1 size-4 accent-[var(--accent)]"
-                aria-label={`Compare ${r.id}`}
-                checked={compare.includes(r.id)}
-                disabled={!compare.includes(r.id) && compare.length >= MAX_COMPARE}
-                onChange={() => {
-                  toggleCompare(r.id);
-                }}
-              />
+              <label className="-my-2 -ml-2 flex size-11 shrink-0 cursor-pointer items-center justify-center">
+                <input
+                  type="checkbox"
+                  className="size-4 accent-[var(--accent)]"
+                  aria-label={`Compare ${r.id}`}
+                  checked={compare.includes(r.id)}
+                  disabled={!compare.includes(r.id) && compare.length >= MAX_COMPARE}
+                  onChange={() => {
+                    toggleCompare(r.id);
+                  }}
+                />
+              </label>
               <button
                 type="button"
                 className="min-w-0 flex-1 text-left"
@@ -177,13 +192,16 @@ export function ForgeScreen() {
 
       <section className="min-w-0 flex-1 overflow-y-auto">
         <div className="sticky top-0 z-20 border-b border-line bg-paper px-6 pt-4">
-          <div role="tablist" aria-label="Studio views" className="flex gap-1">
+          <div role="tablist" aria-label="Studio views" className="flex gap-1" onKeyDown={onTabKey}>
             {TABS.map((t) => (
               <button
                 key={t.id}
+                id={`forge-tab-${t.id}`}
                 role="tab"
                 type="button"
                 aria-selected={tab === t.id}
+                aria-controls="forge-panel"
+                tabIndex={tab === t.id ? 0 : -1}
                 className="min-h-11 rounded-t-control px-3 text-ui text-muted aria-selected:border-b-2 aria-selected:border-accent aria-selected:font-medium aria-selected:text-ink"
                 onClick={() => {
                   setTab(t.id);
@@ -194,7 +212,7 @@ export function ForgeScreen() {
             ))}
           </div>
         </div>
-        <div className="mx-auto max-w-5xl space-y-4 p-6" role="tabpanel">
+        <div id="forge-panel" className="mx-auto max-w-5xl space-y-4 p-6" role="tabpanel" aria-labelledby={`forge-tab-${tab}`}>
           {error && <Notice tone="error">{error}</Notice>}
           {tab === "training" && (
             <Training

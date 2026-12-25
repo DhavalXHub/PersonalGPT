@@ -50,11 +50,11 @@ All numbers were measured on the laptop below, with the scripts in `evals/` (`sc
 
 | Measure | Result | Source |
 |---|---|---|
-| Answers from your files: citation precision | 95.7% (target 90%) | `runs/evals/files/` |
+| Answers from your files: citation precision | 100% (target 90%) | `runs/evals/files/` |
 | "Not in your files" when the answer is not there | 33 of 33 | `runs/evals/files/` |
-| Answer right (invented test set) | 89.4% | `runs/evals/files/` |
-| Search: right passage in the top 5 (hybrid + reranker, test split) | 91.7% | decision 33 |
-| Search over 50,000 passages | p50 1.02 s, p95 1.14 s | `runs/evals/search-scale/summary-50000.json` |
+| Answer right (invented test set) | 93.9% | `runs/evals/files/` |
+| Search: right passage in the top 5 (hybrid + reranker, test split) | 97.7% | `runs/evals/files/` |
+| Search over 50,000 passages | p50 0.94 s, p95 0.95 s | `runs/evals/search-scale/summary-50000.json` |
 | Hidden instructions in documents: tool calls that ran or reached approval | 0 of 29 cases | `runs/evals/hidden/` |
 | Memories stored without approval | 0 of 60 conversations | `runs/evals/memory/` |
 | First word, warm (Qwen3.5 4B, through the app) | 0.10 s p50 | decision 32 |
@@ -62,7 +62,7 @@ All numbers were measured on the laptop below, with the scripts in `evals/` (`sc
 | GPU memory, retrieval mode (chat + reranker on the GPU) | 4,493 MiB of 6,141 | `runs/evals/vram.json` |
 | Speech to text, English (Whisper large-v3 turbo) | 3.2% word error rate | `runs/evals/speech/` |
 | End of speech to first spoken word | 2.75 s p50 | `runs/evals/speech/` |
-| Picture questions answered (26 synthetic) | 24 | `runs/evals/images/` |
+| Picture questions answered (26 synthetic) | 25 (24 in an earlier run; answers are sampled) | `runs/evals/images/` |
 
 The model was chosen by measurement from five candidates (decision 31). Qwen3.5 4B had the best instruction following (83% IFEval), maths (93% GSM8K) and Hindi and Hinglish, at 3,265 MiB.
 
@@ -126,7 +126,7 @@ This runs ruff, pyright (strict), pytest, vitest, Playwright with axe in both th
 
 ## Known problems and limits
 
-- Only 70.5% of answers from your files carry a citation (precision is 95.7%). An answer without one lists the passages it was written from, so it can still be checked.
+- Only 78.0% of answers from your files carry a citation (precision is 100% on the test split). An answer without one lists the passages it was written from, so it can still be checked.
 - The model still tries tool calls that hidden text asks for (3 in 29 cases). The app refuses them before they run.
 - Speech input and spoken answers are English only. Whisper's word error rates for Hindi (30.9%) and Gujarati (66.5%) are above the 25% rule (decision 34).
 - Browser tests run in Chromium (Edge) only. Firefox and WebKit are untested, and the OWASP ZAP baseline has not run.

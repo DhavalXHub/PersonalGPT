@@ -7,6 +7,7 @@ import os
 import time
 from collections.abc import Iterator, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -187,6 +188,20 @@ def test_web_paths_cannot_escape_the_build_folder(client: TestClient, settings: 
     assert "not for the browser" not in r.text
 
 
+def test_a_network_path_in_the_address_is_never_resolved(
+    client: TestClient, settings: Settings, network_resolves: list[str]
+) -> None:
+    """A page on another local port could make the app's file route resolve //host/share, which it did
+    before checking that the file lay in the build folder (round 4 review, finding 3)."""
+    dist = settings.web_dist
+    dist.mkdir(parents=True)
+    (dist / "index.html").write_text("<!doctype html><title>app</title>")
+    for url in ("/%2F%2Fhost/share/x.js", "/%5C%5Chost%5Cshare%5Cx.js"):
+        r = client.get(url)
+        assert r.status_code == 200 and "<title>app</title>" in r.text, url
+    assert network_resolves == []
+
+
 # -- conversations and chat ------------------------------------------------------------------------
 def test_chat_streams_saves_and_titles(client: TestClient) -> None:
     cid = new_conversation(client)
@@ -252,7 +267,7 @@ def test_persona_and_system_prompt_reach_the_model(client: TestClient, world: Wo
 
 
 def test_long_conversations_are_summarised(client: TestClient, world: World) -> None:
-    world.context_tokens = 1200  # the mock counts about one token per four characters
+    world.context_tokens = 2000  # about one token per four characters; the tool descriptions take ~620
     cid = new_conversation(client)
     for i in range(8):
         client.post(
@@ -411,6 +426,128 @@ def test_a_pause_during_a_model_load_waits_for_it_then_frees_the_gpu(
         assert await pause
         assert lock.holder() is None
         assert world.engines[("qwen3.5-4b", "gpu")].closed
+
+    asyncio.run(scenario())
+
+
+def test_a_hand_over_never_closes_a_model_a_load_just_handed_to_a_turn(
+    settings: Settings, world: World
+) -> None:
+    """The hand-over waited for answers from the models it saw before taking its locks. A model still
+    loading then answered, and was closed mid-answer (round 4 review, finding 4)."""
+    lock = GpuLock(settings.runs)
+
+    async def scenario() -> None:
+        loading, finish = asyncio.Event(), asyncio.Event()
+
+        async def slow(model_id: str, device: str) -> Any:
+            loading.set()
+            await finish.wait()
+            return await world.factory(model_id, device)
+
+        manager = ModelManager(settings, factory=slow, lock=lock)
+
+        async def answer() -> bool:
+            engine = (await manager.chat_engine("qwen3.5-4b")).engine
+            with manager.using(engine):
+                await asyncio.sleep(0.1)
+                return cast(MockEngine, engine).closed
+
+        turn = asyncio.create_task(answer())
+        await loading.wait()
+        (settings.runs / "gpu.request").write_text(
+            json.dumps({"pid": os.getppid(), "job": "train", "since": time.time()})
+        )
+        pause = asyncio.create_task(manager.yield_gpu_if_asked())
+        await asyncio.sleep(0.05)
+        finish.set()
+        assert not await turn  # not closed while it answered
+        assert await pause
+        assert lock.holder() is None and world.engines[("qwen3.5-4b", "gpu")].closed
+
+    asyncio.run(scenario())
+
+
+def test_a_hand_over_waits_for_a_search_on_the_gpu(settings: Settings, world: World) -> None:
+    """A rerank or embedding call under way was not counted as use, so a hand-over stopped its server
+    and the search failed (round 4 review, finding 4)."""
+    lock = GpuLock(settings.runs)
+
+    async def scenario() -> None:
+        manager = ModelManager(settings, factory=world.factory, lock=lock)
+        assert lock.try_acquire("assistant")
+        rerank = SimpleNamespace(in_flight=1)
+        manager._retrieval[("qwen3-reranker-0.6b", "gpu")] = rerank  # pyright: ignore[reportPrivateUsage]
+        unloaded: list[str | None] = []
+
+        async def unload(device: str | None = None) -> None:
+            unloaded.append(device)
+            manager._retrieval.clear()  # pyright: ignore[reportPrivateUsage]
+
+        manager.unload = unload  # type: ignore[method-assign]
+        (settings.runs / "gpu.request").write_text(
+            json.dumps({"pid": os.getppid(), "job": "train", "since": time.time()})
+        )
+        pause = asyncio.create_task(manager.yield_gpu_if_asked())
+        await asyncio.sleep(0.2)
+        assert not pause.done() and unloaded == []  # the search is still reranking
+        rerank.in_flight = 0
+        assert await asyncio.wait_for(pause, 5)
+        assert unloaded == ["gpu"] and lock.holder() is None
+
+    asyncio.run(scenario())
+
+
+class GpuTranscriber:
+    device = "gpu"
+    model_id = "whisper-large-v3-turbo"
+
+    def __init__(self) -> None:
+        self.closed = False
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+def test_room_for_chat_closes_the_transcriber_that_is_there_now(settings: Settings, world: World) -> None:
+    """Making room for chat read the transcriber before taking the voice lock. One replaced meanwhile
+    was dropped without being closed, and stayed on the GPU uncounted (round 4 review, finding 11)."""
+
+    async def scenario() -> None:
+        manager = ModelManager(settings, factory=world.factory, lock=GpuLock(settings.runs))
+        old, new = GpuTranscriber(), GpuTranscriber()
+        manager._stt = old  # type: ignore[assignment]  # pyright: ignore[reportPrivateUsage, reportAttributeAccessIssue]
+        manager.planned_gpu_gb = lambda: 5.0  # type: ignore[method-assign]  # the chat model would pass the plan
+        voice = manager._voice_lock  # pyright: ignore[reportPrivateUsage]
+        async with voice:
+            room = asyncio.create_task(manager._make_room_for(entry("qwen3.5-4b")))  # pyright: ignore[reportPrivateUsage]
+            await asyncio.sleep(0.05)
+            manager._stt = new  # type: ignore[assignment]  # pyright: ignore[reportPrivateUsage, reportAttributeAccessIssue]
+        await room
+        assert new.closed and manager._stt is None  # pyright: ignore[reportPrivateUsage]
+
+    asyncio.run(scenario())
+
+
+def test_the_gpu_watcher_outlives_a_failed_look(settings: Settings, world: World) -> None:
+    """One exception in the watcher ended it for good, and with it every later hand-over (round 4
+    review, finding 12)."""
+
+    async def scenario() -> None:
+        manager = ModelManager(settings, factory=world.factory, lock=GpuLock(settings.runs))
+        looks: list[int] = []
+
+        async def flaky() -> bool:
+            looks.append(1)
+            if len(looks) == 1:
+                raise PermissionError(13, "The process cannot access the file")
+            return False
+
+        manager.yield_gpu_if_asked = flaky  # type: ignore[method-assign]
+        watcher = asyncio.create_task(manager.watch(interval_s=0.01))
+        await asyncio.sleep(0.2)
+        assert not watcher.done() and len(looks) > 2
+        watcher.cancel()
 
     asyncio.run(scenario())
 

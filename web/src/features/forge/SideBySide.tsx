@@ -10,10 +10,18 @@ interface Column {
   text: string;
   notes: string[];
   done: boolean;
+  error?: string;
 }
 
 /** The same question to the assistant and to a Forge model, answered next to each other. Each side is a
  * normal conversation, so both stay in the conversation list. */
+/** The column's words so far: "…" while it waits, "(no answer)" if it finished with none. */
+function shown(c: Column): string {
+  if (c.text) return c.text;
+  if (!c.done) return "…";
+  return c.error ? "" : "(no answer)";
+}
+
 export function SideBySide({ runs, initial }: { runs: string[]; initial: string | null }) {
   const [assistant, setAssistant] = useState<string>("");
   const [forge, setForge] = useState<string>(initial && runs.includes(initial) ? initial : (runs.at(-1) ?? ""));
@@ -58,6 +66,7 @@ export function SideBySide({ runs, initial }: { runs: string[]; initial: string 
                 if (ev.type === "text") return { ...c, text: c.text + ev.text };
                 if (ev.type === "notice") return { ...c, notes: [...c.notes, ev.message] };
                 if (ev.type === "done") return { ...c, done: true };
+                if (ev.type === "error") return { ...c, error: ev.message, done: true };
                 return c;
               }),
             );
@@ -100,7 +109,8 @@ export function SideBySide({ runs, initial }: { runs: string[]; initial: string 
             <article key={c.model} className="rounded-sheet border border-line bg-raised p-4" aria-busy={!c.done}>
               <h3 className="text-ui font-medium">{c.label}</h3>
               {c.notes.map((n) => <p key={n} className="mt-1 text-caption text-muted">{n}</p>)}
-              <p className="mt-2 text-body whitespace-pre-wrap">{c.text || (c.done ? "(no answer)" : "…")}</p>
+              <p className="mt-2 text-body whitespace-pre-wrap">{shown(c)}</p>
+              {c.error && <p className="mt-2 text-ui">This answer stopped: {c.error}</p>}
             </article>
           ))}
         </div>

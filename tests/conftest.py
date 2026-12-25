@@ -55,3 +55,20 @@ def token_files(tmp_path: Path, tiny_tokenizer: Tokenizer) -> Iterator[tuple[Pat
     tok_path = tmp_path / "tokenizer.json"
     tiny_tokenizer.save(tok_path)
     yield train.path, val.path, tok_path
+
+
+@pytest.fixture
+def network_resolves(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Network paths that something tried to resolve. Resolving //host/share makes Windows contact that
+    host and send it the person's sign-in, so the spy refuses instead of resolving (no test touches it)."""
+    tried: list[str] = []
+    real = Path.resolve
+
+    def spy(self: Path, strict: bool = False) -> Path:
+        if str(self).startswith(("\\\\", "//")):
+            tried.append(str(self))
+            raise OSError("a network path was resolved")
+        return real(self, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", spy)
+    return tried

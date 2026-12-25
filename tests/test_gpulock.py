@@ -41,7 +41,7 @@ def test_clearing_a_dead_lock_never_removes_a_fresh_one(
             return False
         return True
 
-    monkeypatch.setattr(gpulock, "_alive", alive)
+    monkeypatch.setattr(gpulock, "process_alive", alive)
     assert lock.holder() == fresh
     assert json.loads(lock.lock_path.read_text()) == fresh
 
@@ -84,3 +84,32 @@ def test_held_is_reentrant_and_leaves_the_release_to_the_outer_holder(tmp_path: 
         assert lock.holder() is not None  # the inner hold did not release it
     assert lock.holder() is None
     assert not lock.request_path.exists()  # the pause request was withdrawn
+
+
+def test_a_lock_file_open_elsewhere_is_read_as_absent_and_deleted_on_a_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On Windows a read or delete fails while another process has the file open. `_read` let that
+    error out, and the GPU watcher died with it, so training waited for ever (round 4, finding 12)."""
+    lock = GpuLock(tmp_path)
+    assert lock.try_acquire("assistant")
+    real_read, real_unlink = Path.read_text, Path.unlink
+    busy = {"reads": 1, "deletes": 2}
+
+    def read_text(self: Path, *args: object, **kwargs: object) -> str:
+        if self.name == "gpu.lock" and busy["reads"]:
+            busy["reads"] -= 1
+            raise PermissionError(13, "The process cannot access the file")
+        return real_read(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    def unlink(self: Path, missing_ok: bool = False) -> None:
+        if self.name == "gpu.lock" and busy["deletes"]:
+            busy["deletes"] -= 1
+            raise PermissionError(13, "The process cannot access the file")
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    monkeypatch.setattr(Path, "unlink", unlink)
+    assert lock.holder() is None  # unreadable for a moment: no crash
+    lock.release()  # the delete fails twice, then succeeds
+    assert busy == {"reads": 0, "deletes": 0} and not lock.lock_path.exists()

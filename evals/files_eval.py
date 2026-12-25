@@ -1,12 +1,17 @@
 """The "My files" test (section 10) on the invented person's files.
 
     python -m evals.files_eval retrieval [--embed qwen3-embedding-0.6b] [--limit N]
+    python -m evals.files_eval threshold [--model qwen3.5-4b] [--limit N]
     python -m evals.files_eval answers [--model qwen3.5-4b] [--split test] [--limit N]
 
 `retrieval` indexes evals/person/files with the real embedding and reranking models, then runs every
 question four ways (keyword only, vectors only, hybrid, hybrid with reranker) and reports recall at 5,
 search time and indexing time. The reranker score below which the app says "not in your files" is
 chosen on the tuning split only, then applied to the test split.
+
+`threshold` runs the answers test on the tuning split at a few reranker thresholds and keeps the one
+with the best answer accuracy whose "not in your files" stays at the 90% target (decision 46): with the
+model answering, retrieval alone is the wrong measure, since the model flags missing answers itself.
 
 `answers` asks the chat model every question in "My files" mode through the app's own chat code and
 scores answer accuracy, citation precision and correct "not in your files". Results go to
@@ -27,6 +32,7 @@ from typing import Any
 
 from assistant.config import Settings
 from assistant.db import Database
+from assistant.files.extract import READER_VERSION
 from assistant.files.index import FileIndex, SearchMode
 from assistant.models import EMBED_MODEL, ModelManager
 from evals.matching import any_match
@@ -48,7 +54,9 @@ def load_questions(split: str, limit: int | None = None) -> list[dict[str, Any]]
 
 
 def files_digest() -> str:
-    h = hashlib.sha256()
+    """Names the cached index: the files, and the reader that turned them into passages (a new reader
+    stores different headings, so an index from the old one must not be reused)."""
+    h = hashlib.sha256(f"reader {READER_VERSION}".encode())
     for path in sorted(FILES.rglob("*")):
         if path.is_file():
             h.update(path.relative_to(FILES).as_posix().encode())
@@ -155,7 +163,50 @@ def summarise_retrieval(details: Sequence[dict[str, Any]]) -> dict[str, Any]:
     return out
 
 
-async def answers(model: str, split: str, limit: int | None, embed: str) -> dict[str, Any]:
+END_TO_END = (0.9, 0.95, 0.97, 0.98, 0.99)  # thresholds tried with the model answering (decision 46)
+NOT_FOUND_TARGET = 0.9  # section 10: "not in your files" right for 90% of questions whose answer is absent
+
+
+def chosen_threshold(model: str, embed: str) -> float:
+    """The threshold the `threshold` step chose with the model answering, else retrieval's choice."""
+    path = OUT / f"threshold-{model}.json"
+    if path.exists():
+        return float(json.loads(path.read_text())["chosen"])
+    return float(
+        json.loads((OUT / f"retrieval-{embed}.json").read_text())["not_in_files"]["threshold_from_tuning"]
+    )
+
+
+async def choose_threshold(model: str, limit: int | None, embed: str) -> dict[str, Any]:
+    keys = ("answer_accuracy", "citation_precision", "wrongly_not_in_files", "not_in_files_correct")
+    tried: dict[str, dict[str, Any]] = {}
+    for t in END_TO_END:
+        result = await answers(
+            model, "tuning", limit, embed, threshold=t, name=f"answers-{model}-tuning-t{t}"
+        )
+        tried[str(t)] = {k: result[k] for k in keys}
+    pool = [t for t in END_TO_END if tried[str(t)]["not_in_files_correct"] >= NOT_FOUND_TARGET] or list(
+        END_TO_END
+    )
+    best = max(tried[str(t)]["answer_accuracy"] for t in pool)
+    summary = {
+        "model": model, "split": "tuning", "embed_model": embed, "label": "ai_drafted",
+        "chosen": min(t for t in pool if tried[str(t)]["answer_accuracy"] == best),
+        "rule": "best answer accuracy among thresholds with not-in-files >= 90%; ties: the lowest",
+        "tried": tried, "command": f"python -m evals.files_eval threshold --model {model}",
+    }  # fmt: skip
+    (OUT / f"threshold-{model}.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    return summary
+
+
+async def answers(
+    model: str,
+    split: str,
+    limit: int | None,
+    embed: str,
+    threshold: float | None = None,
+    name: str | None = None,
+) -> dict[str, Any]:
     from assistant.chat import TurnOptions
     from assistant.services import build_services
 
@@ -175,9 +226,7 @@ async def answers(model: str, split: str, limit: int | None, embed: str) -> dict
         index, _info = await open_index(manager, embed)
         services.files.db = index.db  # answer from the prebuilt index of the person's files
         services.files._matrix = None
-        tuned = json.loads((OUT / f"retrieval-{embed}.json").read_text())["not_in_files"][
-            "threshold_from_tuning"
-        ]
+        tuned = chosen_threshold(model, embed) if threshold is None else threshold
         services.files.found_score = tuned
         for q in load_questions(split, limit):
             conv = services.conversations.create(title=f"eval {q['id']}", mode="files", model_id=model)
@@ -222,7 +271,7 @@ async def answers(model: str, split: str, limit: int | None, embed: str) -> dict
         "gpu_used_before_mib": before.mem_used_mib if before else None, "gpu_used_peak_mib": peak,
         "command": f"python -m evals.files_eval answers --model {model} --split {split}",
     }  # fmt: skip
-    write(f"answers-{model}-{split}", summary, details)
+    write(name or f"answers-{model}-{split}", summary, details)
     return summary
 
 
@@ -238,7 +287,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("task", choices=["retrieval", "answers"])
+    parser.add_argument("task", choices=["retrieval", "threshold", "answers"])
     parser.add_argument("--embed", default=EMBED_MODEL)
     parser.add_argument("--model", default="qwen3.5-4b")
     parser.add_argument("--split", default="test", choices=["tuning", "test", "all"])
@@ -246,6 +295,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.task == "retrieval":
         result = asyncio.run(retrieval(args.embed, args.limit))
+    elif args.task == "threshold":
+        result = asyncio.run(choose_threshold(args.model, args.limit, args.embed))
     else:
         result = asyncio.run(answers(args.model, args.split, args.limit, args.embed))
     print(json.dumps(result, indent=1, ensure_ascii=False))  # noqa: T201

@@ -316,3 +316,58 @@ def test_delete_everything_removes_leftover_exports_and_says_what_it_could_not_d
         with held:
             refused = client.post("/api/privacy/delete-all", json={"confirm": "delete everything"})
         assert refused.status_code == 409 and "uploads" in refused.json()["detail"]
+
+
+def test_a_restore_stages_its_files_where_delete_everything_looks(
+    client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A restore staged the archive in personal/tmp..., which delete everything did not remove, so a
+    full copy of an export survived it if the app was closed mid-restore (round 4 review, finding 9)."""
+    fill(client, settings)
+    archive = export(client)
+    seen: list[str] = []
+    check = backup._check_database  # pyright: ignore[reportPrivateUsage]
+
+    def spy(path: Path, *args: Any) -> None:
+        seen.extend(p.name for p in settings.personal.iterdir() if p.is_dir())
+        check(path, *args)
+
+    monkeypatch.setattr(backup, "_check_database", spy)
+    response = client.post("/api/privacy/restore", files={"file": ("export.zip", archive, "application/zip")})
+    assert response.status_code == 200
+    staging = [name for name in seen if name.startswith((".", "tmp"))]
+    assert staging and all(name.startswith(".restore-") for name in staging)
+
+
+def test_a_restore_keeps_dropped_files_in_their_folders_and_the_style_switched_off(
+    client: TestClient, settings: Settings, tmp_path: Path
+) -> None:
+    """A crafted export could point a dropped file anywhere, and Remove then deleted that path; and an
+    archive's style verdict switched on an adapter file this computer never made (round 4, finding 10)."""
+    fill(client, settings)
+    original = export(client)
+    db_bytes = zipfile.ZipFile(io.BytesIO(original)).read("personalgpt.db")
+    crafted = tmp_path / "crafted.db"
+    crafted.write_bytes(db_bytes)
+    conn = sqlite3.connect(crafted)
+    victim = str(tmp_path / "someone-elses.txt")
+    assert conn.execute(
+        "UPDATE files SET path = ? WHERE rowid = (SELECT MIN(rowid) FROM files)", (victim,)
+    ).rowcount
+    conn.commit()
+    conn.close()
+    response = client.post(
+        "/api/privacy/restore",
+        files={"file": ("x.zip", hostile({"personalgpt.db": crafted.read_bytes()}), "application/zip")},
+    )
+    assert response.status_code == 400 and "outside its folder" in response.json()["detail"]
+
+    won = json.dumps({"model": "qwen3.5-0.8b", "turn_on": True}).encode()
+    with zipfile.ZipFile(io.BytesIO(original)) as z:
+        entries = {name: z.read(name) for name in z.namelist() if name != "manifest.json"}
+    entries["style/result.json"] = won
+    response = client.post(
+        "/api/privacy/restore", files={"file": ("x.zip", hostile(entries), "application/zip")}
+    )
+    assert response.status_code == 200, response.text
+    assert client.get("/api/style").json()["state"] == "switched off"

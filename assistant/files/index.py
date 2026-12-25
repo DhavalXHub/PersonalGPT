@@ -25,7 +25,7 @@ from assistant.db import Database, new_id, now
 from assistant.engines.base import Embedder, Reranker, embedder_id
 from assistant.files.chunk import chunk_sections
 from assistant.files.extract import SUPPORTED
-from assistant.files.paths import FolderError, check_folder, inside, overlap, walk
+from assistant.files.paths import FolderError, check_folder, inside, overlap, walk, within
 from assistant.files.worker import Extracted, IsolatedReader, extract_isolated
 
 EMBED_BATCH = 16
@@ -213,7 +213,7 @@ class FileIndex:
 
     def remove_attachment(self, conversation_id: str, file_id: str) -> Path | None:
         row = self.db.one(
-            "SELECT f.path FROM files f JOIN folders d ON d.id = f.folder_id "
+            "SELECT f.path, d.path AS folder FROM files f JOIN folders d ON d.id = f.folder_id "
             "WHERE f.id = ? AND d.conversation_id = ? AND d.kind = 'attachment'",
             (file_id, conversation_id),
         )
@@ -221,7 +221,7 @@ class FileIndex:
             return None
         self.db.execute("DELETE FROM files WHERE id = ?", (file_id,))
         self._matrix = None
-        return Path(row["path"])
+        return within(Path(row["folder"]), Path(row["path"]))  # the caller deletes it: never outside
 
     def forget_cached_vectors(self) -> None:
         """Call after rows were deleted or replaced elsewhere (a conversation and its dropped files, a
@@ -320,7 +320,8 @@ class FileIndex:
             self._set_state(
                 folder_id, "indexing", f"Updating search vectors: {i + len(batch)} of {len(stale)}"
             )
-            try:
+            try:  # fetched per batch: a GPU hand-over between batches moves the embedder to the CPU
+                embedder = await self._embedder()
                 vectors = await embedder.embed([r["text"] for r in batch], "document")
             except Exception:  # noqa: BLE001  (left for the next scan; keyword search still finds them)
                 break
@@ -392,6 +393,8 @@ class FileIndex:
             embedder = await self._embedder()
             vectors: list[list[float]] = []
             for i in range(0, len(chunks), EMBED_BATCH):
+                if i:  # fetched again per batch: a GPU hand-over between batches moves it to the CPU
+                    embedder = await self._embedder()
                 vectors += await embedder.embed([c.text for c in chunks[i : i + EMBED_BATCH]], "document")
         except Exception as exc:  # noqa: BLE001  (recorded as the file's reason; the scan goes on)
             self._record(

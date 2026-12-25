@@ -8,6 +8,7 @@ import argparse
 import contextlib
 import json
 import math
+import os
 import random
 import time
 from collections.abc import Callable
@@ -21,7 +22,7 @@ import torch
 from forge.data import BatchSampler, eval_windows, open_mask, open_tokens
 from forge.generate import SamplingParams, generate_ids
 from forge.gpulock import GpuLock
-from forge.guard import Action, TrainingGuard
+from forge.guard import STOP_REQUESTED, Action, TrainingGuard
 from forge.model import GPT, ModelConfig, parameter_groups
 from forge.paths import ROOT, RUNS
 from forge.tokenizer import CharTokenizer, Tokenizer, load_tokenizer
@@ -259,6 +260,7 @@ class Run:
             "step": self.step,
             "max_steps": self.cfg.max_steps,
             "updated": time.time(),
+            **TRAINER,
             **extra,
         }
         _write_status(self.dir, record)
@@ -387,6 +389,9 @@ def train(
 
 
 STOPPED_WAITING = "stop requested from the app while waiting for the GPU"
+# Which process works on a run, in status.json: the app then knows a paused or waiting trainer it did
+# not start is still alive, and never starts a second one on the same run (gpulock.process_alive).
+TRAINER = {"pid": os.getpid(), "since": time.time()}
 
 
 def _control(run_dir: Path) -> str:
@@ -405,6 +410,7 @@ def _take_gpu(cfg: TrainConfig, run_dir: Path, lock: GpuLock) -> bool:
         reason = STOPPED_WAITING if stop else f"waiting for the GPU (held by {holder})"
         record = {"run_id": cfg.run_id, "stage": cfg.stage, "state": "stopped" if stop else "waiting",
                   "max_steps": cfg.max_steps, "reason": reason, "updated": time.time()}  # fmt: skip
+        record |= TRAINER
         _write_status(run_dir, _read_status(run_dir) | record)
         return not stop
 
@@ -438,26 +444,47 @@ def _should_pause(run: Run, guard: TrainingGuard | None, lock: GpuLock | None) -
     return ""
 
 
+PAUSE_POLL_S = 15.0  # how often a paused run looks again at the guard and the GPU
+PAUSE_MAX_S = 300.0  # the longest wait between asks while another program keeps the run out (decision 43)
+
+
 def _wait(run: Run, guard: TrainingGuard | None, lock: GpuLock | None) -> str:
     """Block until the run may continue, holding no VRAM meanwhile. A non-empty result is the reason
-    to stop for good (kept in status.json, so a stopped run says why)."""
+    to stop for good (kept in status.json, so a stopped run says why). The GPU is taken back before the
+    guard looks for other programs on it: the assistant lets go only when the lock asks it to, and until
+    then its models would count as another program's, so the run would never resume."""
     run.offload()
     if lock is not None:
         lock.release()
+    backoff = PAUSE_POLL_S
     while True:
         action = run.control()
         if action == "stop":
-            return "stop requested from the app"
-        if action != "pause":
-            if guard is not None:
-                decision = guard.hold()
-                if decision.action is Action.STOP:
-                    return decision.reason
-            if lock is not None and not _take_gpu(run.cfg, run.dir, lock):
-                return STOPPED_WAITING
+            return STOP_REQUESTED
+        if action == "pause":
+            time.sleep(2)
+            continue
+        if guard is not None:  # heat, battery and disk first: they need no GPU
+            decision = guard.hold(poll_s=PAUSE_POLL_S, stop=lambda: run.control() == "stop", other_gpu=False)
+            if decision.action is Action.STOP:
+                return decision.reason
+        if lock is not None and not _take_gpu(run.cfg, run.dir, lock):
+            return STOPPED_WAITING
+        decision = guard.check(force=True) if guard is not None else None  # holding the GPU now
+        if decision is None or decision.action is Action.RUN:
             run.return_to_device()
             return ""
-        time.sleep(2)
+        if lock is not None:
+            lock.release()  # the assistant may use the GPU while another program keeps this run out
+        if decision.action is Action.STOP:
+            return decision.reason
+        run.status("paused", reason=decision.reason)
+        # Each ask makes an idle assistant unload its model, so while another program stays on the GPU
+        # ask less and less often: 15 s, 30 s, ... up to 5 minutes. Stop is still read every 2 s.
+        until = time.monotonic() + backoff
+        while time.monotonic() < until and run.control() != "stop":
+            time.sleep(min(2.0, backoff))
+        backoff = min(backoff * 2, PAUSE_MAX_S)
 
 
 def _log_step(
@@ -537,21 +564,13 @@ def _summary(run: Run, outcome: str, flops_per_token: float, tokens_per_step: in
     }
 
 
-CUDA_CONTEXT_MIB = 500  # what nvidia-smi shows for this process beyond torch's own reserved memory
-
-
-def _own_gpu_mib() -> float:
-    """This process's share of the GPU, so the guard can tell another program's use from its own."""
-    return torch.cuda.memory_reserved() / 2**20 + CUDA_CONTEXT_MIB if torch.cuda.is_initialized() else 0.0
-
-
 def run_config(cfg: TrainConfig, max_steps: int | None = None, use_guard: bool = True) -> dict[str, Any]:
     """Train with the safety rails on: no network, the heat/power/disk guard and the GPU lock."""
     from assistant import netguard  # training needs no network, on any device: refuse it outright
 
     netguard.install()
     on_gpu = cfg.device == "cuda" and torch.cuda.is_available()
-    guard = TrainingGuard(own_gpu_mib=_own_gpu_mib) if on_gpu and use_guard else None
+    guard = TrainingGuard() if on_gpu and use_guard else None
     lock = GpuLock() if on_gpu else None
     return train(cfg, guard=guard, lock=lock, max_steps=max_steps)
 

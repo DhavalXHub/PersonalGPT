@@ -1,6 +1,8 @@
 """Forge studio over HTTP: runs, curves, control, starting from a config, and the model viewer."""
 
 import json
+import os
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -144,6 +146,26 @@ def test_pause_resume_and_stop_write_the_control_file(
     assert client.post("/api/forge/runs/f2-mini/control", json={"action": "explode"}).status_code == 422
 
 
+def test_resume_never_starts_a_second_trainer_beside_a_paused_one(
+    client: TestClient,
+    settings: Settings,
+    tiny_tokenizer: Tokenizer,
+    tiny_config: ModelConfig,
+    spawned: list[tuple[str, Path]],
+) -> None:
+    """A paused trainer holds no GPU lock, and one started from the command line or before the app
+    restarted was not known to the app, so Resume started a second one on the same run (round 4,
+    finding 6). This test's own process stands in for the trainer that wrote the status."""
+    invented_run(settings, tiny_tokenizer, tiny_config, pid=os.getpid(), since=time.time())
+    resumed = client.post("/api/forge/runs/f2-mini/control", json={"action": "resume"}).json()
+    assert resumed == {"action": "run", "started_process": False}
+    assert spawned == []
+    gone = invented_run(settings, tiny_tokenizer, tiny_config, "f2-gone", pid=os.getpid(), since=1.0)
+    resumed = client.post("/api/forge/runs/f2-gone/control", json={"action": "resume"}).json()
+    assert resumed["started_process"] is True  # that process id now belongs to a later process
+    assert spawned == [("f2-gone", gone / "config.json")]
+
+
 def test_a_finished_run_is_not_started_again(
     client: TestClient,
     settings: Settings,
@@ -158,7 +180,7 @@ def test_a_finished_run_is_not_started_again(
 
 
 def test_start_takes_only_configs_from_forge_configs(
-    client: TestClient, settings: Settings, spawned: list[tuple[str, Path]]
+    client: TestClient, settings: Settings, spawned: list[tuple[str, Path]], network_resolves: list[str]
 ) -> None:
     configs = settings.root / "forge" / "configs"
     (configs / "f9").mkdir(parents=True)
@@ -176,10 +198,12 @@ def test_start_takes_only_configs_from_forge_configs(
         "forge/configs/../../evil.json",
         "forge/configs/layout.json",
         "C:/Windows/win.ini",
+        "//host/share/f9-try.json",
     ):
         response = client.post("/api/forge/start", json={"config": bad})
         assert response.status_code == 400, bad
     assert [r for r, _ in spawned] == ["f9-try"]
+    assert network_resolves == []  # the network path was refused unread (round 4 review, finding 3)
 
 
 def test_the_viewer_looks_inside_a_saved_model(

@@ -4,6 +4,7 @@ import { sendJson } from "../../api/client";
 import type { Source, StoredMessage, Transcription } from "../../api/types";
 import { IconButton } from "../../components/Button";
 import { Notice } from "../../components/Notice";
+import { Sheet } from "../../components/Sheet";
 import { navigate } from "../../app/route";
 import { SourceSheet } from "../answer/SourceSheet";
 import { SpeakingBar } from "../voice/SpeakingBar";
@@ -28,6 +29,19 @@ export function AskScreen({ conversationId }: AskScreenProps) {
   const [error, setError] = useState<string | null>(null);
   // Wide windows show the list beside the thread; narrower ones open it over the thread.
   const [listOpen, setListOpen] = useState(() => window.matchMedia(WIDE).matches);
+  const [wide, setWide] = useState(() => window.matchMedia(WIDE).matches);
+  useEffect(() => {
+    // Zooming or resizing moves the list between beside the thread and a dialog over it.
+    const query = window.matchMedia(WIDE);
+    const follow = () => {
+      setWide(query.matches);
+      setListOpen(query.matches); // as at the start: beside the thread when wide, closed when narrow
+    };
+    query.addEventListener("change", follow);
+    return () => {
+      query.removeEventListener("change", follow);
+    };
+  }, []);
   const closeListIfNarrow = () => {
     if (!window.matchMedia(WIDE).matches) setListOpen(false);
   };
@@ -151,49 +165,46 @@ export function AskScreen({ conversationId }: AskScreenProps) {
     void run(conversationId, "regenerate", turnBody, null);
   };
 
+  const conversationList = (
+    <ConversationList
+      conversations={list.conversations}
+      activeId={conversationId}
+      query={list.query}
+      onQuery={list.setQuery}
+      onNew={() => {
+        closeListIfNarrow();
+        navigate({ screen: "ask", conversationId: null });
+      }}
+      onOpen={(id) => {
+        closeListIfNarrow();
+        navigate({ screen: "ask", conversationId: id });
+      }}
+      onRename={(id, title) => void list.update(id, { title }).catch((e: unknown) => { onError(String(e)); })}
+      onPin={(id, pinned) => void list.update(id, { pinned }).catch((e: unknown) => { onError(String(e)); })}
+      onDelete={(id) =>
+        void list.destroy(id).then(() => {
+          if (id === conversationId) navigate({ screen: "ask", conversationId: null });
+        }, (e: unknown) => { onError(String(e)); })
+      }
+    />
+  );
+
   return (
     <div className="relative flex h-full min-h-0">
-      {listOpen && (
-        <button
-          type="button"
-          aria-label="Hide conversations"
-          className="absolute inset-0 z-20 hidden bg-scrim md:block lg:hidden"
-          onClick={() => {
-            setListOpen(false);
-          }}
-        />
-      )}
-      {listOpen && (
-        <aside className="hidden w-72 shrink-0 border-r border-line bg-surface md:block max-lg:absolute max-lg:inset-y-0 max-lg:left-0 max-lg:z-30 max-lg:shadow-lg">
-          <ConversationList
-            conversations={list.conversations}
-            activeId={conversationId}
-            query={list.query}
-            onQuery={list.setQuery}
-            onNew={() => {
-              closeListIfNarrow();
-              navigate({ screen: "ask", conversationId: null });
-            }}
-            onOpen={(id) => {
-              closeListIfNarrow();
-              navigate({ screen: "ask", conversationId: id });
-            }}
-            onRename={(id, title) => void list.update(id, { title }).catch((e: unknown) => { onError(String(e)); })}
-            onPin={(id, pinned) => void list.update(id, { pinned }).catch((e: unknown) => { onError(String(e)); })}
-            onDelete={(id) =>
-              void list.destroy(id).then(() => {
-                if (id === conversationId) navigate({ screen: "ask", conversationId: null });
-              }, (e: unknown) => { onError(String(e)); })
-            }
-          />
-        </aside>
+      {wide ? (
+        listOpen && <aside className="w-72 shrink-0 border-r border-line bg-surface">{conversationList}</aside>
+      ) : (
+        // Narrow windows (or 200% zoom) open the list as a dialog over the thread: focus moves into it and
+        // stays there, Escape closes it, and focus returns to the button (round 4, row 4.19).
+        <Sheet open={listOpen} onClose={() => { setListOpen(false); }} title="Conversations" width="max-w-xs" side="left" padded={false}>
+          {conversationList}
+        </Sheet>
       )}
       <section aria-label="Conversation" className="conversation flex min-w-0 flex-1 flex-col">
         <header className="flex min-h-14 items-center gap-1 border-b border-line px-2">
           <IconButton
             label={listOpen ? "Hide conversations" : "Show conversations"}
             aria-expanded={listOpen}
-            className="hidden md:inline-flex"
             onClick={() => {
               setListOpen((open) => !open);
             }}

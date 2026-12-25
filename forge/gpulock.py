@@ -35,10 +35,10 @@ class GpuLock:
         info = _read(self.lock_path)
         if info is None:
             return None
-        if not _alive(info):
+        if not process_alive(info):
             if _read(self.lock_path) != info:
                 return self.holder()  # another job replaced the dead lock meanwhile: never remove theirs
-            self.lock_path.unlink(missing_ok=True)
+            _unlink(self.lock_path)
             return None
         return info
 
@@ -55,7 +55,7 @@ class GpuLock:
     def release(self) -> None:
         info = _read(self.lock_path)
         if info is not None and info.get("pid") == os.getpid():
-            self.lock_path.unlink(missing_ok=True)
+            _unlink(self.lock_path)
 
     def request_pause(self, job: str) -> None:
         self.request_path.write_text(json.dumps({"pid": os.getpid(), "job": job, "since": time.time()}))
@@ -64,9 +64,9 @@ class GpuLock:
         info = _read(self.request_path)
         if info is None:
             return False
-        if not _alive(info) or info.get("pid") == os.getpid():
+        if not process_alive(info) or info.get("pid") == os.getpid():
             if info.get("pid") != os.getpid():
-                self.request_path.unlink(missing_ok=True)
+                _unlink(self.request_path)
             return False
         return True
 
@@ -78,7 +78,7 @@ class GpuLock:
     def withdraw_request(self) -> None:
         info = _read(self.request_path)
         if info is not None and info.get("pid") == os.getpid():
-            self.request_path.unlink(missing_ok=True)
+            _unlink(self.request_path)
 
     def wait_to_resume(
         self, job: str, poll: float = 2.0, waiting: Callable[[str], bool] | None = None
@@ -134,14 +134,29 @@ class GpuLock:
 
 
 def _read(path: Path) -> dict[str, object] | None:
+    """The file's record, or None if it is missing, half written, or open in another process (Windows
+    refuses a read while another process deletes the file)."""
     try:
         data = json.loads(path.read_text())
-    except (FileNotFoundError, json.JSONDecodeError):
+    except (OSError, json.JSONDecodeError):
         return None
     return data if isinstance(data, dict) else None
 
 
-def _alive(info: dict[str, object]) -> bool:
+def _unlink(path: Path, tries: int = 40) -> None:
+    """Delete a lock or request file. On Windows another process reading it makes the delete fail for a
+    moment, so try again for up to two seconds before giving up."""
+    for attempt in range(tries):
+        try:
+            path.unlink(missing_ok=True)
+            return
+        except PermissionError:
+            if attempt == tries - 1:
+                raise
+            time.sleep(0.05)
+
+
+def process_alive(info: dict[str, object]) -> bool:
     """True if the recorded process still runs (and is not a later process reusing its PID)."""
     pid, since = info.get("pid"), info.get("since")
     if not isinstance(pid, int):

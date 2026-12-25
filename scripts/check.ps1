@@ -35,7 +35,14 @@ if (-not $SkipWeb -and (Test-Path web\package.json)) {
 
 if ($Online) {
     . "$PSScriptRoot\env.ps1" -Online
-    Step 'pip-audit' { & $py -m pip_audit --strict --progress-spinner off }
+    # The locked packages, as CI audits them: the installed PyTorch is a CUDA build that PyPI does not
+    # list, so auditing the environment always failed on it (round 4, row 4.17). OSV-Scanner covers it.
+    $req = Join-Path $script:Root '.cache\requirements-audit.txt'
+    Step 'pip-audit' {
+        uv export --frozen --group tune --no-emit-project --no-hashes --format requirements.txt -o $req | Out-Null
+        & $py -m pip_audit --disable-pip --no-deps -r $req --progress-spinner off
+    }
+    Step 'osv-scanner' { osv-scanner scan source --lockfile uv.lock --lockfile web/package-lock.json }
     if (Test-Path web\package.json) { Push-Location web; try { Step 'npm audit' { npm.cmd audit --audit-level=moderate } } finally { Pop-Location } }
 }
 

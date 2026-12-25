@@ -14,8 +14,11 @@ test.describe.configure({ mode: "serial" });
 /** Narrow windows keep the list closed, so open it first when needed. */
 async function openConversation(page: Page, title: string): Promise<void> {
   const list = page.getByRole("navigation", { name: "Conversations" });
-  if (!(await list.isVisible())) await page.getByRole("button", { name: "Show conversations" }).click();
+  const narrow = !(await list.isVisible());
+  if (narrow) await page.getByRole("button", { name: "Show conversations" }).click();
   await list.getByText(title).last().click(); // the seeded one is the oldest; spoken shots add newer ones
+  // On a narrow window the list is a dialog that slides away: shoot once it has gone.
+  if (narrow) await expect(page.getByRole("dialog", { name: "Conversations" })).toHaveCount(0);
 }
 
 async function shoot(page: Page, name: string, theme: string, width: number): Promise<void> {

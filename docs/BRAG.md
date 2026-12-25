@@ -4,7 +4,7 @@ Every number here is measured; the file it comes from is in `README.md` ("Measur
 
 ## Three resume bullets
 
-- Built PersonalGPT, an offline AI assistant for a 6 GB laptop GPU (AI-assisted, with Claude Code). It answers from personal files with per-sentence sources, at 95.7% citation precision. It detected missing answers in 33 of 33 test cases, using hybrid search with a reranker (91.7% top-five recall).
+- Built PersonalGPT, an offline AI assistant for a 6 GB laptop GPU (AI-assisted, with Claude Code). It answers from personal files with per-sentence sources, at 100% citation precision on an invented test set. It detected missing answers in 33 of 33 test cases, using hybrid search with a reranker (97.7% top-five recall).
 - Designed prompt-injection and approval controls: data wrapping plus a tool-call guard. Planted instructions in documents caused 0 of 29 tool calls to run or reach approval, and 0 of 60 memory conversations stored anything without consent. Each control is backed by automated tests and a written security review against the OWASP top tens.
 - Implemented a GPT from scratch in PyTorch: BPE tokenizer, RoPE, SwiGLU, GQA, KV cache, exactly resumable training and GGUF export. It matched nanoGPT's reference loss (1.4735 against 1.4697), and the llama.cpp export reproduced PyTorch's tokens with log-probabilities within 3.5e-5.
 

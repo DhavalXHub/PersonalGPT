@@ -34,6 +34,11 @@ class ToolSpec:
     parameters: dict[str, Any]  # JSON Schema of the arguments object
 
 
+# Most tokens one picture may take (llama-server --image-max-tokens): the context check counts this much
+# for each image, so a large photo cannot overflow the prompt.
+IMAGE_TOKENS = 1024
+
+
 @dataclass(frozen=True)
 class GenerationParams:
     max_tokens: int = 1024

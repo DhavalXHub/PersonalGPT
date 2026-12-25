@@ -99,3 +99,4 @@ After round 2's fixes were merged (PR #20). A fresh reviewer that had not seen t
 | # | Severity | Finding | Where | Status |
 |---|---|---|---|---|
 | 3.1 | low | Section 11's banned list checked line by line. Nothing banned is in the interface or the docs, but the design lint's word list lacked two banned phrases, "Unlock" and "AI-powered", so it would not have caught them | `scripts/design_lint.py` | Fixed: both are in the list, with tests (`tests/test_design_lint.py`) |
+| 3.2 | low | The full-history privacy scan reported its one hit 42 lines away from where `git log` shows it: Python's `splitlines` also splits on form feeds and other separators found in diffs, so the line numbers drifted. The hit itself is the known one, the author line of commit `2b4d78f` (Needs you in `docs/PROGRESS.md`) | `scripts/privacy_scan.py` | Fixed: lines are counted at newlines only (`tests/test_privacy_scan.py`, failed before the fix) |

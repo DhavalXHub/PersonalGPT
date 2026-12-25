@@ -33,7 +33,7 @@ def patterns() -> list[re.Pattern[str]]:
 
 def scan_text(label: str, text: str, pats: list[re.Pattern[str]]) -> list[str]:
     hits: list[str] = []
-    for number, line in enumerate(text.splitlines(), 1):
+    for number, line in enumerate(text.split("\n"), 1):  # as git and editors count lines
         if any(p.search(line) for p in pats):
             hits.append(f"{label}:{number}")
     return hits

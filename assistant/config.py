@@ -48,4 +48,7 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
-        return cls(port=int(os.environ.get("PERSONALGPT_PORT", "8765")))
+        data = os.environ.get("PERSONALGPT_DATA")  # the offline check runs on a throwaway data folder
+        return cls(
+            port=int(os.environ.get("PERSONALGPT_PORT", "8765")), personal_dir=Path(data) if data else None
+        )

@@ -12,7 +12,7 @@ from typing import Any
 
 import uvicorn
 
-from assistant import netguard
+from assistant import logs, netguard
 from assistant.app import build_services, create_app
 from assistant.config import Settings
 
@@ -22,6 +22,8 @@ HOST = "127.0.0.1"
 def main() -> None:
     netguard.install()
     settings = Settings.from_env()
+    logs.setup(settings.personal / "logs")
+    logs.event("started", port=settings.port)
     services = build_services(settings)
     app = create_app(services)
     inner: Any = app.app

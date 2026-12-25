@@ -421,3 +421,10 @@ def test_switching_the_style_restarts_that_model(
     assert first.closed
     events(client.post(f"/api/conversations/{cid}/messages", json={"text": "Hello again"}))
     assert world.engines[("qwen3.5-0.8b", "cpu")] is not first
+
+
+def test_health_reports_its_checks(client: TestClient) -> None:
+    health = client.get("/api/health").json()
+    assert health["checks"]["database"] is True and health["checks"]["disk"] is True
+    assert set(health) == {"ok", "checks", "disk_free_gb", "gpu_busy_with"}
+    assert health["ok"] == all(health["checks"].values())

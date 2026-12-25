@@ -9,11 +9,13 @@
 - Request bodies are capped by size.
 """
 
+import logging
 import re
 import secrets
 from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any
 
+from assistant import logs
 from assistant.config import Settings
 
 Scope = MutableMapping[str, Any]
@@ -89,6 +91,7 @@ class LocalOnly:
         path: str = scope.get("path", "")
         refusal = self._refusal(scope, path)
         if refusal is not None:
+            logs.event("refused", logging.WARNING, status=refusal[0], api=path.startswith("/api/"))
             await _plain(send, refusal[0], refusal[1])
             return
         if scope["type"] == "http":

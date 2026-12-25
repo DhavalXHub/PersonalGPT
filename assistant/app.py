@@ -31,6 +31,7 @@ from assistant.files import attachments
 from assistant.files.extension import INLINE_CHARS, FilesExtension
 from assistant.files.index import FileIndex
 from assistant.files.paths import FolderError
+from assistant.logs import RequestLog
 from assistant.memory import MemoryExtension, MemoryStore
 from assistant.models import STT_CPU, ModelManager, ModelUnavailableError
 from assistant.security import LocalOnly
@@ -248,7 +249,17 @@ def create_app(services: Services, token: str | None = None) -> Any:
     # -- health and resources ----------------------------------------------------------------------
     @app.get("/api/health")
     async def health() -> dict[str, Any]:
-        return {"ok": True}
+        """Is the app able to work? Public (no session cookie) so start.ps1 can wait for it; it holds
+        nothing personal."""
+        try:
+            database = s.db.one("PRAGMA quick_check") == {"quick_check": "ok"}
+        except Exception:  # noqa: BLE001  (a broken database is what this reports)
+            database = False
+        free_gb = shutil.disk_usage(s.settings.personal.anchor or ".").free / 1024**3
+        checks = {"database": database, "web": (s.settings.web_dist / "index.html").exists(),
+                  "disk": free_gb >= 2.0}  # fmt: skip
+        return {"ok": all(checks.values()), "checks": checks, "disk_free_gb": round(free_gb, 1),
+                "gpu_busy_with": s.models.gpu_holder()}  # fmt: skip
 
     @app.get("/api/resources")
     async def resources() -> dict[str, Any]:
@@ -694,4 +705,5 @@ def create_app(services: Services, token: str | None = None) -> Any:
             return FileResponse(candidate)
         return FileResponse(dist / "index.html", headers={"cache-control": "no-cache"})
 
+    app.add_middleware(RequestLog)
     return LocalOnly(app, s.settings, token)  # type: ignore[arg-type]

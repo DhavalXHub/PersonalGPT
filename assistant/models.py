@@ -10,12 +10,15 @@ The GPU is shared with Forge training through the same lock file (`forge.gpulock
 import asyncio
 import contextlib
 import dataclasses
+import logging
 import os
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from assistant import logs
 from assistant.catalog import CATALOG, ModelEntry, entry
 from assistant.config import Settings
 from assistant.engines.base import Embedder, Engine, Reranker, Speaker, Transcriber
@@ -142,6 +145,7 @@ class ModelManager:
             return False
         await self.unload(device="gpu")
         self.lock.release()
+        logs.event("gpu_yielded", job=(self.lock.holder() or {}).get("job"))
         return True
 
     async def watch(self, interval_s: float = 3.0) -> None:
@@ -162,6 +166,7 @@ class ModelManager:
             return Choice(await self._get(model_id, "cpu"))
         busy = self.gpu_holder()
         if busy is not None:
+            logs.event("cpu_fallback", model=model_id, reason="gpu busy")
             small = entry(SMALL_MODEL)
             notice = f"The GPU is busy with {busy}, so {small.label} answers on the CPU instead of {e.label}."
             return Choice(await self._get(SMALL_MODEL, "cpu"), notice)
@@ -174,7 +179,8 @@ class ModelManager:
         await self._make_room_for(e)
         try:
             return Choice(await self._get(model_id, "gpu"))
-        except Exception:  # noqa: BLE001  (any load failure on the GPU falls back to the CPU, and says so)
+        except Exception as exc:  # noqa: BLE001  (any load failure on the GPU falls back to the CPU, and says so)
+            logs.event("gpu_load_failed", logging.WARNING, model=model_id, error=type(exc).__name__)
             await self.unload(device="gpu")
             self.lock.release()
             return Choice(
@@ -189,7 +195,10 @@ class ModelManager:
         async with self._loading:
             key = (model_id, device)
             if key not in self._engines:
+                started = time.perf_counter()
                 self._engines[key] = await self.factory(model_id, device)
+                logs.event("model_loaded", model=model_id, device=device,
+                           seconds=round(time.perf_counter() - started, 1))  # fmt: skip
             return self._engines[key]
 
     async def _unload_other_gpu_models(self, keep: str) -> None:

@@ -15,10 +15,14 @@ foreach ($i in 1..120) {
     if ($server.HasExited) { throw "PersonalGPT stopped during start-up (exit code $($server.ExitCode)). See the messages above." }
     try {
         $health = Invoke-RestMethod -Uri "$url/api/health" -TimeoutSec 2
-        if ($health.status) { $ready = $true; break }
+        if ($null -ne $health.ok) { $ready = $true; break }
     } catch { Start-Sleep -Milliseconds 500 }
 }
 if (-not $ready) { Stop-Process -Id $server.Id -Force; throw 'PersonalGPT did not answer within 60 seconds.' }
+if (-not $health.ok) {
+    $failing = ($health.checks.PSObject.Properties | Where-Object { -not $_.Value } | ForEach-Object { $_.Name }) -join ', '
+    Write-Warning "PersonalGPT started, but these checks fail: $failing. See personal\logs\app.jsonl."
+}
 Write-Host "PersonalGPT is running at $url (press Ctrl+C to stop)." -ForegroundColor Green
 if (-not $NoBrowser) { Start-Process $url }
 try { Wait-Process -Id $server.Id } finally { if (-not $server.HasExited) { Stop-Process -Id $server.Id } }

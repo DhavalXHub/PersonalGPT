@@ -47,6 +47,9 @@ MAX_TURN_SECONDS = 300.0
 BUSY = (
     "An answer is still being written in this conversation, perhaps in another tab. Wait for it or stop it."
 )
+# A search helper (embedder or reranker) stopped; the next question starts it again.
+SEARCH_FAILED = "Searching your files and memories failed because a helper process stopped. Ask again."
+TOOL_FAILED = "The tool failed because a helper process stopped. Ask again."
 RECENT_KEPT = 4  # the newest messages are never summarised
 SUMMARY_PROMPT = (
     "Summarise the conversation below in at most 150 words for the assistant's own reference. "
@@ -275,8 +278,14 @@ class ChatService:
         for note in notices:
             yield {"type": "notice", "message": note}
 
-        for ext in self.extensions:
-            await ext.prepare(ctx)
+        try:
+            for ext in self.extensions:
+                await ext.prepare(ctx)
+        except Exception as exc:  # noqa: BLE001  (a search helper failed, not the chat model: say so)
+            logs.event("prepare_failed", logging.ERROR, error=type(exc).__name__, where=logs.frames(exc)[-1:])
+            yield {"type": "error", "message": SEARCH_FAILED}
+            yield {"type": "done", "stopped": False, "meta": ctx.meta, "message_id": None}
+            return
         for event in ctx.events:
             yield event
         if ctx.answer_override is not None:
@@ -365,7 +374,12 @@ class ChatService:
                 {"type": "tool", "name": call.name, "status": "refused", "error": guard.SHOWN},
             )
         for ext in self.extensions:
-            outcome = await ext.run_tool(call, ctx)
+            try:
+                outcome = await ext.run_tool(call, ctx)
+            except Exception as exc:  # noqa: BLE001  (the tool's helper failed, not the chat model)
+                logs.event("tool_failed", logging.ERROR, tool=call.name, error=type(exc).__name__)
+                event = {"type": "tool", "name": call.name, "status": "error", "error": TOOL_FAILED}
+                return ToolOutcome(f"Error: {TOOL_FAILED}", event)
             if outcome is not None:
                 return outcome
         return ToolOutcome(

@@ -8,7 +8,7 @@ reader is in tests/test_files.py.
 import asyncio
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
@@ -167,6 +167,45 @@ def test_two_tabs_cannot_write_two_answers_at_once(settings: Settings) -> None:
         text_of(asyncio.run(collect(s.chat.send(cid, "Later", TurnOptions()))))
         == "one two three four five six"
     )
+
+
+@dataclass
+class FakeServer:
+    running: bool = True
+    stopped: bool = False
+
+    async def stop(self) -> None:
+        self.stopped, self.running = True, False
+
+
+@dataclass
+class FakeRetrieval:
+    model_id: str
+    server: FakeServer = field(default_factory=FakeServer)
+
+
+def test_a_stopped_embedding_server_is_started_again(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A crashed embedder stayed broken until the app was restarted (round 2 review M3)."""
+    manager = ModelManager(settings, factory=Factory(), lock=GpuLock(settings.runs))
+    started: list[FakeRetrieval] = []
+
+    async def start(model_id: str, mode: str, device: str) -> FakeRetrieval:
+        started.append(FakeRetrieval(model_id))
+        return started[-1]
+
+    monkeypatch.setattr(manager, "_start_retrieval", start)
+
+    async def scenario() -> None:
+        for get in (manager.query_embedder, manager.embedder):
+            first = cast(FakeRetrieval, await get())
+            first.server.running = False  # the process died
+            again = cast(FakeRetrieval, await get())
+            assert again is not first and again.server.running and first.server.stopped
+
+    asyncio.run(scenario())
+    manager.lock.release()
 
 
 def test_a_500_mb_file_is_skipped_with_its_reason(tmp_path: Path) -> None:

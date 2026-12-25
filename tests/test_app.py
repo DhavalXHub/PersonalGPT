@@ -419,9 +419,7 @@ def test_switching_model_in_one_conversation_waits_for_an_answer_in_another(
     """Asking Gemma in one tab once closed the Qwen server another tab was answering from (review M1)."""
     import asyncio
 
-    gemma = entry("gemma-4-e4b").path(settings.models)
-    gemma.parent.mkdir(parents=True, exist_ok=True)
-    gemma.write_bytes(b"GGUF")
+    gemma_downloaded(settings)
     manager = ModelManager(settings, factory=world.factory, lock=GpuLock(settings.runs))
 
     async def scenario() -> None:
@@ -435,6 +433,72 @@ def test_switching_model_in_one_conversation_waits_for_an_answer_in_another(
 
     asyncio.run(scenario())
     manager.lock.release()
+
+
+def gemma_downloaded(settings: Settings) -> None:
+    gemma = entry("gemma-4-e4b").path(settings.models)
+    gemma.parent.mkdir(parents=True, exist_ok=True)
+    gemma.write_bytes(b"GGUF")
+
+
+def test_a_switch_that_waited_while_training_took_the_gpu_answers_on_the_cpu(
+    settings: Settings, world: World
+) -> None:
+    """A model switch waiting for another tab's answer once loaded its model onto the GPU after training
+    had taken it (round 2 review H2)."""
+    import asyncio
+
+    gemma_downloaded(settings)
+    manager = ModelManager(settings, factory=world.factory, lock=GpuLock(settings.runs))
+    train = json.dumps({"pid": os.getppid(), "job": "train", "since": time.time()})
+
+    async def scenario() -> None:
+        qwen = (await manager.chat_engine("qwen3.5-4b")).engine
+        with manager.using(qwen):  # tab A is streaming
+            switch = asyncio.create_task(manager.chat_engine("gemma-4-e4b"))  # tab B waits for it
+            await asyncio.sleep(0.1)
+            (settings.runs / "gpu.request").write_text(train)
+            assert await manager.yield_gpu_if_asked()
+            (settings.runs / "gpu.lock").write_text(train)  # training takes the GPU
+        choice = await switch
+        assert ("gemma-4-e4b", "gpu") not in world.engines
+        assert choice.engine is world.engines[("qwen3.5-0.8b", "cpu")]
+        assert choice.notice is not None and "train" in choice.notice
+
+    asyncio.run(scenario())
+
+
+def test_two_conversations_asking_two_models_at_once_never_load_both_on_the_gpu(
+    settings: Settings, world: World
+) -> None:
+    """A model still loading was invisible to the other conversation's switch, so Qwen and Gemma both
+    loaded onto the GPU (round 2 review M1)."""
+    import asyncio
+
+    gemma_downloaded(settings)
+
+    async def scenario() -> None:
+        loading, finish = asyncio.Event(), asyncio.Event()
+
+        async def slow(model_id: str, device: str) -> Any:
+            if model_id == "qwen3.5-4b":
+                loading.set()
+                await finish.wait()
+            return await world.factory(model_id, device)
+
+        manager = ModelManager(settings, factory=slow, lock=GpuLock(settings.runs))
+        first = asyncio.create_task(manager.chat_engine("qwen3.5-4b"))
+        await loading.wait()
+        second = asyncio.create_task(manager.chat_engine("gemma-4-e4b"))
+        await asyncio.sleep(0.1)
+        finish.set()
+        await first
+        await second
+        assert [m["id"] for m in manager.loaded() if m["device"] == "gpu"] == ["gemma-4-e4b"]
+        assert world.engines[("qwen3.5-4b", "gpu")].closed
+        manager.lock.release()
+
+    asyncio.run(scenario())
 
 
 def test_retrieval_models_use_the_gpu_unless_training_holds_it(settings: Settings, world: World) -> None:
@@ -512,6 +576,33 @@ def test_deleting_a_conversation_deletes_its_pictures(client: TestClient, settin
     assert len(list(uploads.iterdir())) == 1
     again = client.post(f"/api/conversations/{kept}/regenerate", json={})
     assert again.status_code == 200  # the other chat's picture is still there to send again
+
+
+def test_a_picture_replaced_by_an_edit_is_deleted_once_nothing_uses_it(
+    client: TestClient, settings: Settings
+) -> None:
+    """An edit deleted the later messages with their pictures' ids, so those files outlived the
+    conversation (round 2 review M4)."""
+
+    def upload() -> str:
+        return client.post("/api/images", files={"file": ("leaf.png", PNG)}).json()["id"]
+
+    first, second = upload(), upload()
+    cid = new_conversation(client)
+    events(
+        client.post(f"/api/conversations/{cid}/messages", json={"text": "Which leaf?", "image_ids": [first]})
+    )
+    events(
+        client.post(f"/api/conversations/{cid}/messages", json={"text": "And this?", "image_ids": [second]})
+    )
+    question = next(
+        m for m in client.get(f"/api/conversations/{cid}").json()["messages"] if m["role"] == "user"
+    )
+    events(client.post(f"/api/conversations/{cid}/messages/{question['id']}/edit", json={"text": "Which?"}))
+    uploads = settings.personal / "uploads"
+    assert [p.stem for p in uploads.iterdir()] == [first]  # the edit keeps its own picture
+    assert client.delete(f"/api/conversations/{cid}").status_code == 204
+    assert list(uploads.iterdir()) == []
 
 
 # -- style adapter -------------------------------------------------------------------------------------

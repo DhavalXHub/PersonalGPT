@@ -2,7 +2,7 @@
 
 import dataclasses
 import shutil
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query, UploadFile
@@ -117,6 +117,15 @@ def routes(s: Services) -> APIRouter:
         users = [m for m in s.conversations.messages(cid) if m.role == "user" and mid in (None, m.id)]
         return list(users[-1].meta.get("image_ids", [])) if users else []
 
+    async def tidied(cid: str, events: AsyncIterator[dict[str, Any]]) -> AsyncIterator[dict[str, Any]]:
+        """An edit or a new answer replaces questions; their pictures go once no message uses them."""
+        before = s.conversations.image_ids(cid)
+        try:
+            async for event in events:
+                yield event
+        finally:
+            s.uploads.delete(before - s.conversations.image_ids())
+
     @router.post("/api/conversations/{cid}/messages")
     async def send(cid: str, body: SendBody) -> StreamingResponse:
         conversation_or_404(s, cid)
@@ -132,7 +141,7 @@ def routes(s: Services) -> APIRouter:
     async def regenerate(cid: str, body: TurnBody) -> StreamingResponse:
         conversation_or_404(s, cid)
         opts = TurnOptions(thinking=body.thinking, model_id=body.model_id, max_tokens=body.max_tokens)
-        return stream(s.chat.regenerate(cid, with_images(opts, saved_image_ids(cid, None))))
+        return stream(tidied(cid, s.chat.regenerate(cid, with_images(opts, saved_image_ids(cid, None)))))
 
     @router.post("/api/conversations/{cid}/messages/{mid}/edit")
     async def edit(cid: str, mid: str, body: SendBody) -> StreamingResponse:
@@ -144,7 +153,7 @@ def routes(s: Services) -> APIRouter:
             pasted=tuple(body.pasted),
         )
         ids = body.image_ids or saved_image_ids(cid, mid)
-        return stream(s.chat.edit(cid, mid, body.text, with_images(opts, ids)))
+        return stream(tidied(cid, s.chat.edit(cid, mid, body.text, with_images(opts, ids))))
 
     @router.post("/api/conversations/{cid}/stop")
     async def stop(cid: str) -> dict[str, bool]:

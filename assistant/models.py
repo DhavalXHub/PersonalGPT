@@ -69,6 +69,11 @@ async def _stop(closing: Awaitable[None]) -> None:
         logs.event("close_failed", logging.WARNING, error=type(exc).__name__, where=logs.frames(exc)[-1:])
 
 
+def _alive(retrieval: Any) -> bool:
+    """False once a retrieval model's server process has stopped, so the next request starts it again."""
+    return bool(getattr(retrieval.server, "running", True))
+
+
 class ModelManager:
     def __init__(
         self,
@@ -187,25 +192,15 @@ class ModelManager:
                     f"There is no Forge run called {model_id.removeprefix('forge:')}."
                 )
             free = self.gpu_holder() is None and (self._we_hold_gpu() or self.lock.try_acquire("assistant"))
-            if free:
-                await self._unload_other_gpu_models(model_id)
-            return Choice(await self._get(model_id, "gpu" if free else "cpu"))
+            engine = await self._gpu_engine(model_id) if free else None
+            return Choice(engine or await self._get(model_id, "cpu"))
         e = entry(model_id)
         if not e.available(self.settings.models):
             raise ModelUnavailableError(f"{e.label} is not downloaded. Run scripts\\setup.ps1 to fetch it.")
         if e.role == "small":
             return Choice(await self._get(model_id, "cpu"))
-        busy = self.gpu_holder()
-        if busy is not None:
-            logs.event("cpu_fallback", model=model_id, reason="gpu busy")
-            small = entry(SMALL_MODEL)
-            notice = f"The GPU is busy with {busy}, so {small.label} answers on the CPU instead of {e.label}."
-            return Choice(await self._get(SMALL_MODEL, "cpu"), notice)
-        if not self._we_hold_gpu() and not self.lock.try_acquire("assistant"):
-            small = entry(SMALL_MODEL)
-            return Choice(
-                await self._get(SMALL_MODEL, "cpu"), f"The GPU is busy, so {small.label} answers on the CPU."
-            )
+        if self.gpu_holder() is not None or not (self._we_hold_gpu() or self.lock.try_acquire("assistant")):
+            return await self._small_on_cpu(e)
         await self._unload_other_gpu_models(model_id)
         await self._make_room_for(e)
         if vision and e.vision and model_id not in self._vision:
@@ -219,15 +214,40 @@ class ModelManager:
                 await old.close()
             logs.event("vision_projector_loaded", model=model_id)
         try:
-            return Choice(await self._get(model_id, "gpu"))
+            engine = await self._gpu_engine(model_id)
         except Exception as exc:  # noqa: BLE001  (any load failure on the GPU falls back to the CPU, and says so)
             logs.event("gpu_load_failed", logging.WARNING, model=model_id, error=type(exc).__name__)
-            await self.unload(device="gpu")
-            self.lock.release()
+            if not self._gpu_in_use():  # what else is on the GPU may be serving another request
+                self.lock.release()
             return Choice(
                 await self._get(model_id, "cpu"),
                 f"{e.label} did not fit on the GPU, so it runs on the CPU and will be slower.",
             )
+        return Choice(engine) if engine is not None else await self._small_on_cpu(e)
+
+    async def _small_on_cpu(self, e: ModelEntry) -> Choice:
+        logs.event("cpu_fallback", model=e.id, reason="gpu busy")
+        small, busy = entry(SMALL_MODEL), self.gpu_holder()
+        where = f"The GPU is busy with {busy}" if busy else "The GPU is busy"
+        notice = f"{where}, so {small.label} answers on the CPU instead of {e.label}."
+        return Choice(await self._get(SMALL_MODEL, "cpu"), notice)
+
+    async def _gpu_engine(self, model_id: str) -> Engine | None:
+        """The model on the GPU as the only chat model there, or None when the GPU went to another job
+        while this waited for another conversation's answer. The check and the load happen under one
+        lock, so a model still loading for another conversation is never joined by a second one."""
+        while True:
+            await self._unload_other_gpu_models(model_id)
+            async with self._loading:
+                ours = self._we_hold_gpu() or (
+                    self.gpu_holder() is None
+                    and not self.lock.pause_requested()
+                    and self.lock.try_acquire("assistant")
+                )
+                if not ours:
+                    return None
+                if not any(dev == "gpu" and mid != model_id for mid, dev in self._engines):
+                    return await self._load(model_id, "gpu")
 
     async def small_engine(self) -> Engine:
         return await self._get(SMALL_MODEL, "cpu")
@@ -242,18 +262,22 @@ class ModelManager:
 
     async def _get(self, model_id: str, device: Device) -> Engine:
         async with self._loading:
-            key = (model_id, device)
-            server = getattr(self._engines.get(key), "server", None)
-            if server is not None and not getattr(server, "running", True):
-                logs.event("engine_restarted", logging.WARNING, model=model_id, device=device)
-                dead = self._engines.pop(key)
-                await _stop(dead.close())
-            if key not in self._engines:
-                started = time.perf_counter()
-                self._engines[key] = await self.factory(model_id, device)
-                logs.event("model_loaded", model=model_id, device=device,
-                           seconds=round(time.perf_counter() - started, 1))  # fmt: skip
-            return self._engines[key]
+            return await self._load(model_id, device)
+
+    async def _load(self, model_id: str, device: Device) -> Engine:
+        """The engine, started now if needed or if its server died. The caller holds `_loading`."""
+        key = (model_id, device)
+        server = getattr(self._engines.get(key), "server", None)
+        if server is not None and not getattr(server, "running", True):
+            logs.event("engine_restarted", logging.WARNING, model=model_id, device=device)
+            dead = self._engines.pop(key)
+            await _stop(dead.close())
+        if key not in self._engines:
+            started = time.perf_counter()
+            self._engines[key] = await self.factory(model_id, device)
+            logs.event("model_loaded", model=model_id, device=device,
+                       seconds=round(time.perf_counter() - started, 1))  # fmt: skip
+        return self._engines[key]
 
     @contextlib.contextmanager
     def using(self, engine: Engine) -> Generator[None]:
@@ -296,11 +320,13 @@ class ModelManager:
             return self._fixed_embedder
         for device in ("gpu", "cpu"):
             loaded = self._retrieval.get((self.embed_model, device))
-            if loaded is not None:
+            if loaded is not None and _alive(loaded):
                 return loaded
         async with self._retrieval_lock:
             current = self._query_embedder
-            if current is not None and getattr(current, "model_id", None) != self.embed_model:
+            if current is not None and (
+                getattr(current, "model_id", None) != self.embed_model or not _alive(current)
+            ):
                 await _stop(current.server.stop())
                 current = self._query_embedder = None
             if current is None:
@@ -346,8 +372,9 @@ class ModelManager:
     async def _retrieval_server(self, model_id: str, mode: Literal["embedding", "rerank"]) -> Any:
         async with self._retrieval_lock:
             device = self._retrieval_device()
-            if (model_id, device) in self._retrieval:
-                return self._retrieval[(model_id, device)]
+            found = self._retrieval.get((model_id, device))
+            if found is not None and _alive(found):
+                return found
             for other in [k for k in self._retrieval if k[0] == model_id]:
                 await _stop(self._retrieval.pop(other).server.stop())
             try:

@@ -2,9 +2,11 @@
 
 import time
 from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -165,6 +167,56 @@ def test_file_tools_search_and_read_inside_added_folders_only(
     assert "not in a folder the user added" in tools[2]["error"]
     assert any(e["type"] == "sources" and e["sources"][0]["label"] == "beans.md" for e in evs)
     assert "north fence" in results[0] and "84 cm" in results[1] and "not for the model" not in results[2]
+
+
+@dataclass
+class BreakableEmbedder(HashEmbedder):
+    """Works until `broken`, then fails as a stopped embedding server does."""
+
+    broken: bool = False
+
+    async def embed(self, texts: Sequence[str], kind: Literal["query", "document"]) -> list[list[float]]:
+        if self.broken:
+            raise httpx.ConnectError("the embedding server is not running")
+        return await super().embed(texts, kind)
+
+
+@pytest.fixture
+def breakable(settings: Settings, world: World) -> Iterator[tuple[TestClient, BreakableEmbedder]]:
+    embedder = BreakableEmbedder()
+    manager = ModelManager(
+        settings, factory=world.factory, lock=GpuLock(settings.runs),
+        embedder=embedder, reranker=OverlapReranker(),
+    )  # fmt: skip
+    app = create_app(build_services(settings, models=manager), token=TOKEN)
+    with TestClient(app, base_url=BASE) as c:
+        c.cookies.set("pgpt_session", TOKEN)
+        yield c, embedder
+
+
+def test_a_failed_search_says_so_and_never_blames_the_chat_model(
+    breakable: tuple[TestClient, BreakableEmbedder], world: World, garden: Path
+) -> None:
+    """When the search helper died, a My files question ended with no message, and a search_files call
+    in chat was taken for a model crash, so the healthy chat model was stopped (round 2 review M3)."""
+    client, embedder = breakable
+    add_and_wait(client, garden)
+    embedder.broken = True
+    cid = new_conversation(client, mode="files")
+    evs = events(client.post(f"/api/conversations/{cid}/messages", json={"text": "Where do the beans go?"}))
+    assert [e["type"] for e in evs][-2:] == ["error", "done"]
+    assert "search" in evs[-2]["message"].lower()
+
+    plan = iter([(ToolCall("t1", "search_files", '{"query": "beans"}'),)])
+    world.script = lambda m, t: (
+        MockReply("", tool_calls=calls) if (calls := next(plan, None)) else MockReply("I could not search.")
+    )
+    cid = new_conversation(client)
+    evs = events(client.post(f"/api/conversations/{cid}/messages", json={"text": "Search my files"}))
+    assert [e["status"] for e in evs if e["type"] == "tool"] == ["error"]
+    assert not [e for e in evs if e["type"] == "error"]
+    assert "".join(e["text"] for e in evs if e["type"] == "text") == "I could not search."
+    assert not world.engines[("qwen3.5-4b", "gpu")].closed
 
 
 def test_read_file_skips_what_a_folder_scan_skips(client: TestClient, world: World, garden: Path) -> None:

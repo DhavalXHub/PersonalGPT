@@ -134,8 +134,10 @@ def calculate(expression: str) -> float | int:
 
     try:
         result = walk(tree)
-    except (ZeroDivisionError, OverflowError, ValueError) as exc:
+    except (ZeroDivisionError, OverflowError, ValueError, TypeError) as exc:  # TypeError: wrong arguments
         raise ToolInputError(str(exc) or type(exc).__name__) from None
+    if isinstance(result, complex):
+        raise ToolInputError("the result is not a real number")
     return result
 
 
@@ -268,9 +270,9 @@ class ToolBox:
                 return ToolOutcome(text, event, stop_turn=True)
             result = tool.run(args)
         except (ValueError, ArithmeticError) as exc:  # bad input, including ToolInputError: the model is told
-            exc = exc if isinstance(exc, ToolInputError) else ToolInputError(str(exc) or type(exc).__name__)
+            reason = str(exc) or type(exc).__name__
             return ToolOutcome(
-                f"Error: {exc}", {"type": "tool", "name": call.name, "status": "error", "error": str(exc)}
+                f"Error: {reason}", {"type": "tool", "name": call.name, "status": "error", "error": reason}
             )
         return ToolOutcome(
             result, {"type": "tool", "name": call.name, "status": "ok", "arguments": args, "result": result}

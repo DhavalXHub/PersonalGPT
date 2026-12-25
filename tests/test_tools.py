@@ -46,6 +46,14 @@ def test_calculator_refuses_anything_but_arithmetic(expression: str) -> None:
         calculate(expression)
 
 
+@pytest.mark.parametrize("expression", ["sqrt()", "abs(1, 2)", "round(10 / 3, 2.0)", "(-8) ** 0.5"])
+def test_calculator_reports_wrong_arguments_and_complex_results_as_input_errors(expression: str) -> None:
+    """A wrong argument count raised TypeError, which the chat took for a model crash and restarted a
+    healthy model; a negative number to a fractional power gave a complex result (round 2 review M2)."""
+    with pytest.raises(ToolInputError):
+        calculate(expression)
+
+
 def test_calculator_reports_division_by_zero() -> None:
     with pytest.raises(ToolInputError):
         calculate("1 / 0")

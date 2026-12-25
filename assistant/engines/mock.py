@@ -29,6 +29,7 @@ class MockReply:
     text: str = ""
     thinking: str = ""
     tool_calls: tuple[ToolCall, ...] = ()
+    delay_s: float | None = None  # this reply's pause between chunks, instead of the engine's
 
 
 def echo(messages: Sequence[Message], _tools: Sequence[ToolSpec]) -> MockReply:
@@ -69,12 +70,13 @@ class MockEngine:
             yield ThinkingDelta(reply.thinking)
         words = reply.text.split(" ") if reply.text else []
         sent = 0
+        delay = self.delay_s if reply.delay_s is None else reply.delay_s
         for i in range(0, len(words), self.chunk_words):
             if sent >= params.max_tokens:
                 yield Done("length", prompt, sent)
                 return
-            if self.delay_s:
-                await asyncio.sleep(self.delay_s)
+            if delay:
+                await asyncio.sleep(delay)
             piece = " ".join(words[i : i + self.chunk_words])
             yield TextDelta(piece if i == 0 else " " + piece)
             sent += 1

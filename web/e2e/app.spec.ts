@@ -209,6 +209,36 @@ test("when the server has stopped, the error page says so and how to start it", 
   await expect(alert).toContainText("scripts\\start.ps1");
 });
 
+test("the impatient user: Enter twice sends once, Stop keeps what came, leaving midway loses nothing", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/");
+  const composer = page.getByLabel("Message", { exact: true });
+  await composer.fill("Give me a long answer about watering");
+  await composer.press("Enter");
+  await composer.press("Enter"); // a second press while the first is sending
+  await expect(page.getByText("Step 3:", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "Stop answering" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Answer stopped." })).toBeAttached();
+  const kept = await page.locator(".prose-answer").last().innerText();
+  expect(kept).toContain("Step 1:");
+  expect(kept).not.toContain("Step 30:");
+  await expect(page.getByText("Give me a long answer about watering", { exact: true })).toHaveCount(1);
+  await page.reload();
+  await expect(page.locator(".prose-answer").last()).toContainText("Step 1:"); // the part that came was saved
+
+  // Leave for another conversation while an answer streams, then come back to it.
+  await composer.fill("Another long answer please");
+  await composer.press("Enter");
+  await expect(page.getByText("Step 2:", { exact: false })).toBeVisible();
+  const url = page.url();
+  await page.getByRole("button", { name: "New conversation" }).click();
+  await expect(page.getByRole("heading", { name: "What would you like to know?" })).toBeVisible();
+  await page.goto(url);
+  await expect(page.getByText("Another long answer please", { exact: true })).toHaveCount(1);
+  await expect(composer).toBeEnabled();
+  expect(errors).toEqual([]);
+});
+
 test("a long paste is sent apart as pasted text and shown folded", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/");

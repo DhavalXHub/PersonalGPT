@@ -36,6 +36,7 @@ BUDGET_HOURS = 15.0  # of the 16 planned for F5 (docs/BUDGET.md), leaving room f
 VRAM_LIMIT_GB = 4.8  # torch's own peak; the 5.2 GB plan also covers the CUDA context
 MEASURE_STEPS = 60
 SEED = 1337
+PROMPTS = ["The water cycle is", "In mathematics, a prime number", "The French Revolution began"]
 
 # (name, layers, width, query heads); head size 64.
 CANDIDATES = (
@@ -61,6 +62,7 @@ def config(name: str, cfg: ModelConfig, steps: int, notes: str) -> dict[str, Any
         name, "F5", notes, cfg, steps, SEED, **DATA,
         batch_size=BATCH, grad_accum=ACCUM, lr=6e-4, min_lr=6e-5,
         warmup_steps=max(100, steps // 100), eval_interval=max(50, steps // 20),
+        sample_interval=max(500, steps // 8), sample_prompts=PROMPTS,
     )  # fmt: skip
 
 
@@ -70,11 +72,9 @@ def measure() -> dict[str, Any]:
     for name, layers, width, heads in CANDIDATES:
         cfg = model(layers, width, heads)
         run_id = f"f5-{name}-throughput-test"
-        # Logged often, and no evaluation pass inside the measured steps.
-        settings = config(run_id, cfg, MEASURE_STEPS, "throughput") | {
-            "log_interval": 10,
-            "eval_interval": 10**6,
-        }
+        # Logged often, with no evaluation pass or samples inside the measured steps.
+        quiet = {"log_interval": 10, "eval_interval": 10**6, "sample_interval": 0}
+        settings = config(run_id, cfg, MEASURE_STEPS, "throughput") | quiet
         path = write_config(RUNS / run_id / "candidate.json", settings)
         done = subprocess.run([sys.executable, "-m", "forge.train", "--config", str(path)], check=False)
         log_path = RUNS / run_id / "train.jsonl"

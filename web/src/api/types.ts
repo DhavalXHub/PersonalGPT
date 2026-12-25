@@ -43,6 +43,8 @@ export interface MessageMeta {
   tools?: SavedToolRun[];
   not_in_files?: boolean;
   memory_saved?: Memory;
+  /** Long pastes sent with the message: shown apart, and given to the model as data. */
+  pasted?: string[];
 }
 
 export interface SavedToolRun {

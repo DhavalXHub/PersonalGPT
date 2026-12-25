@@ -3,7 +3,7 @@ import type { ConversationDetail, MessageMeta, Source, StoredMessage } from "../
 import { Button } from "../../components/Button";
 import { Notice } from "../../components/Notice";
 import { ApprovalRequest } from "./ApprovalRequest";
-import { AssistantMessage, UserMessage } from "./Messages";
+import { AssistantMessage, PastedBlock, UserMessage } from "./Messages";
 import type { LiveTurn } from "./useTurn";
 
 interface ThreadProps {
@@ -87,9 +87,12 @@ function LiveAnswer({ turn, onOpenSource, onDismiss }: { turn: LiveTurn; onOpenS
   const elapsed = useElapsed(waiting ? turn.startedAt : null);
   return (
     <>
-      {turn.userText && (
-        <div className="lane flex justify-end">
-          <p className="max-w-[85%] rounded-sheet bg-surface px-4 py-2.5 text-body whitespace-pre-wrap">{turn.userText}</p>
+      {(turn.userText || turn.userPasted.length > 0) && (
+        <div className="lane flex flex-col items-end gap-2">
+          {turn.userPasted.map((text, i) => (
+            <PastedBlock key={i} text={text} />
+          ))}
+          {turn.userText && <p className="max-w-[85%] rounded-sheet bg-surface px-4 py-2.5 text-body whitespace-pre-wrap">{turn.userText}</p>}
         </div>
       )}
       <div aria-live="off">

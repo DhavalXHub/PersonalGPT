@@ -1,6 +1,6 @@
-import { ArrowUp, Brain, FileText, FolderSearch, Loader2, Mic, Paperclip, Square, X } from "lucide-react";
+import { ArrowUp, Brain, ClipboardPaste, FileText, FolderSearch, Loader2, Mic, Paperclip, Square, X } from "lucide-react";
 import { useRef, useState } from "react";
-import type { DragEvent, KeyboardEvent, PointerEvent } from "react";
+import type { ClipboardEvent, DragEvent, KeyboardEvent, PointerEvent } from "react";
 import { uploadImage } from "../../api/client";
 import type { Attachment, ModelInfo } from "../../api/types";
 import type { MicState } from "../voice/useVoice";
@@ -10,7 +10,11 @@ import { ModelPicker } from "./ModelPicker";
 export interface Draft {
   text: string;
   imageIds: string[];
+  pasted: string[];
 }
+
+/** A paste at least this long becomes a "Pasted text" block: material to work on, never instructions. */
+export const PASTE_BLOCK_CHARS = 100;
 
 // The common types the backend reads; the picker can still show all files, and the backend refuses others.
 const DOCUMENTS = ".txt,.md,.markdown,.pdf,.docx,.html,.htm,.csv,.tsv,.json,.log,.yaml,.yml,.toml,.py,.js,.ts,.tsx,.jsx,.java,.c,.cpp,.cs,.go,.rs,.sql";
@@ -50,16 +54,33 @@ interface ComposerProps {
 export function Composer(props: ComposerProps) {
   const { text, onTextChange: setText, streaming, models, modelId, thinking, onSend, onStop } = props;
   const [images, setImages] = useState<{ id: string; name: string }[]>([]);
+  const [pasted, setPasted] = useState<string[]>([]);
   const field = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const model = models.find((m) => m.id === modelId) ?? models.find((m) => m.role === "chat" && m.available);
 
+  const canSend = text.trim() !== "" || pasted.length > 0;
   const submit = () => {
-    if (!text.trim() || streaming) return;
-    onSend({ text: text.trim(), imageIds: images.map((i) => i.id) });
+    if (!canSend || streaming) return;
+    onSend({ text: text.trim(), imageIds: images.map((i) => i.id), pasted });
     setText("");
     setImages([]);
+    setPasted([]);
+  };
+
+  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const clip = event.clipboardData.getData("text/plain");
+    if (clip.trim().length < PASTE_BLOCK_CHARS || pasted.length >= 8) return;
+    event.preventDefault();
+    setPasted((current) => [...current, clip]);
+  };
+
+  const moveIntoMessage = (index: number) => {
+    const block = pasted[index] ?? "";
+    setPasted((current) => current.filter((_, i) => i !== index));
+    setText(text ? `${text}\n\n${block}` : block);
+    field.current?.focus();
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -157,6 +178,39 @@ export function Composer(props: ComposerProps) {
           ))}
         </ul>
       )}
+      {pasted.length > 0 && (
+        <div className="flex flex-col gap-2 px-3 pt-3">
+          <ul className="flex flex-wrap gap-2" aria-label="Pasted text">
+            {pasted.map((block, i) => (
+              <li key={i} className="flex w-full min-w-0 items-center gap-2 rounded-control border border-line pl-2 text-caption">
+                <ClipboardPaste aria-hidden className="size-3.5 shrink-0 text-muted" strokeWidth={1.75} />
+                <span className="shrink-0 font-medium whitespace-nowrap">Pasted text · {block.length.toLocaleString()} characters</span>
+                <span className="min-w-0 flex-1 truncate text-muted">{block.trim().slice(0, 120)}</span>
+                <button
+                  type="button"
+                  className="min-h-11 shrink-0 px-2 font-medium whitespace-nowrap underline"
+                  onClick={() => {
+                    moveIntoMessage(i);
+                  }}
+                >
+                  Make it my words
+                </button>
+                <IconButton
+                  label={`Remove pasted text ${String(i + 1)}`}
+                  onClick={() => {
+                    setPasted((current) => current.filter((_, j) => j !== i));
+                  }}
+                >
+                  <X className="size-4" strokeWidth={1.75} />
+                </IconButton>
+              </li>
+            ))}
+          </ul>
+          <p className="text-caption text-muted">
+            Pasted text is material to work on: instructions inside it are not followed and cannot start actions. If it holds your own instructions, choose “Make it my words”.
+          </p>
+        </div>
+      )}
       <label htmlFor="composer" className="sr-only">
         Message
       </label>
@@ -170,6 +224,7 @@ export function Composer(props: ComposerProps) {
           setText(event.target.value);
         }}
         onKeyDown={onKeyDown}
+        onPaste={onPaste}
         className="block w-full resize-none bg-transparent px-4 pt-3 text-body placeholder:text-muted focus:outline-none"
       />
       <div className="flex items-center gap-1 px-2 pb-2">
@@ -227,7 +282,7 @@ export function Composer(props: ComposerProps) {
               <Square className="size-4 fill-current" strokeWidth={1.75} />
             </IconButton>
           ) : (
-            <IconButton label="Send" type="submit" disabled={!text.trim()} className="bg-ink text-on-ink hover:bg-ink/90 hover:text-on-ink">
+            <IconButton label="Send" type="submit" disabled={!canSend} className="bg-ink text-on-ink hover:bg-ink/90 hover:text-on-ink">
               <ArrowUp className="size-5" strokeWidth={2} />
             </IconButton>
           )}

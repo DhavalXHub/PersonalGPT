@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Copy, Pencil, RotateCcw, Square, Volume2, Wrench } from "lucide-react";
+import { Check, ChevronRight, ClipboardPaste, Copy, Pencil, RotateCcw, Square, Volume2, Wrench } from "lucide-react";
 import { use, useState } from "react";
 import { remove } from "../../api/client";
 import type { Memory, MessageMeta, Source, StoredMessage } from "../../api/types";
@@ -42,7 +42,7 @@ export function UserMessage({ message, onEdit, disabled }: { message: StoredMess
           >
             Cancel
           </Button>
-          <Button variant="primary" type="submit" disabled={!draft.trim()}>
+          <Button variant="primary" type="submit" disabled={!draft.trim() && !message.meta.pasted?.length}>
             Send edited
           </Button>
         </div>
@@ -54,8 +54,28 @@ export function UserMessage({ message, onEdit, disabled }: { message: StoredMess
       <IconButton label="Edit and resend" disabled={disabled} className="opacity-0 group-focus-within:opacity-100 group-hover:opacity-100" onClick={() => { setEditing(true); }}>
         <Pencil className="size-4" strokeWidth={1.75} />
       </IconButton>
-      <p className="max-w-[85%] rounded-sheet bg-surface px-4 py-2.5 text-body whitespace-pre-wrap">{message.content}</p>
+      <div className="flex max-w-[85%] flex-col items-end gap-2">
+        {message.meta.pasted?.map((text, i) => (
+          <PastedBlock key={i} text={text} />
+        ))}
+        {message.content && <p className="rounded-sheet bg-surface px-4 py-2.5 text-body whitespace-pre-wrap">{message.content}</p>}
+      </div>
     </div>
+  );
+}
+
+/** A long paste, folded: it was sent as material to work on, apart from the typed message. */
+export function PastedBlock({ text }: { text: string }) {
+  return (
+    <details className="w-full max-w-[68ch] rounded-sheet border border-line bg-raised text-ui">
+      <summary className="flex min-h-11 cursor-pointer items-center gap-2 px-4 py-2 text-muted">
+        <ClipboardPaste aria-hidden className="size-4 shrink-0" strokeWidth={1.75} />
+        <span>Pasted text · {text.length.toLocaleString()} characters</span>
+      </summary>
+      <p className="max-h-72 overflow-y-auto border-t border-line px-4 py-3 text-body whitespace-pre-wrap" tabIndex={0} role="region" aria-label="Pasted text">
+        {text}
+      </p>
+    </details>
   );
 }
 

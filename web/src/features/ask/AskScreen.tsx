@@ -60,7 +60,7 @@ export function AskScreen({ conversationId, thinkingDefault }: AskScreenProps) {
       return;
     }
     setVoiceNotice(null);
-    void sendRef.current({ text: result.text, imageIds: [] }, true);
+    void sendRef.current({ text: result.text, imageIds: [], pasted: [] }, true);
   }, []);
   const voice = useVoice({ onError, onHeard });
   const [hideFrom, setHideFrom] = useState<number | null>(null);
@@ -112,7 +112,7 @@ export function AskScreen({ conversationId, thinkingDefault }: AskScreenProps) {
     spokenDraft.current = false;
     try {
       const cid = await ensureConversation();
-      await run(cid, "messages", { ...turnBody, text: draft.text, image_ids: draft.imageIds }, draft.text);
+      await run(cid, "messages", { ...turnBody, text: draft.text, image_ids: draft.imageIds, pasted: draft.pasted }, draft.text, draft.pasted);
     } catch (err) {
       onError(err instanceof Error ? err.message : "The message could not be sent.");
     }
@@ -141,7 +141,8 @@ export function AskScreen({ conversationId, thinkingDefault }: AskScreenProps) {
   const edit = (message: StoredMessage, text: string) => {
     if (!conversationId) return;
     setHideFrom(message.position);
-    void run(conversationId, `messages/${message.id}/edit`, { ...turnBody, text }, text);
+    const pasted = message.meta.pasted ?? [];
+    void run(conversationId, `messages/${message.id}/edit`, { ...turnBody, text, pasted }, text, pasted);
   };
 
   const regenerate = () => {

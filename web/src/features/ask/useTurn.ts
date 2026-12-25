@@ -12,6 +12,7 @@ export interface ToolRun {
 export interface LiveTurn {
   cid: string;
   userText: string | null;
+  userPasted: string[];
   model: { id: string; label: string; device: "gpu" | "cpu" } | null;
   text: string;
   thinking: string;
@@ -31,12 +32,13 @@ export interface LiveTurn {
   savedIds: string[];
 }
 
-type Action = { type: "begin"; cid: string; userText: string | null } | { type: "event"; event: ChatEvent } | { type: "fail"; message: string } | { type: "clear" };
+type Action = { type: "begin"; cid: string; userText: string | null; userPasted: string[] } | { type: "event"; event: ChatEvent } | { type: "fail"; message: string } | { type: "clear" };
 
-function fresh(cid: string, userText: string | null): LiveTurn {
+function fresh(cid: string, userText: string | null, userPasted: string[] = []): LiveTurn {
   return {
     cid,
     userText,
+    userPasted,
     model: null,
     text: "",
     thinking: "",
@@ -100,7 +102,7 @@ function fold(turn: LiveTurn, event: ChatEvent): LiveTurn {
 function reducer(turn: LiveTurn | null, action: Action): LiveTurn | null {
   switch (action.type) {
     case "begin":
-      return fresh(action.cid, action.userText);
+      return fresh(action.cid, action.userText, action.userPasted);
     case "clear":
       return null;
     case "fail":
@@ -143,12 +145,12 @@ export function useTurn(conversationId: string | null, callbacks: TurnCallbacks)
     };
   }, []);
 
-  const run = useCallback(async (cid: string, path: string, body: unknown, userText: string | null) => {
+  const run = useCallback(async (cid: string, path: string, body: unknown, userText: string | null, userPasted: string[] = []) => {
     abort.current?.abort();
     const controller = new AbortController();
     abort.current = controller;
     running.current = cid;
-    dispatch({ type: "begin", cid, userText });
+    dispatch({ type: "begin", cid, userText, userPasted });
     setAnnouncement("");
     let failed = false;
     try {

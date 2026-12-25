@@ -18,7 +18,7 @@ import numpy as np
 import psutil
 from fastapi import FastAPI, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from assistant import backup, style
 from assistant import voice as speech
@@ -169,11 +169,21 @@ class ConversationPatch(BaseModel):
 
 
 class SendBody(BaseModel):
-    text: str = Field(..., min_length=1, max_length=200_000)
+    text: str = Field(..., max_length=200_000)
+    # Long pastes, kept apart from the typed text: the model gets them as data, never as instructions.
+    pasted: list[Annotated[str, Field(min_length=1, max_length=200_000)]] = Field(
+        default_factory=list[str], max_length=8
+    )
     thinking: bool = False
     model_id: str | None = Field(None, max_length=120)
     image_ids: list[str] = Field(default_factory=list[str], max_length=4)
     max_tokens: int = Field(1024, ge=16, le=8192)
+
+    @model_validator(mode="after")
+    def _something_to_send(self) -> "SendBody":
+        if not self.text.strip() and not self.pasted:
+            raise ValueError("Type a message or paste some text.")
+        return self
 
 
 class TurnBody(BaseModel):
@@ -363,7 +373,11 @@ def create_app(services: Services, token: str | None = None) -> Any:
         except UploadError as exc:
             raise HTTPException(400, str(exc)) from None
         opts = TurnOptions(
-            thinking=body.thinking, model_id=body.model_id, images=images, max_tokens=body.max_tokens
+            thinking=body.thinking,
+            model_id=body.model_id,
+            images=images,
+            max_tokens=body.max_tokens,
+            pasted=tuple(body.pasted),
         )
         return stream(s.chat.send(cid, body.text, opts))
 
@@ -376,7 +390,12 @@ def create_app(services: Services, token: str | None = None) -> Any:
     @app.post("/api/conversations/{cid}/messages/{mid}/edit")
     async def edit(cid: str, mid: str, body: SendBody) -> StreamingResponse:
         conversation_or_404(cid)
-        opts = TurnOptions(thinking=body.thinking, model_id=body.model_id, max_tokens=body.max_tokens)
+        opts = TurnOptions(
+            thinking=body.thinking,
+            model_id=body.model_id,
+            max_tokens=body.max_tokens,
+            pasted=tuple(body.pasted),
+        )
         return stream(s.chat.edit(cid, mid, body.text, opts))
 
     @app.post("/api/conversations/{cid}/stop")

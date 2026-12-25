@@ -81,6 +81,7 @@ def test_f5_takes_the_largest_size_that_fits_the_hours_the_memory_and_the_data()
         "medium": {"params_non_embedding": 40e6, "tokens_per_s": 20_000.0, "vram_gb": 3.0},
         "slow": {"params_non_embedding": 80e6, "tokens_per_s": 10_000.0, "vram_gb": 4.0},  # 44 h
         "huge_vram": {"params_non_embedding": 60e6, "tokens_per_s": 1e6, "vram_gb": 6.0},
+        "out_of_memory": {"params_non_embedding": 70e6, "failed": "exit code 1"},
     }
     name, chosen = choose(measured, train_tokens=2_000_000_000)
     assert name == "medium" and chosen["tokens"] == 800e6 and chosen["hours"] <= BUDGET_HOURS

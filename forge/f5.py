@@ -13,6 +13,9 @@ import dataclasses
 import json
 import math
 import statistics
+import subprocess
+import sys
+from collections.abc import Mapping
 from typing import Any
 
 from forge.model import GPT, ModelConfig
@@ -62,9 +65,8 @@ def config(name: str, cfg: ModelConfig, steps: int, notes: str) -> dict[str, Any
 
 
 def measure() -> dict[str, Any]:
-    from forge.train import TrainConfig, run_config
-
-    results = {}
+    """Each candidate trains in its own process, so one that runs out of GPU memory ends only itself."""
+    results: dict[str, Any] = {}
     for name, layers, width, heads in CANDIDATES:
         cfg = model(layers, width, heads)
         run_id = f"f5-{name}-throughput-test"
@@ -74,8 +76,15 @@ def measure() -> dict[str, Any]:
             "eval_interval": 10**6,
         }
         path = write_config(RUNS / run_id / "candidate.json", settings)
-        run_config(TrainConfig.load(path))
-        log = [json.loads(line) for line in (RUNS / run_id / "train.jsonl").read_text().splitlines()]
+        done = subprocess.run([sys.executable, "-m", "forge.train", "--config", str(path)], check=False)
+        log_path = RUNS / run_id / "train.jsonl"
+        if done.returncode != 0 or not log_path.exists():
+            results[name] = {
+                "params_non_embedding": non_embedding(cfg),
+                "failed": f"exit code {done.returncode}",
+            }
+            continue
+        log = [json.loads(line) for line in log_path.read_text().splitlines()]
         results[name] = {
             "params_non_embedding": non_embedding(cfg),
             "tokens_per_s": statistics.median(r["tokens_per_s"] for r in log[1:]),
@@ -85,10 +94,12 @@ def measure() -> dict[str, Any]:
     return results
 
 
-def choose(measured: dict[str, dict[str, float]], train_tokens: int) -> tuple[str, dict[str, float]]:
+def choose(measured: Mapping[str, Mapping[str, Any]], train_tokens: int) -> tuple[str, dict[str, Any]]:
     """The largest candidate whose 20 tokens per parameter fit the hours, the VRAM and the data."""
-    fits = []
+    fits: list[tuple[float, str, dict[str, Any]]] = []
     for name, m in measured.items():
+        if "failed" in m:
+            continue
         tokens = TOKENS_PER_PARAM * m["params_non_embedding"]
         hours = tokens / m["tokens_per_s"] / 3600
         if hours <= BUDGET_HOURS and m["vram_gb"] <= VRAM_LIMIT_GB and tokens <= train_tokens:

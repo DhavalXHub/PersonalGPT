@@ -117,6 +117,8 @@ def render(plot: Plot) -> str:
             out.append(f'<polyline points="{path}" fill="none" stroke="{s.color}" stroke-width="1.5"{dash}/>')
         if s.points:
             out += [f'<circle cx="{tx(x):.1f}" cy="{ty(y):.1f}" r="3.5" fill="{s.color}"/>' for x, y in pts]
+        if len(plot.series) == 1:
+            continue  # one series is named by the title and axis; a legend would only repeat it
         ly = top + 14 + 16 * i
         marker = (
             f'<circle cx="{left + w - 150}" cy="{ly - 4}" r="3.5" fill="{s.color}"/>'

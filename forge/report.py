@@ -2,6 +2,7 @@
 
     python -m forge.report runs                     # table of every finished run (runs/report.json)
     python -m forge.report ledger                   # GPU hours per job and stage (runs/gpu_hours.json)
+    python -m forge.report curves --run runs/<id>   # docs/figures/<id>-curves.svg: validation bpb vs tokens
     python -m forge.report bpb --run runs/<id> [--best] [--device cpu|cuda]
 
 `bpb` reloads the checkpoint and evaluates it on the whole validation file (every non-overlapping
@@ -19,7 +20,8 @@ import torch
 
 from forge.data import open_tokens
 from forge.export import load_run_model
-from forge.paths import RUNS
+from forge.paths import ROOT, RUNS
+from forge.svgplot import Plot, Series, render
 from forge.tokenizer import load_tokenizer
 from forge.train import TrainConfig, evaluate, resolve, token_byte_lengths
 
@@ -86,6 +88,24 @@ def gpu_hours(ledger: Path = RUNS / "gpu_ledger.jsonl") -> dict[str, Any]:
     }
 
 
+def curves(run_dir: Path) -> Plot:
+    """Validation bits per byte against training tokens, from the evaluations logged during training."""
+    rows = [json.loads(line) for line in (run_dir / "metrics.jsonl").read_text(encoding="utf-8").splitlines()]
+    config = json.loads((run_dir / "config.json").read_text(encoding="utf-8"))
+    data = Path(config["val_tokens"]).parent.name
+    tokens, bpb = [r["tokens"] for r in rows], [r["val_bpb"] for r in rows]
+    return Plot(
+        title=f"{run_dir.name}: validation bits per byte during training",
+        x_label="training tokens",
+        y_label="validation bits per byte",
+        series=[Series("validation", tokens, bpb, line=True, color="#257de0")],
+        notes=[
+            f"{config['eval_batches']} batches per point; data: {data}; "
+            f"source: runs/{run_dir.name}/metrics.jsonl"
+        ],
+    )
+
+
 def full_bpb(run_dir: Path, best: bool, device_name: str) -> dict[str, Any]:
     model, config = load_run_model(run_dir, best=best)
     cfg = TrainConfig(**config)  # type: ignore[arg-type]
@@ -114,6 +134,7 @@ def main() -> None:
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("runs")
     sub.add_parser("ledger")
+    sub.add_parser("curves").add_argument("--run", type=Path, required=True)
     bpb = sub.add_parser("bpb")
     bpb.add_argument("--run", type=Path, required=True)
     bpb.add_argument("--best", action="store_true")
@@ -121,6 +142,12 @@ def main() -> None:
     args = parser.parse_args()
     if args.action == "runs":
         print(markdown(run_table()))  # noqa: T201
+        return
+    if args.action == "curves":
+        figure = ROOT / "docs" / "figures" / f"{args.run.name}-curves.svg"
+        figure.parent.mkdir(parents=True, exist_ok=True)
+        figure.write_text(render(curves(args.run)), encoding="utf-8")
+        print(figure.relative_to(ROOT))  # noqa: T201
         return
     if args.action == "ledger":
         totals = gpu_hours()

@@ -25,6 +25,8 @@ from forge.svgplot import Plot, Series, render
 
 CONFIG_DIR = ROOT / "forge" / "configs" / "f4"
 FIGURE = ROOT / "docs" / "figures" / "f4-scaling.svg"
+RESIDUALS = ROOT / "docs" / "figures" / "f4-residuals.svg"
+MEASURED, FITTED = "#257de0", "#f47230"  # categorical slots 1 and 2 of the docs palette
 TOKENS_PER_PARAM = 20
 BATCH, BLOCK = 32, 512
 SEED = 1337
@@ -139,7 +141,7 @@ def fit() -> dict[str, Any]:
         x_log=True,
         y_log=True,
         series=[
-            Series("measured runs", n.tolist(), bpb.tolist(), color="#111827"),
+            Series("measured runs", n.tolist(), bpb.tolist(), color=MEASURED),
             Series(
                 "fit",
                 curve.tolist(),
@@ -147,7 +149,7 @@ def fit() -> dict[str, Any]:
                 points=False,
                 line=True,
                 dashed=True,
-                color="#b45309",
+                color=FITTED,
             ),
         ],
         notes=[
@@ -158,7 +160,25 @@ def fit() -> dict[str, Any]:
     )
     FIGURE.parent.mkdir(parents=True, exist_ok=True)
     FIGURE.write_text(render(plot), encoding="utf-8")
+    RESIDUALS.write_text(render(residual_plot(n.tolist(), f["residuals"])), encoding="utf-8")
     return result
+
+
+def residual_plot(n: list[float], residuals: list[float]) -> Plot:
+    edge = [min(n) / 1.2, max(n) * 1.2]
+    return Plot(
+        title="F4: residuals of the power-law fit (measured minus fitted)",
+        x_label="non-embedding parameters (log scale)",
+        y_label="residual, bits per byte",
+        x_log=True,
+        series=[
+            Series("residual", n, residuals, color=MEASURED),
+            Series(
+                "zero: a perfect fit", edge, [0.0, 0.0], points=False, line=True, dashed=True, color=FITTED
+            ),
+        ],
+        notes=["source: runs/f4-fit.json (python -m forge.scaling fit)"],
+    )
 
 
 def run_all() -> None:

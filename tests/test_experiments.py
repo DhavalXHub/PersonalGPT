@@ -57,6 +57,14 @@ def test_plot_is_valid_svg_with_every_series() -> None:
     assert "Title & more" in texts and "a note" in texts
 
 
+def test_a_single_series_has_no_legend() -> None:
+    svg = render(Plot("One run", "tokens", "bpb", series=[Series("validation", [1, 2, 3], [0.7, 0.6, 0.5])]))
+    root = ET.fromstring(svg)
+    ns = "{http://www.w3.org/2000/svg}"
+    assert len(root.findall(f"{ns}circle")) == 3
+    assert "validation" not in [t.text for t in root.iter(f"{ns}text")]
+
+
 def test_ablation_rows_change_one_part_and_keep_parameters_matched() -> None:
     rows = variants()
     assert [name for name, _, _ in rows] == [name for name, _, _ in LADDER]

@@ -79,3 +79,20 @@ def test_guard_allows_loopback() -> None:
 def test_install_is_idempotent() -> None:
     result = _run_guarded("netguard.install(); print(netguard.installed())")
     assert result.stdout.strip() == "True"
+
+
+@pytest.mark.parametrize(
+    "start",
+    [
+        "from assistant.files import worker; worker.main()",
+        "from forge import train; train.train = lambda *a, **k: {}; "
+        "train.run_config(type('Cfg', (), {'device': 'cpu'})())",
+    ],
+)
+def test_the_file_reader_and_training_on_the_cpu_are_offline_too(start: str) -> None:
+    """Only the app and GPU training installed the guard (round 3 review L5)."""
+    code = f"{start}\nfrom assistant import netguard; print(netguard.installed())"
+    done = subprocess.run(
+        [sys.executable, "-c", code], input=b"", capture_output=True, timeout=120, check=True
+    )
+    assert done.stdout.decode().strip().splitlines()[-1] == "True"

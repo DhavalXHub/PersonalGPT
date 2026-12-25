@@ -3,6 +3,7 @@
 Recordings are kept in memory only: never written to disk, logged or stored with the conversation.
 """
 
+import asyncio
 from typing import Any
 
 import numpy as np
@@ -43,11 +44,11 @@ def routes(s: Services) -> APIRouter:
             data += chunk
             if len(data) > speech.MAX_AUDIO_BYTES:
                 raise HTTPException(413, "The recording is larger than 25 MB.")
-        try:
-            samples, rate = speech.decode_wav(bytes(data))
+        try:  # decoding and resampling 25 MB take a while: off the event loop
+            samples, rate = await asyncio.to_thread(speech.decode_wav, bytes(data))
         except speech.AudioError as exc:
             raise HTTPException(400, str(exc)) from None
-        audio = speech.resample(samples, rate)
+        audio = await asyncio.to_thread(speech.resample, samples, rate)
         if len(audio) < speech.STT_RATE // 4 or float(np.sqrt(np.mean(audio**2))) < SILENCE_RMS:
             return {"text": "", "notice": "No speech was heard. Check the microphone and try again."}
         try:

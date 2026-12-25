@@ -1,12 +1,13 @@
 """The objects the backend is made of, built once and shared by every route."""
 
 import asyncio
+import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from assistant import style
+from assistant import logs, style
 from assistant.catalog import CATALOG
 from assistant.chat import ChatService, Extension
 from assistant.config import Settings
@@ -39,7 +40,14 @@ class Services:
         """Run work after the response, keeping a reference so it is not collected mid-way."""
         task = asyncio.get_running_loop().create_task(coro)
         self.tasks.add(task)
-        task.add_done_callback(self.tasks.discard)
+        task.add_done_callback(self._finished)
+
+    def _finished(self, task: asyncio.Task[Any]) -> None:
+        self.tasks.discard(task)
+        if not task.cancelled() and (exc := task.exception()) is not None:  # never failing unseen
+            logs.event(
+                "background_failed", logging.ERROR, error=type(exc).__name__, where=logs.frames(exc)[-3:]
+            )
 
 
 def build_services(
@@ -58,6 +66,7 @@ def build_services(
         manager.reranker,
         query_embedder=manager.query_embedder,
         indexing=manager.indexing,
+        embed_model=manager.embed_model_name,
     )
     memory = MemoryStore(db, manager.query_embedder)  # memories are short: the CPU embedder
     extensions_ = [FilesExtension(files), MemoryExtension(memory, tools), tools]

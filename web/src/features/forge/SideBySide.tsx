@@ -30,7 +30,9 @@ export function SideBySide({ runs, initial }: { runs: string[]; initial: string 
         setChatModels(usable);
         setAssistant((current) => current || usable[0]?.id || "");
       },
-      () => undefined,
+      (e: unknown) => {
+        setError(e instanceof Error ? e.message : "The list of models could not be loaded.");
+      },
     );
     return () => abort.current?.abort();
   }, []);

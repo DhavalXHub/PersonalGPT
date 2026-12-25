@@ -84,7 +84,9 @@ export function ForgeScreen() {
         (d) => {
           setCompared((all) => ({ ...all, [id]: d }));
         },
-        () => undefined,
+        (e: unknown) => {
+          setError(e instanceof Error ? e.message : "That run could not be loaded for comparison.");
+        },
       );
     }
   }, [compare, compared]);
@@ -345,7 +347,9 @@ function StartDialog({ open, onClose, onStarted }: { open: boolean; onClose: () 
         setConfigs(c);
         setChoice(c.find((x) => x.state !== "done")?.path ?? "");
       },
-      () => undefined,
+      (e: unknown) => {
+        setError(e instanceof Error ? e.message : "The training settings could not be loaded.");
+      },
     );
   }, [open]);
   const start = () => {

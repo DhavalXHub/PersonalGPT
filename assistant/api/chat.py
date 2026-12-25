@@ -65,6 +65,10 @@ class Decision(BaseModel):
 def routes(s: Services) -> APIRouter:
     router = APIRouter()
 
+    def persona_or_400(persona_id: str | None) -> None:
+        if persona_id and s.personas.get(persona_id) is None:
+            raise HTTPException(400, "That persona no longer exists. Choose another one.")
+
     # -- conversations -----------------------------------------------------------------------------
     @router.get("/api/conversations")
     async def list_conversations(q: Annotated[str, Query(max_length=200)] = "") -> list[dict[str, Any]]:
@@ -72,6 +76,7 @@ def routes(s: Services) -> APIRouter:
 
     @router.post("/api/conversations", status_code=201)
     async def create_conversation(body: NewConversation) -> dict[str, Any]:
+        persona_or_400(body.persona_id)
         return s.conversations.create(**body.model_dump())
 
     @router.get("/api/conversations/{cid}")
@@ -83,6 +88,7 @@ def routes(s: Services) -> APIRouter:
     @router.patch("/api/conversations/{cid}")
     async def patch_conversation(cid: str, body: ConversationPatch) -> dict[str, Any]:
         conversation_or_404(s, cid)
+        persona_or_400(body.persona_id)
         updated = s.conversations.update(cid, **body.model_dump(exclude_unset=True))
         assert updated is not None
         return updated

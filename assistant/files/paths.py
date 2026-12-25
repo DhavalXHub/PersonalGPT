@@ -6,7 +6,9 @@ skipped, and linked directories are never entered.
 """
 
 import os
-from collections.abc import Iterator
+import re
+import sys
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from assistant.files.extract import SUPPORTED
@@ -29,6 +31,23 @@ def _system_dirs() -> list[Path]:
     return found
 
 
+LOCAL_ONLY = "Only folders on this computer's own drives can be added, not network folders."
+_DRIVE_LETTER = re.compile(r"[A-Za-z]:")
+_DRIVE_REMOTE = 4  # GetDriveTypeW: a mapped network drive
+
+
+def on_local_drive(path: Path) -> bool:
+    """A path on one of this computer's drives. Network shares are read over the network, where the
+    socket guard cannot see, and a device-path prefix ("//?/") would get past the folder checks below."""
+    if not _DRIVE_LETTER.fullmatch(path.drive):
+        return False
+    if sys.platform == "win32":
+        import ctypes
+
+        return int(ctypes.windll.kernel32.GetDriveTypeW(f"{path.drive}\\")) != _DRIVE_REMOTE
+    return True
+
+
 def check_folder(raw: str, app_root: Path) -> Path:
     """The resolved folder, or FolderError with the reason it cannot be added."""
     text = raw.strip().strip('"')
@@ -37,12 +56,16 @@ def check_folder(raw: str, app_root: Path) -> Path:
     path = Path(text).expanduser()
     if not path.is_absolute():
         raise FolderError("Use the full path, starting with the drive letter.")
+    if not on_local_drive(path):  # checked before resolving, which would already contact a share
+        raise FolderError(LOCAL_ONLY)
     try:
         folder = path.resolve(strict=True)
     except OSError:
         raise FolderError(
             "That folder does not exist. Check the spelling, or copy the path from File Explorer."
         ) from None
+    if not on_local_drive(folder):  # a link can lead to a network folder
+        raise FolderError(LOCAL_ONLY)
     if not folder.is_dir():
         raise FolderError("That is a file, not a folder. Add the folder that holds it.")
     if folder.parent == folder:
@@ -54,6 +77,17 @@ def check_folder(raw: str, app_root: Path) -> Path:
     if folder == root or folder.is_relative_to(root) or root.is_relative_to(folder):
         raise FolderError("The app's own folder cannot be added.")
     return folder
+
+
+def overlap(folder: Path, added: Iterable[Path]) -> str | None:
+    """Why `folder` cannot join folders already added: one inside another shares their files, and each
+    file is indexed once."""
+    for other in added:
+        if folder != other and folder.is_relative_to(other):
+            return f"That folder is inside {other}, which is already added, so its files are read already."
+        if folder != other and other.is_relative_to(folder):
+            return f"That folder holds {other}, which is already added. Remove that one, then add this one."
+    return None
 
 
 def inside(folder: Path, candidate: Path) -> Path | None:

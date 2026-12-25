@@ -17,9 +17,9 @@ from typing import Any, cast
 import httpx
 import pytest
 
-from assistant.chat import BUSY, TurnOptions
+from assistant.chat import BUSY, MAX_TOOL_STEPS, TurnOptions
 from assistant.config import Settings
-from assistant.engines.base import Engine, Event, GenerationParams, Message, TextDelta, ToolSpec
+from assistant.engines.base import Engine, Event, GenerationParams, Message, TextDelta, ToolCall, ToolSpec
 from assistant.engines.mock import MockEngine, MockReply
 from assistant.models import ModelManager
 from assistant.services import Services, build_services
@@ -407,3 +407,110 @@ def test_a_forge_model_that_fails_on_the_gpu_runs_on_the_cpu_and_says_so(setting
         await manager.close()
 
     asyncio.run(scenario())
+
+
+@dataclass
+class FailingSummariser(MockEngine):
+    """The small model breaks when asked to summarise, as when its server dies."""
+
+    async def chat(
+        self, messages: Sequence[Message], params: GenerationParams, tools: Sequence[ToolSpec] = ()
+    ) -> AsyncIterator[Event]:
+        raise httpx.RemoteProtocolError("server disconnected without sending a response")
+        yield TextDelta("")  # pragma: no cover  (makes this an async generator)
+
+
+def test_a_failed_summary_keeps_the_healthy_chat_model(settings: Settings) -> None:
+    """A summariser failure was reported as the chat model dying, which was then closed (round 3
+    review M1)."""
+    chat_engines: list[MockEngine] = []
+
+    async def factory(model_id: str, device: str) -> Engine:
+        if model_id == "qwen3.5-0.8b":
+            return FailingSummariser()
+        engine = MockEngine(lambda messages, tools: MockReply("Beans climb."), context_tokens=1200)
+        chat_engines.append(engine)
+        return engine
+
+    s = services_with(settings, factory)
+    cid = s.conversations.create()["id"]
+    events: list[dict[str, Any]] = []
+    for i in range(8):
+        text = f"note {i}: " + "beans " * 120
+        events += asyncio.run(collect(s.chat.send(cid, text, TurnOptions(max_tokens=64))))
+    errors = [e["message"] for e in events if e["type"] == "error"]
+    assert errors and "shortening it failed" in errors[0]
+    assert len(chat_engines) == 1 and not chat_engines[0].closed
+
+
+@dataclass
+class SilentEngine(MockEngine):
+    """Writes one word, then goes quiet without closing the connection, as a stuck server does."""
+
+    async def chat(
+        self, messages: Sequence[Message], params: GenerationParams, tools: Sequence[ToolSpec] = ()
+    ) -> AsyncIterator[Event]:
+        yield TextDelta("Runner")
+        await asyncio.Event().wait()
+
+
+def test_stop_and_the_time_cap_work_while_the_model_is_silent(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stop and the five-minute cap were checked only when the model sent something (round 3 review
+    M2)."""
+
+    async def factory(model_id: str, device: str) -> Engine:
+        return (
+            MockEngine(lambda m, t: MockReply("Bean notes")) if model_id == "qwen3.5-0.8b" else SilentEngine()
+        )
+
+    s = services_with(settings, factory)
+    cid = s.conversations.create()["id"]
+
+    async def press_stop() -> list[dict[str, Any]]:
+        events: list[dict[str, Any]] = []
+        async for event in s.chat.send(cid, "Why do beans climb?", TurnOptions()):
+            events.append(event)
+            if event["type"] == "text":
+                s.chat.stop(cid)
+        return events
+
+    events = asyncio.run(asyncio.wait_for(press_stop(), 5))
+    assert next(e for e in events if e["type"] == "done")["stopped"]
+    assert s.conversations.messages(cid)[-1].content == "Runner"
+
+    monkeypatch.setattr("assistant.chat.MAX_TURN_SECONDS", 0.3)
+    events = asyncio.run(asyncio.wait_for(collect(s.chat.send(cid, "And peas?", TurnOptions())), 5))
+    assert next(e for e in events if e["type"] == "done")["stopped"]
+
+    s2 = services_with(settings, lambda model_id, device: asyncio.sleep(0, SilentEngine()))
+    monkeypatch.setattr("assistant.chat.TITLE_SECONDS", 0.3)  # a stuck small model ends the title step
+    events = asyncio.run(
+        asyncio.wait_for(collect(s2.chat.send(s2.conversations.create()["id"], "Hi", TurnOptions())), 5)
+    )
+    assert any(e["type"] == "done" for e in events)
+
+
+def test_a_model_that_keeps_calling_tools_still_gives_an_answer_and_keeps_its_words(
+    settings: Settings,
+) -> None:
+    """After five tool steps the turn ended with no answer and nothing saved, and words written before
+    a tool call were dropped from the saved answer (round 3 review M7)."""
+    calls = 0
+
+    def script(messages: Sequence[Message], tools: Sequence[ToolSpec]) -> MockReply:
+        nonlocal calls
+        if not tools:
+            return MockReply("Two plus two is 4.")
+        calls += 1
+        call = ToolCall(f"c{calls}", "calculator", json.dumps({"expression": "2+2"}))
+        return MockReply("Let me work it out.", tool_calls=(call,))
+
+    s = services_with(settings, lambda model_id, device: asyncio.sleep(0, MockEngine(script)))
+    cid = s.conversations.create()["id"]
+    events = asyncio.run(collect(s.chat.send(cid, "What is 2+2?", TurnOptions())))
+    shown = text_of(events)
+    assert shown.endswith("Two plus two is 4.") and shown.startswith("Let me work it out.")
+    assert s.conversations.messages(cid)[-1].content == shown
+    assert calls == MAX_TOOL_STEPS

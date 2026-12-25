@@ -17,11 +17,12 @@ import tempfile
 import time
 import zipfile
 import zlib
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from assistant.db import MIGRATIONS, Database
-from assistant.files.paths import FolderError, check_folder
+from assistant.files.paths import FolderError, check_folder, on_local_drive, overlap
 
 FORMAT = 1
 DIRS = ("uploads", "attachments", "style")
@@ -122,13 +123,20 @@ def _check_database(path: Path, app_root: Path, own: tuple[Path, Path]) -> None:
         raise BackupError("This export comes from a newer version of PersonalGPT.")
     if not tables >= REQUIRED_TABLES:
         raise BackupError("The database in this archive is missing PersonalGPT's tables.")
+    added: list[Path] = []
     for folder, kind in folders:
         _check_folder(folder, kind, app_root, own)
+        if kind != "attachment":
+            if overlap(Path(folder), added):
+                raise BackupError(f"This export lists folders inside one another: {folder}.")
+            added.append(Path(folder))
 
 
 def _check_folder(folder: str, kind: str, app_root: Path, own: tuple[Path, Path]) -> None:
     """The rules for adding a folder by hand, except for the two folders the app adds inside its own:
     the invented demo files, and the folders of files dropped into a conversation."""
+    if not on_local_drive(Path(folder)):  # before resolving it, which would already contact a share
+        raise BackupError(f"This export lists a folder that cannot be added: {folder}.")
     demo, attachments = (p.resolve() for p in own)
     path = Path(folder).resolve()
     if path == demo if kind != "attachment" else path.is_relative_to(attachments):
@@ -165,15 +173,42 @@ def restore_zip(
             except (zipfile.BadZipFile, zlib.error, EOFError) as exc:  # a CRC mismatch is BadZipFile
                 raise BackupError("This archive is damaged, so nothing was restored.") from exc
         _check_database(staged / "personalgpt.db", app_root, (demo_files, personal / "attachments"))
-        db.restore_from(staged / "personalgpt.db")
-        old = Path(tmp) / "old"
-        old.mkdir()
+        _swap_in(staged, personal, lambda: db.restore_from(staged / "personalgpt.db"))
+    return {"restored": counts(db), "exported": manifest.get("created")}
+
+
+def _swap_in(staged: Path, personal: Path, restore_database: Callable[[], None]) -> None:
+    """Move the archive's folders into place, then restore the database. If anything fails, the
+    person's own folders go back where they were. They wait in a folder of their own, never inside a
+    temporary one that is deleted on the way out, and are removed only once everything succeeded."""
+    old = personal / f".restore-old-{time.strftime('%Y%m%d-%H%M%S')}"
+    old.mkdir()
+    moved_out: list[str] = []
+    moved_in: list[str] = []
+    try:
         for name in DIRS:
             if (personal / name).exists():
                 (personal / name).replace(old / name)
+                moved_out.append(name)
             if (staged / name).exists():
                 (staged / name).replace(personal / name)
-    return {"restored": counts(db), "exported": manifest.get("created")}
+                moved_in.append(name)
+        restore_database()
+    except Exception as exc:
+        try:
+            for name in moved_in:
+                (personal / name).replace(staged / name)
+            for name in moved_out:
+                (old / name).replace(personal / name)
+        except OSError:
+            raise BackupError(
+                f"The restore failed partway and your files could not all be put back. They are in {old}."
+            ) from exc
+        old.rmdir()
+        raise BackupError(
+            f"Nothing was restored ({type(exc).__name__}). Close what is using the app's files and try again."
+        ) from exc
+    shutil.rmtree(old)
 
 
 def delete_everything(db: Database, personal: Path) -> dict[str, int]:
@@ -190,6 +225,19 @@ def delete_everything(db: Database, personal: Path) -> dict[str, int]:
         for index in search:
             conn.execute(f"INSERT INTO {index}({index}) VALUES ('delete-all')")  # noqa: S608
     db.compact()  # VACUUM, so deleted text does not stay in the file's free pages
-    for name in DIRS:
-        shutil.rmtree(personal / name, ignore_errors=True)
+    # Exports and restores left behind by a closed app hold full copies of the data.
+    folders = [personal / name for name in DIRS] + [*personal.glob(".export-*"), *personal.glob(".restore-*")]
+    left: list[str] = []
+    for folder in folders:
+        try:
+            shutil.rmtree(folder)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            left.append(folder.name)
+    if left:
+        raise BackupError(
+            "Everything in the database was deleted, but these folders could not be removed because a file "
+            f"in them is in use: {', '.join(left)}. Close what is using them and delete again."
+        )
     return before

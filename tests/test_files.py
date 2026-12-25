@@ -9,7 +9,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from assistant.files import extract as extract_module
-from assistant.files.chunk import MAX_WORDS, chunk_sections
+from assistant.files.chunk import MAX_CHUNK_CHARS, MAX_WORDS, chunk_sections
 from assistant.files.extract import ExtractError, Section, decode, extract
 from assistant.files.paths import FolderError, check_folder, inside, walk
 from assistant.files.worker import IsolatedReader, extract_isolated
@@ -156,6 +156,15 @@ def test_passages_are_exact_slices_within_size(tmp_path: Path) -> None:
     assert chunks[0].start == 0 and chunks[-1].end == len(text)
 
 
+def test_a_long_unbroken_string_is_cut_into_passages_of_bounded_size() -> None:
+    """One 'word' of 100,000 characters (a pasted key, a base64 blob) became one passage, far past what
+    the embedding model takes (round 3 review L7)."""
+    text = "Intro sentence. " + "Q" * 100_000 + " Outro sentence."
+    chunks = chunk_sections([Section(text)])
+    assert max(len(c.text) for c in chunks) <= MAX_CHUNK_CHARS
+    assert "".join(c.text for c in chunks).replace(" ", "") == text.replace(" ", "")
+
+
 @settings(max_examples=60, deadline=None)
 @given(
     st.lists(
@@ -197,6 +206,20 @@ def test_folder_rules(tmp_path: Path) -> None:
             check_folder(raw, app_root)
     with pytest.raises(FolderError, match="file"):
         check_folder(str(write(tmp_path / "f.txt", "x")), app_root)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [r"\\?\{root}", r"\\.\{root}", r"\\host\share\notes", "//host/share/notes", r"\\?\UNC\host\share\notes"],
+)
+def test_only_folders_on_this_computers_own_drives_can_be_added(tmp_path: Path, raw: str) -> None:
+    """A device-path prefix ("//?/") kept the path from matching the app's own and system folders,
+    and a network share would be read over the network, where the socket guard cannot see (round 3
+    review M4)."""
+    app_root = tmp_path / "app"
+    (app_root / "personal").mkdir(parents=True)
+    with pytest.raises(FolderError, match="this computer's own drives"):
+        check_folder(raw.format(root=app_root / "personal"), app_root)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")

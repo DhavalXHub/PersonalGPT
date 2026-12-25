@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any
 
+from assistant import netguard
 from assistant.files.extract import MAX_CHARS, ExtractError, Section, extract
 from assistant.winjob import KillOnCloseJob
 
@@ -147,6 +148,7 @@ def _read(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def main() -> None:
+    netguard.install()  # a parser reading an untrusted file must not reach the network either
     for raw in sys.stdin.buffer:
         if raw.strip():
             sys.stdout.write(json.dumps(_read(json.loads(raw))) + "\n")

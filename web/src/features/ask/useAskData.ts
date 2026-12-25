@@ -78,21 +78,25 @@ export function useConversation(id: string | null, onError: (message: string) =>
   return { detail: id !== null && detail?.id === id ? detail : null, reload };
 }
 
-export function useModels() {
+export function useModels(onError: (message: string) => void) {
   const [models, setModels] = useState<ModelsResponse>({ models: [], loaded: [], gpu_busy_with: null });
   useEffect(() => {
-    void getJson<ModelsResponse>("/api/models").then(setModels, () => undefined);
-  }, []);
+    getJson<ModelsResponse>("/api/models").then(setModels, (error: unknown) => {
+      onError(error instanceof Error ? error.message : "The list of models could not be loaded.");
+    });
+  }, [onError]);
   return models;
 }
 
-export function usePersonas() {
+export function usePersonas(onError: (message: string) => void) {
   const [personas, setPersonas] = useState<Persona[]>([]);
   const reload = useCallback(async () => {
     setPersonas(await getJson<Persona[]>("/api/personas"));
   }, []);
   useEffect(() => {
-    getJson<Persona[]>("/api/personas").then(setPersonas, () => undefined);
-  }, []);
+    getJson<Persona[]>("/api/personas").then(setPersonas, (error: unknown) => {
+      onError(error instanceof Error ? error.message : "Personas could not be loaded.");
+    });
+  }, [onError]);
   return { personas, reload };
 }

@@ -415,6 +415,19 @@ def test_a_pause_during_a_model_load_waits_for_it_then_frees_the_gpu(
     asyncio.run(scenario())
 
 
+def test_an_unknown_model_or_persona_is_refused_with_a_reason(client: TestClient) -> None:
+    """A made-up model id ended the answer with a bare KeyError, and a made-up persona was a 500
+    (round 3 review L8)."""
+    cid = new_conversation(client)
+    evs = events(client.post(f"/api/conversations/{cid}/messages", json={"text": "hi", "model_id": "nope"}))
+    assert evs[-1]["type"] == "error" and "no model called nope" in evs[-1]["message"]
+    for response in (
+        client.post("/api/conversations", json={"persona_id": "nope"}),
+        client.patch(f"/api/conversations/{cid}", json={"persona_id": "nope"}),
+    ):
+        assert response.status_code == 400 and "persona" in response.json()["detail"]
+
+
 def test_an_unknown_forge_model_is_refused_with_a_reason(client: TestClient, world: World) -> None:
     """A made-up `forge:` id once cut the stream with no error, and `forge:../..` reached torch.load
     outside runs/ (Phase 10 review, M7)."""
@@ -828,8 +841,10 @@ def test_questions_are_embedded_on_the_cpu_and_the_gpu_embedder_lives_only_while
         async with manager.indexing(), manager.indexing():  # a scan and a dropped file at once
             bulk = await manager.embedder()
             assert getattr(bulk, "device", "") == "gpu"
-            assert await manager.query_embedder() is bulk  # while it is loaded, questions use it too
+            # Questions keep their own: the scan's embedder may be stopped while one embeds (M9).
+            assert await manager.query_embedder() is query
         assert getattr(bulk, "stopped", False)  # the last job to finish stopped it
+        assert not getattr(query, "stopped", False)
         assert await manager.query_embedder() is query
         assert {"id": EMBED_MODEL, "device": "gpu"} not in manager.loaded()
         await manager.close()

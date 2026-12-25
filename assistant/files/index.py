@@ -9,6 +9,7 @@ fusion), then a small local reranker orders the best candidates.
 import asyncio
 import contextlib
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -19,11 +20,12 @@ from typing import Any, Literal
 
 import numpy as np
 
+from assistant import logs
 from assistant.db import Database, new_id, now
 from assistant.engines.base import Embedder, Reranker, embedder_id
 from assistant.files.chunk import chunk_sections
 from assistant.files.extract import SUPPORTED
-from assistant.files.paths import check_folder, inside, walk
+from assistant.files.paths import FolderError, check_folder, inside, overlap, walk
 from assistant.files.worker import Extracted, IsolatedReader, extract_isolated
 
 EMBED_BATCH = 16
@@ -100,6 +102,7 @@ class FileIndex:
         extractor: Extractor | None = None,
         query_embedder: EmbedderSource | None = None,
         indexing: Indexing | None = None,
+        embed_model: Callable[[], str] | None = None,
     ) -> None:
         self.db, self.app_root = db, app_root
         self._reader = IsolatedReader()
@@ -108,6 +111,7 @@ class FileIndex:
         # holds the bulk embedder while it runs.
         self._query_embedder = query_embedder or embedder
         self._indexing: Indexing = indexing or contextlib.nullcontext
+        self._embed_model = embed_model  # the name vectors should carry, known without starting the model
         self._extract: Extractor = extractor or self._reader.read
         self._scan_lock = asyncio.Lock()
         self.candidates = CANDIDATES
@@ -130,6 +134,10 @@ class FileIndex:
         existing = self.db.one("SELECT * FROM folders WHERE path = ?", (str(folder),))
         if existing:
             return existing
+        added = [Path(r["path"]) for r in self.db.all("SELECT path FROM folders WHERE kind != 'attachment'")]
+        reason = overlap(folder, added)
+        if reason:
+            raise FolderError(reason)
         fid = new_id()
         self.db.execute("INSERT INTO folders(id, path, added) VALUES (?, ?, ?)", (fid, str(folder), now()))
         row = self.db.one("SELECT * FROM folders WHERE id = ?", (fid,))
@@ -226,6 +234,15 @@ class FileIndex:
         async with self._scan_lock, self._indexing():
             try:
                 return await self._scan(folder_id)
+            except Exception as exc:  # noqa: BLE001  (the folder shows the failure; the log says where)
+                logs.event(
+                    "scan_failed", logging.ERROR, error=type(exc).__name__, where=logs.frames(exc)[-3:]
+                )
+                if self._exists(folder_id):
+                    self._set_state(
+                        folder_id, "error", "Reading this folder failed. Choose Read again to try once more."
+                    )
+                return {}
             finally:
                 await asyncio.to_thread(self._reader.close)  # no reader process waits between scans
 
@@ -250,15 +267,12 @@ class FileIndex:
             except OSError:
                 continue
             row = known.get(key)
+            same = row is not None and row["size"] == stat.st_size and row["mtime"] == stat.st_mtime
             if reason is not None:
-                self._record(folder_id, row, path, stat, "skipped", reason)
+                if not (same and row is not None and row["state"] == "skipped" and row["reason"] == reason):
+                    self._record(folder_id, row, path, stat, "skipped", reason)  # only when something changed
                 counts["skipped"] += 1
-            elif (
-                row
-                and row["size"] == stat.st_size
-                and row["mtime"] == stat.st_mtime
-                and row["state"] != "error"
-            ):
+            elif same and row is not None and row["state"] != "error":
                 counts["unchanged"] += 1
             else:
                 todo.append((path, stat))
@@ -269,7 +283,9 @@ class FileIndex:
             try:
                 ok = await self._index_file(folder_id, root, known.get(str(path)), path, stat)
             except sqlite3.IntegrityError:
-                return counts  # the folder was removed while this file was read
+                if self._exists(folder_id):
+                    raise  # a real conflict, not a folder removed while this file was read
+                return counts
             counts["indexed" if ok else "errors"] += 1
         for key, row in known.items():
             if key not in seen:
@@ -284,6 +300,8 @@ class FileIndex:
     async def _refresh_vectors(self, folder_id: str) -> int:
         """Re-embed passages whose vector came from another embedding model (the default changed), so
         vector search compares like with like. Until then search uses keywords for those passages."""
+        if self._embed_model is not None and not self._has_old_vectors(folder_id, self._embed_model()):
+            return 0  # nothing to do: the embedding model is not started (on the GPU) for nothing
         try:
             embedder = await self._embedder()
         except Exception:  # noqa: BLE001  (no embedding model now: try again at the next scan)
@@ -314,6 +332,16 @@ class FileIndex:
                     )
             done += len(batch)
         return done
+
+    def _has_old_vectors(self, folder_id: str, model: str) -> bool:
+        return (
+            self.db.one(
+                "SELECT 1 AS x FROM chunks c JOIN files f ON f.id = c.file_id "
+                "WHERE f.folder_id = ? AND (c.embed_model IS NOT ? OR c.embedding IS NULL) LIMIT 1",
+                (folder_id, model),
+            )
+            is not None
+        )
 
     def _exists(self, folder_id: str) -> bool:
         return self.db.one("SELECT 1 AS x FROM folders WHERE id = ?", (folder_id,)) is not None

@@ -28,7 +28,7 @@ import httpx
 from assistant import logs
 from assistant.catalog import CATALOG, ModelEntry, entry
 from assistant.config import Settings
-from assistant.engines.base import Embedder, Engine, Reranker, Speaker, Transcriber
+from assistant.engines.base import Embedder, Engine, Reranker, Speaker, Transcriber, embedder_id
 from forge.gpulock import ASSISTANT_JOB, GpuLock
 
 Device = Literal["gpu", "cpu"]
@@ -239,7 +239,10 @@ class ModelManager:
                     model_id, f"Forge {model_id.removeprefix('forge:')}", exc
                 )
             return Choice(engine or await self._get(model_id, "cpu"))
-        e = entry(model_id)
+        try:
+            e = entry(model_id)
+        except KeyError:
+            raise ModelUnavailableError(f"There is no model called {model_id}.") from None
         if not e.available(self.settings.models):
             raise ModelUnavailableError(f"{e.label} is not downloaded. Run scripts\\setup.ps1 to fetch it.")
         if e.role == "small":
@@ -350,16 +353,16 @@ class ModelManager:
             return self._fixed_embedder
         return await self._retrieval_server(self.embed_model, "embedding")
 
+    def embed_model_name(self) -> str:
+        """The name stored beside each vector, known without starting the model."""
+        return embedder_id(self._fixed_embedder) if self._fixed_embedder is not None else self.embed_model
+
     async def query_embedder(self) -> Embedder:
         """The embedder for a question or a memory: a few dozen tokens, which the CPU embeds in a fraction
-        of a second, so in retrieval mode the GPU holds only the chat model and the reranker. While an
-        indexing job has the GPU embedder loaded, that one is used (same model, same vectors)."""
+        of a second, so in retrieval mode the GPU holds only the chat model and the reranker. It is never
+        the indexing embedder, which a scan ending may stop while a question is being embedded."""
         if self._fixed_embedder is not None:
             return self._fixed_embedder
-        for device in ("gpu", "cpu"):
-            loaded = self._retrieval.get((self.embed_model, device))
-            if loaded is not None and _alive(loaded):
-                return loaded
         async with self._retrieval_lock:
             current = self._query_embedder
             if current is not None and (

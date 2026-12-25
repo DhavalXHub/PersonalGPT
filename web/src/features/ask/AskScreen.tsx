@@ -76,9 +76,9 @@ export function AskScreen({ conversationId }: AskScreenProps) {
   useLayoutEffect(() => {
     reloadRef.current = reload;
   }, [reload]);
-  const models = useModels();
+  const models = useModels(onError);
   const attachments = useAttachments(conversationId, onError);
-  const { personas } = usePersonas();
+  const { personas } = usePersonas(onError);
   const chosenModel = modelId ?? detail?.model_id ?? null;
   const mode = conversationId ? (detail?.mode ?? "chat") : newMode;
 

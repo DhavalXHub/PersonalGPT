@@ -7,8 +7,8 @@ import { Notice } from "../../components/Notice";
 import { usePersonas } from "../ask/useAskData";
 
 export function Personas() {
-  const { personas, reload } = usePersonas();
   const [error, setError] = useState<string | null>(null);
+  const { personas, reload } = usePersonas(setError);
   const [adding, setAdding] = useState(false);
   const run = (work: Promise<unknown>) => {
     setError(null);

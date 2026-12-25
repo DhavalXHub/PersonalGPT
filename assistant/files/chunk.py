@@ -14,7 +14,11 @@ TARGET_WORDS = 160
 MAX_WORDS = 240
 # A unit ends after sentence punctuation or at a paragraph break.
 UNIT_END = re.compile(r"[.!?]['\")\]]*\s+|\n\s*\n")
-WORD = re.compile(r"\S+")
+# A "word" longer than this (a pasted key, a base64 blob) counts as one word per slice of this size,
+# so no passage grows past MAX_CHUNK_CHARS of unbroken text.
+LONG_WORD = 24
+WORD = re.compile(rf"\S{{1,{LONG_WORD}}}")
+MAX_CHUNK_CHARS = MAX_WORDS * (LONG_WORD + 1)
 
 
 @dataclass(frozen=True)

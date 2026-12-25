@@ -2,13 +2,16 @@
 
 import asyncio
 import os
+import sqlite3
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
+from unittest import mock
 
 import pytest
 
 from assistant.db import Database
-from assistant.engines.base import Embedder, Reranker
+from assistant.engines.base import Embedder, Reranker, embedder_id
 from assistant.engines.mock import HashEmbedder, OverlapReranker
 from assistant.files.extract import extract
 from assistant.files.index import FileIndex, fts_query, fuse
@@ -170,6 +173,35 @@ def test_added_folder_must_pass_the_rules(tmp_path: Path) -> None:
         index.add_folder(str(index.app_root))
 
 
+def test_a_folder_inside_or_around_one_already_added_is_refused(tmp_path: Path) -> None:
+    """Overlapping folders share files, a file's path is stored once, and the second scan stuck at
+    "Reading 1 of N" for ever (round 3 review M3)."""
+    index = make_index(tmp_path)
+    folder = garden(tmp_path / "plots")
+    index.add_folder(str(folder))
+    with pytest.raises(ValueError, match=r"inside .*already added"):
+        index.add_folder(str(folder / "shed"))
+    with pytest.raises(ValueError, match=r"holds .*already added"):
+        index.add_folder(str(tmp_path / "plots"))
+    assert len(index.folders()) == 1
+
+
+def test_a_scan_that_fails_says_so_and_is_logged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A database error during a scan left the folder "Reading 1 of N" and the task died unseen (M3)."""
+    index = make_index(tmp_path)
+    folder = index.add_folder(str(garden(tmp_path)))
+
+    async def broken(*_args: object) -> bool:
+        raise sqlite3.IntegrityError("UNIQUE constraint failed: files.path")
+
+    monkeypatch.setattr(index, "_index_file", broken)
+    with mock.patch("assistant.files.index.logs.event") as logged:
+        asyncio.run(index.scan(folder["id"]))
+    [row] = index.folders()
+    assert row["state"] == "error" and "Read again" in row["message"]
+    assert logged.call_args.args[0] == "scan_failed"
+
+
 class NamedEmbedder(HashEmbedder):
     """A stand-in for a real embedding model: its own name and its own vector size."""
 
@@ -236,3 +268,50 @@ def test_the_not_found_threshold_belongs_to_the_reranker(
     assert asyncio.run(index.search("How wide is the shed shelf?")).found is found
     index.found_score = 0.99  # an evaluation's own threshold wins
     assert asyncio.run(index.search("How wide is the shed shelf?")).found is False
+
+
+def test_a_scan_with_nothing_new_never_starts_the_embedding_model(tmp_path: Path) -> None:
+    """Every scan started the embedding model (on the GPU) to look for old vectors, even when nothing
+    had changed (round 3 review M9)."""
+    embedder, started = HashEmbedder(), 0
+
+    async def get_embedder() -> Embedder:
+        nonlocal started
+        started += 1
+        return embedder
+
+    async def get_reranker() -> Reranker | None:
+        return OverlapReranker()
+
+    app_root = tmp_path / "app"
+    app_root.mkdir()
+    db = Database(app_root / "app.db")
+    index = FileIndex(
+        db, app_root, get_embedder, get_reranker, in_process, embed_model=lambda: embedder_id(embedder)
+    )
+    folder = index.add_folder(str(garden(tmp_path)))
+    asyncio.run(index.scan(folder["id"]))
+    started = 0
+    assert asyncio.run(index.scan(folder["id"]))["unchanged"] == 3
+    assert started == 0
+    db.execute("UPDATE chunks SET embed_model = 'an older model'")  # the default changed: re-embed
+    assert asyncio.run(index.scan(folder["id"]))["re_embedded"] > 0
+
+
+def test_a_rescan_leaves_unchanged_skipped_files_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every scan rewrote each skipped file's row in a transaction of its own (round 3 review L1)."""
+    index = make_index(tmp_path)
+    folder = index.add_folder(str(garden(tmp_path)))
+    asyncio.run(index.scan(folder["id"]))
+    written: list[str] = []
+    record = index._record  # pyright: ignore[reportPrivateUsage]
+
+    def counting(*args: Any) -> str:
+        written.append(str(args[2]))
+        return record(*args)
+
+    monkeypatch.setattr(index, "_record", counting)
+    assert asyncio.run(index.scan(folder["id"]))["skipped"] == 1
+    assert written == []

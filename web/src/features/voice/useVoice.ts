@@ -62,7 +62,9 @@ export function useVoice({ onError, onHeard }: VoiceOptions) {
       setSpeedState(rate);
       setSpeakReplies(saved.speak_replies ?? true);
       setLanguage(saved.speech_language);
-    }, () => undefined);
+    }, (error: unknown) => {
+      latest.current.onError(error instanceof Error ? error.message : "Your voice settings could not be loaded.");
+    });
     const current = state.current;
     return () => {
       speaker.stop();

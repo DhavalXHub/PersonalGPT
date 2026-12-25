@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import sqlite3
+import sys
 import time
 import zipfile
 from collections.abc import Generator, Iterator
@@ -16,6 +17,7 @@ from fastapi.testclient import TestClient
 from assistant import backup
 from assistant.app import create_app
 from assistant.config import Settings
+from assistant.db import Database
 from assistant.models import ModelManager
 from assistant.services import build_services
 from forge.gpulock import GpuLock
@@ -238,14 +240,14 @@ def test_an_export_that_lists_a_system_folder_or_has_a_bad_checksum_is_refused(
     fill(client, settings)
     original = export(client)
     db_bytes = zipfile.ZipFile(io.BytesIO(original)).read("personalgpt.db")
-    for kind in ("user", "attachment"):  # a dropped-file folder is accepted only inside the app's own
-        crafted = tmp_path / f"crafted-{kind}.db"
+    system = os.environ.get("SYSTEMROOT", "C:\\Windows")
+    share = "\\\\host.invalid\\share\\notes"  # a network folder: refused before anything contacts it (M4)
+    rows = [(system, "user"), (system, "attachment"), (share, "user"), (share, "attachment")]
+    for n, (path, kind) in enumerate(rows):  # a dropped-file folder is accepted only inside the app's own
+        crafted = tmp_path / f"crafted-{n}.db"
         crafted.write_bytes(db_bytes)
         conn = sqlite3.connect(crafted)
-        conn.execute(
-            "INSERT INTO folders(id, path, added, kind) VALUES ('x', ?, 0, ?)",
-            (os.environ.get("SYSTEMROOT", "C:\\Windows"), kind),
-        )
+        conn.execute("INSERT INTO folders(id, path, added, kind) VALUES ('x', ?, 0, ?)", (path, kind))
         conn.commit()
         conn.close()
         response = client.post(
@@ -253,6 +255,19 @@ def test_an_export_that_lists_a_system_folder_or_has_a_bad_checksum_is_refused(
             files={"file": ("x.zip", hostile({"personalgpt.db": crafted.read_bytes()}), "application/zip")},
         )
         assert response.status_code == 400 and "cannot be added" in response.json()["detail"]
+
+    nested = tmp_path / "crafted-nested.db"  # one folder inside another would share files (M3)
+    nested.write_bytes(db_bytes)
+    conn = sqlite3.connect(nested)
+    for fid, path in (("x", tmp_path / "notes"), ("y", tmp_path / "notes" / "sub")):
+        conn.execute("INSERT INTO folders(id, path, added, kind) VALUES (?, ?, 0, 'user')", (fid, str(path)))
+    conn.commit()
+    conn.close()
+    response = client.post(
+        "/api/privacy/restore",
+        files={"file": ("x.zip", hostile({"personalgpt.db": nested.read_bytes()}), "application/zip")},
+    )
+    assert response.status_code == 400 and "inside one another" in response.json()["detail"]
 
     damaged = bytearray(hostile({"personalgpt.db": db_bytes}))
     at = bytes(damaged).index(b"personalgpt.db") + len(b"personalgpt.db") + 40  # inside the compressed data
@@ -262,3 +277,42 @@ def test_an_export_that_lists_a_system_folder_or_has_a_bad_checksum_is_refused(
     )
     assert response.status_code == 400 and "damaged" in response.json()["detail"]
     assert [c["title"] for c in client.get("/api/conversations").json()] == ["Bean planting"]
+
+
+def test_a_restore_that_fails_partway_puts_the_persons_files_back(
+    client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failure after the folders were swapped deleted the person's own folders with the temporary
+    folder they had been moved into (round 3 review L3)."""
+    fill(client, settings)
+    archive = export(client)
+    (settings.personal / "style" / "adapter.gguf").write_bytes(b"NEWER")  # changed since the export
+
+    def broken(*_args: object) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(Database, "restore_from", broken)
+    response = client.post("/api/privacy/restore", files={"file": ("export.zip", archive, "application/zip")})
+    assert response.status_code == 400 and "Nothing was restored" in response.json()["detail"]
+    assert (settings.personal / "style" / "adapter.gguf").read_bytes() == b"NEWER"
+    assert list((settings.personal / "uploads").glob("*.png"))
+    assert not list(settings.personal.glob(".restore-*"))  # nothing left behind
+
+
+def test_delete_everything_removes_leftover_exports_and_says_what_it_could_not_delete(
+    client: TestClient, settings: Settings
+) -> None:
+    """An export left behind by a closed app held a full copy of the data, and folders that could not
+    be removed were ignored while the answer said everything was deleted (round 3 review L4)."""
+    fill(client, settings)
+    leftover = settings.personal / ".export-old"
+    leftover.mkdir()
+    (leftover / "personalgpt-export.zip").write_bytes(export(client))
+    deleted = client.post("/api/privacy/delete-all", json={"confirm": "delete everything"})
+    assert deleted.status_code == 200 and not leftover.exists()
+    if sys.platform == "win32":  # an open file cannot be deleted on Windows
+        client.post("/api/images", files={"file": ("leaf.png", PNG)})
+        held = next((settings.personal / "uploads").glob("*.png")).open("rb")
+        with held:
+            refused = client.post("/api/privacy/delete-all", json={"confirm": "delete everything"})
+        assert refused.status_code == 409 and "uploads" in refused.json()["detail"]

@@ -10,12 +10,14 @@
   answer, so the user sees which memories it used.
 """
 
+import logging
 import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 import numpy as np
 
+from assistant import logs
 from assistant.chat import ToolOutcome, TurnContext, wrap_data
 from assistant.db import Database, new_id, now
 from assistant.engines.base import Embedder, ToolCall, ToolSpec, embedder_id
@@ -124,7 +126,8 @@ class MemoryStore:
             return []
         try:
             scored = await self._by_vector(query, rows)
-        except Exception:  # noqa: BLE001  (no embedding model: fall back to shared words)
+        except Exception as exc:  # noqa: BLE001  (no embedding model: fall back to shared words, and say so)
+            logs.event("memory_vectors_failed", logging.WARNING, error=type(exc).__name__)
             scored = _by_words(query, rows)
         ranked = sorted(scored, key=lambda p: -p[1])
         return [{"id": r["id"], "text": r["text"]} for r, score in ranked[:top] if score >= MIN_SIMILARITY]

@@ -45,6 +45,7 @@ MAX_TOOL_STEPS = 5
 # The composer sends a paste this long apart from the typed text (web/src/features/ask/Composer.tsx).
 PASTE_BLOCK_CHARS = 100
 MAX_TURN_SECONDS = 300.0
+TITLE_SECONDS = 30.0
 BUSY = (
     "An answer is still being written in this conversation, perhaps in another tab. Wait for it or stop it."
 )
@@ -315,11 +316,13 @@ class ChatService:
             history = self._history(cid, ctx)
             think = opts.thinking and engine.info.supports_thinking
             params = GenerationParams(max_tokens=opts.max_tokens, thinking=think)
-            for _step in range(MAX_TOOL_STEPS + 1):
+            for step in range(MAX_TOOL_STEPS + 1):
                 calls: list[ToolCall] = []
-                async with contextlib.aclosing(engine.chat(history, params, tools)) as stream:  # type: ignore[type-var]
-                    async for ev in stream:
-                        if stop.is_set() or time.monotonic() - started > MAX_TURN_SECONDS:
+                offered = tools if step < MAX_TOOL_STEPS else []  # the last step must answer in words
+                written = len(state.answer)
+                async with contextlib.aclosing(engine.chat(history, params, offered)) as stream:  # type: ignore[type-var]
+                    async for ev in _until_stopped(stream, stop, started + MAX_TURN_SECONDS):
+                        if ev is _STOPPED:
                             state.stopped = True
                             break
                         out = state.absorb(ev, calls)
@@ -327,7 +330,9 @@ class ChatService:
                             yield out
                 if state.stopped or not calls:
                     break
-                history.append(Message("assistant", state.answer, tool_calls=tuple(calls)))
+                state.new_step = True
+                step_text = state.answer[written:].strip()
+                history.append(Message("assistant", step_text, tool_calls=tuple(calls)))
                 halt = False
                 for call in calls:
                     outcome = await self._run_tool(call, ctx)
@@ -341,8 +346,7 @@ class ChatService:
                     halt = halt or outcome.stop_turn
                 if halt:
                     break
-                state.answer = ""
-        except ContextTooLongError as exc:
+        except (ContextTooLongError, SummaryFailedError) as exc:
             yield {"type": "error", "message": str(exc)}
         except Exception as exc:  # noqa: BLE001  (the model process died or stopped answering)
             logs.event("engine_failed", logging.ERROR, model=engine.info.id, error=type(exc).__name__)
@@ -454,7 +458,11 @@ class ChatService:
             if not older:
                 raise ContextTooLongError(size, budget)
             chunk = older[: max(2, len(older) // 2)]
-            summary = await self._summarise(conv.get("summary", ""), chunk)
+            try:
+                summary = await self._summarise(conv.get("summary", ""), chunk)
+            except Exception as exc:  # the small model failed, not the chat model: keep that one
+                logs.event("summary_failed", logging.ERROR, error=type(exc).__name__)
+                raise SummaryFailedError from exc
             new_upto = chunk[-1].position + 1
             self.conversations.update(cid, summary=summary, summary_upto=new_upto)
             yield {"type": "summarised", "upto": new_upto, "messages": len(chunk)}
@@ -473,17 +481,50 @@ class ChatService:
         return text.strip() or previous
 
     async def _title(self, first_message: str) -> str:
+        text = ""
         try:
-            small = await self.models.small_engine()
-            text = ""
-            params = GenerationParams(max_tokens=20, temperature=0.2)
-            async for ev in small.chat([Message("user", TITLE_PROMPT + first_message[:500])], params):
-                if isinstance(ev, TextDelta):
-                    text += ev.text
+            async with asyncio.timeout(TITLE_SECONDS):  # a stuck small model must not hold the stream open
+                small = await self.models.small_engine()
+                params = GenerationParams(max_tokens=20, temperature=0.2)
+                async for ev in small.chat([Message("user", TITLE_PROMPT + first_message[:500])], params):
+                    if isinstance(ev, TextDelta):
+                        text += ev.text
         except Exception:  # noqa: BLE001  (a missing title is not worth failing the turn)
             return ""
         title = text.strip().strip('"').splitlines()[0] if text.strip() else ""
         return title.strip().rstrip(".!").strip('"')[:80]
+
+
+_STOPPED = object()
+
+
+async def _until_stopped(
+    stream: AsyncIterator[object], stop: asyncio.Event, deadline: float
+) -> AsyncIterator[object]:
+    """The engine's events, then `_STOPPED` once Stop is pressed or the turn's time is up, even while the
+    model sends nothing (a stuck server would otherwise hold the turn until its read timeout)."""
+    stopping = asyncio.ensure_future(stop.wait())
+    try:
+        while True:
+            step = asyncio.ensure_future(anext(stream))
+            remaining = deadline - time.monotonic()
+            await asyncio.wait(
+                {step, stopping}, timeout=max(0.0, remaining), return_when=asyncio.FIRST_COMPLETED
+            )
+            if not step.done() or stop.is_set() or time.monotonic() > deadline:
+                step.cancel()
+                await asyncio.wait({step})  # the generator must finish before it can be closed
+                if not step.cancelled():
+                    step.exception()  # an error the model hit after Stop does not change the turn
+                yield _STOPPED
+                return
+            try:
+                event = step.result()
+            except StopAsyncIteration:
+                return
+            yield event
+    finally:
+        stopping.cancel()
 
 
 def _tool_record(event: dict[str, Any]) -> dict[str, Any]:
@@ -501,16 +542,21 @@ def _tool_record(event: dict[str, Any]) -> dict[str, Any]:
 
 @dataclass
 class _TurnState:
-    answer: str = ""
+    answer: str = ""  # every word shown, across tool steps: what is saved is what was seen
     thinking: str = ""
     stopped: bool = False
+    new_step: bool = False  # text after a tool step starts a new paragraph
     stats: dict[str, Any] = field(default_factory=dict[str, Any])
 
     def absorb(self, ev: object, calls: list[ToolCall]) -> dict[str, Any] | None:
         """Fold one engine event into the turn; return what the browser should see, if anything."""
         if isinstance(ev, TextDelta):
-            self.answer += ev.text
-            return {"type": "text", "text": ev.text}
+            text = ev.text
+            if self.new_step and self.answer.strip():
+                text = "\n\n" + text.lstrip()
+            self.new_step = False
+            self.answer += text
+            return {"type": "text", "text": text}
         if isinstance(ev, ThinkingDelta):
             self.thinking += ev.text
             return {"type": "thinking", "text": ev.text}
@@ -528,6 +574,14 @@ class _TurnState:
             if ev.finish_reason == "error":
                 return {"type": "error", "message": ev.error or "The model stopped with an error."}
         return None
+
+
+class SummaryFailedError(RuntimeError):
+    def __init__(self) -> None:
+        super().__init__(
+            "This conversation is too long for the model, and shortening it failed because the small model "
+            "stopped. Ask again, or start a new conversation."
+        )
 
 
 class ContextTooLongError(RuntimeError):

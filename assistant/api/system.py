@@ -67,6 +67,10 @@ def routes(s: Services) -> APIRouter:
 
     @router.get("/api/resources")
     async def resources() -> dict[str, Any]:
+        # nvidia-smi and the process walk take up to a second: off the event loop, so answers keep streaming.
+        return await asyncio.to_thread(read_resources)
+
+    def read_resources() -> dict[str, Any]:
         from forge.gpustat import query_gpu
 
         gpu = query_gpu()
@@ -170,8 +174,12 @@ def routes(s: Services) -> APIRouter:
     async def delete_everything(body: DeleteAllBody) -> dict[str, Any]:
         if body.confirm != "delete everything":
             raise HTTPException(400, 'Type "delete everything" to confirm.')
-        deleted = await asyncio.to_thread(backup.delete_everything, s.db, s.settings.personal)
-        s.files.forget_cached_vectors()
+        try:
+            deleted = await asyncio.to_thread(backup.delete_everything, s.db, s.settings.personal)
+        except backup.BackupError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        finally:
+            s.files.forget_cached_vectors()
         return {"deleted": deleted}
 
     return router

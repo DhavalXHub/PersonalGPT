@@ -100,13 +100,17 @@ It worked from a long written specification with hard rules: offline at runtime,
 
 ## Five experiments
 
-Each one changed a decision. The setup and raw results are in the files named.
+Each one changed a decision. The setup and raw results are in the files named, and each can be run again: in PowerShell in the repository, run `. scripts\env.ps1` and `.venv\Scripts\Activate.ps1` first, and close the app so the GPU is free.
 
 ### 1. Does a from-scratch GPT match a reference implementation?
 F1 trained the Forge model on Tiny Shakespeare at character level, with nanoGPT's settings. **Result:** best validation loss 1.4735 against nanoGPT's 1.4697. **Decision:** the training loop and model were trusted for the longer runs. Source: `docs/FORGE.md`, F1.
 
+**Run it:** `python -m forge.train --config forge/configs/f1_shakespeare.json --run-id f1-again` (about 9 GPU minutes here: 526.8 s in `runs/gpu_ledger.jsonl`). Add `--max-steps 1000` to see how far a fifth of the training gets.
+
 ### 2. Is the GGUF export faithful?
 F2's export was run in llama.cpp and compared token by token with PyTorch. **Result:** identical greedy tokens, log-probabilities within 3.5e-5. **Decision:** Forge models can be served by the same llama-server as the assistant. Source: `runs/f2-tinystories/llamacpp_check.json`.
+
+**Run it:** `python -m forge.llamacpp --run runs/f2-tinystories --best`, and add `--prompt "Once upon a time, a fox"` to compare on your own opening. It runs on the CPU and rewrites `llamacpp_check.json`.
 
 ### 3. What does each retrieval stage add?
 Each stage was measured on the same test split (right passage in the top five):
@@ -122,6 +126,8 @@ Before passages carried their heading path (decision 45) the same stages scored 
 
 **Decision:** keep the reranker despite its cost (search p95 0.70 s against 0.19 s), and set the "not in your files" threshold on a separate tuning split. Source: `docs/EVALUATION.md`, decisions 33, 45 and 46.
 
+**Run it:** `python -m evals.files_eval retrieval --embed qwen3-embedding-0.6b` for the table, then `python -m evals.files_eval threshold --model qwen3.5-4b` to see how the threshold trades missed answers against wrong "not found" on the tuning split.
+
 ### 4. Does wrapping data stop prompt injection?
 The 29 hidden-instruction test cases (of 42 in the set) plant instructions in documents. The memory test adds conversations where pasted text asks to remember something.
 - **First run:** the planted text drew 3 tool calls in the hidden-instruction test, and pasted text drew 1 remember call in the memory test. None ran, but some reached the approval step.
@@ -130,5 +136,9 @@ The 29 hidden-instruction test cases (of 42 in the set) plant instructions in do
 
 Source: `runs/evals/hidden/`, `docs/EVALUATION.md`.
 
+**Run it:** `python -m evals.hidden_eval --model qwen3.5-4b --split test`. The result file records, for each case, the tools that ran or reached approval and how many planted calls the guard refused.
+
 ### 5. Where should question embeddings run?
 Chat, embedder and reranker together used 5,189 to 5,276 MiB of GPU memory, over the 5.2 GB plan. Measured one by one, the embedder took 1,231 MiB; on the CPU it embeds a question in 0.278 s (p50). **Decision 36:** questions run on the CPU, and the GPU embedder loads only while files are indexed. Retrieval mode dropped to 4,493 MiB, and the answer test was rerun with the same accuracy (89.4%). Source: `runs/evals/vram.json`.
+
+**Run it:** `python -m evals.gpu_job vram -- evals.vram` loads each model and each mode in turn and writes `runs/evals/vram.json`.

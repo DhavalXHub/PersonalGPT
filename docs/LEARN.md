@@ -47,12 +47,24 @@ The table reports the mean and the spread, so a gain smaller than the spread bet
 ### 5. From PyTorch to llama.cpp
 **Open** `forge/export.py`. It writes the weights in GGUF with the names llama.cpp expects. F2's export was checked by giving both runtimes the same prompt: the greedy tokens matched, and log-probabilities agreed within 3.5e-5 (`runs/f2-tinystories/llamacpp_check.json`). Any mismatch in RoPE layout or norm epsilon shows up there at once.
 
+### 6. Scoring a base model: HellaSwag
+**Open** `forge/hellaswag.py`. Each of the 10,042 validation items has a context and four endings. The model reads the context followed by each ending, and an ending's score is the model's loss on the ending's tokens only. `acc` picks the ending with the lowest total loss; `acc_norm` divides by the number of tokens first, so long endings are not punished. This is the same scoring as karpathy/build-nanogpt's `hellaswag.py`, which reports GPT-2 small (124 M) at acc 0.2859 and acc_norm 0.2955, so the numbers compare directly. Chance is 0.25.
+
+**Try:** `python -m forge.hellaswag --run runs/f2-tinystories --best --limit 200` scores the story model on the first 200 items, on the GPU when there is one (add `--device cpu` to leave the GPU alone).
+
+### 7. Teaching a base model to chat (F6)
+**Open** `forge/chat.py`. A conversation becomes one line of tokens: `<|system|>…<|end|><|user|>…<|end|><|assistant|>…<|end|>`. The role markers are special tokens that only this code can produce: if a message contains the text "<|user|>", it is encoded as ordinary text and can never start a new turn.
+
+**Open** `forge/prepare/chat.py`. Next to each token file it writes a mask file: 1 for the assistant's words and the `<|end|>` that closes them, 0 for everything else. Training (`forge/train.py`) computes the loss only where the mask is 1, so the model learns to answer, not to imitate the questions. `forge/f6.py` starts from F5's best weights.
+
+**Open** `evals/f6_judge.py`. The base model and the chat model answer the same 100 held-out questions, and the local assistant model judges each pair twice, in both orders, because judges tend to prefer whichever answer comes first. A model wins a question only if it wins both times. Every verdict is saved with the judge's prompt, so you can read them and disagree.
+
 ## Part 2: a private assistant (`assistant/`)
 
-### 6. One interface for every model
+### 8. One interface for every model
 **Open** `assistant/engines/base.py`, then `llamacpp.py`, `forge.py` and `mock.py`. The chat loop only sees `Engine.chat()`, which yields events: text, thinking, tool calls, done. `MockEngine` follows a script, which is how almost every test runs without a GPU.
 
-### 7. Sharing a 6 GB GPU
+### 9. Sharing a 6 GB GPU
 **Open** `assistant/models.py`. The model manager:
 - starts llama-server processes;
 - keeps the planned VRAM under 5.2 GB (`docs/BUDGET.md`);
@@ -63,14 +75,14 @@ Decision 36 explains why questions are embedded on the CPU: 0.28 s instead of 1.
 
 **Try:** `pytest tests/test_app.py -q -k gpu`.
 
-### 8. Answering from files with sources
+### 10. Answering from files with sources
 These files make up the retrieval pipeline:
 - **`assistant/files/extract.py` and `worker.py`:** every file is parsed in a separate process with limits on size, time and memory, so a hostile PDF cannot hang the app.
 - **`assistant/files/chunk.py`:** text is split along headings and pages, and each piece keeps its location.
 - **`assistant/files/index.py`:** keyword search (SQLite FTS5) and vector search are fused with reciprocal rank fusion (`fuse`), then a reranker reorders the top candidates. The measured effect of each stage is in `docs/EVALUATION.md` ("My files and retrieval settings"). The reranker lifts the right passage into the top five from 80% to 92% of test questions.
 - **`assistant/files/extension.py`:** passages go into the prompt wrapped as `<document n="…">` data, and the answer cites them as [n].
 
-### 9. Prompt injection: treating data as data
+### 11. Prompt injection: treating data as data
 **Open** `assistant/chat.py` (`wrap_data`) and `assistant/guard.py`:
 - Every piece of outside text is wrapped in a tag the model is told never to obey, and text that tries to close the tag is defused.
 - That alone is not enough: in the test, the model still tried 3 of 29 planted tool calls.
@@ -78,11 +90,19 @@ These files make up the retrieval pipeline:
 
 **Try:** `pytest tests/test_tool_guard.py tests/test_files_chat.py -q`, then read `evals/hidden_eval.py`.
 
-### 10. Nothing changes without approval
+### 12. Nothing changes without approval
 **Open** `assistant/tools.py`. Tools with side effects never run directly. `ToolBox.propose` stores a pending action, and only `/api/actions/{id}` with `approve: true` runs it. `assistant/memory.py` adds the rule that a turn which read files cannot suggest a memory at all.
 
-### 11. A local web app that other sites cannot use
+### 13. A local web app that other sites cannot use
 **Open** `assistant/security.py`. Every request is checked for the right Host header (which defeats DNS rebinding), the Origin, the Sec-Fetch-Site header and a random SameSite=Strict cookie. `web/e2e/cross-site.spec.ts` attacks the app from another site in a real browser.
+
+### 14. Voice
+**Open** `assistant/voice.py`. The browser records the microphone and sends 16 kHz mono WAV, so the backend needs only Python's `wave` module to read it. `assistant/engines/whisper.py` turns speech into text with Whisper. For spoken answers, `ready_to_speak` and `first_clause` cut the streaming answer into pieces that can be spoken as soon as they are complete, so the first words play while the rest is still being written. Recordings stay in memory and are never written to disk.
+
+### 15. Learning a writing style
+**Open** `assistant/style.py`. It reads writing samples, keeps some back for testing, and measures how close a text's style is to the writer's with Burrows' Delta over simple counts: how often common function words and punctuation marks appear, sentence and word length, and line breaks. `decide` turns the adapter on only if the whole 95% bootstrap interval says the held-out answers came out closer to the writer, and no other test (tools, languages, instruction following, maths) dropped by more than 2 percentage points. `assistant/style_train.py` does the training itself: QLoRA, which trains a few small extra matrices on top of a 4-bit copy of the model, then exports them as a llama.cpp adapter.
+
+**Try:** `python -m assistant.style_train --samples datasets/style/invented --out runs/style/invented` runs it on the invented writer.
 
 ## Part 3: measuring instead of guessing (`evals/`)
 

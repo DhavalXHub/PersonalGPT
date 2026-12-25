@@ -140,7 +140,7 @@ The current state and anything still open are in [`docs/PROGRESS.md`](docs/PROGR
 
 ## Next steps
 
-- Raise the share of answers that cite a passage (70.5% now) by training the small model on cited answers, and measure it with the same test split.
+- Raise the share of answers that cite a passage (78.0% now, `runs/evals/files/answers-qwen3.5-4b-test.json`) by training the small model on cited answers, and measure it with the same test split.
 - Speech input in Hindi and Gujarati, once a local model measures under the 25% word error rate (decision 34).
 - Run the browser tests in Firefox and WebKit, and the OWASP ZAP baseline, which need sources and installs this build did not use.
 - A shell or code tool, only inside a sandbox and with approval for every run. There is none now because no sandbox on Windows 11 Home contains a process without admin rights (decision 9).

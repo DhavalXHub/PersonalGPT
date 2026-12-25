@@ -3,6 +3,7 @@ import type { LucideIcon } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { getJson, sendJson } from "../api/client";
 import type { Settings as SavedSettings } from "../api/types";
+import { ScreenError } from "../components/ScreenError";
 import { CommandPalette } from "../features/palette/CommandPalette";
 import { ShortcutsDialog } from "../features/palette/ShortcutsDialog";
 import { ResourcesPopover } from "../features/status/ResourcesPopover";
@@ -115,13 +116,15 @@ export function App() {
         </div>
       </nav>
       <main id="main" className="min-w-0 flex-1">
-        <Suspense fallback={null}>
+        <ScreenError screen={route.screen}>
+          <Suspense fallback={null}>
           {route.screen === "ask" && <AskScreen key="ask" conversationId={route.conversationId} thinkingDefault={thinking} />}
           {route.screen === "files" && <FilesScreen />}
           {route.screen === "memory" && <MemoryScreen />}
           {route.screen === "forge" && <ForgeScreen />}
           {route.screen === "settings" && <SettingsScreen theme={theme} onTheme={chooseTheme} />}
-        </Suspense>
+          </Suspense>
+        </ScreenError>
       </main>
       <CommandPalette
         open={paletteOpen}

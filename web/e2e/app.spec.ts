@@ -175,3 +175,15 @@ for (const theme of ["light", "dark"] as const) {
     await expectAccessible(page);
   });
 }
+
+test("a screen whose code cannot load shows an error page, not a blank app", async ({ page }) => {
+  await page.route(/\/assets\/MemoryScreen-[^/]+\.js$/, (route) => route.abort());
+  await page.goto("/#/memory");
+  const alert = page.getByRole("alert");
+  await expect(alert.getByRole("heading", { name: "This screen could not be shown" })).toBeVisible();
+  await expect(alert).toContainText("Reload to get the new version");
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible(); // the rest of the app still works
+  await page.unroute(/\/assets\/MemoryScreen-[^/]+\.js$/);
+  await alert.getByRole("button", { name: "Reload" }).click();
+  await expect(page.getByRole("heading", { name: "Memory", level: 1 })).toBeVisible();
+});

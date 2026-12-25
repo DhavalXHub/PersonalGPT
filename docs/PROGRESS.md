@@ -4,7 +4,7 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 
 ## Status
 
-**Phase:** 10 (find and fix) round 2 done, round 3 next; 11 (docs) drafted; 12 started. Round 2's fresh code review found two high and four medium findings, and the offline check found a third high one (a Forge model never answered in the app); all are fixed with tests that failed first (`docs/AUDIT.md`, 2.14 to 2.22), so round 2 does not count toward the exit rule. Forge: F3 is finished and chose the layout (decision 39); F4's five scaling runs are training. Phase 12: a clean clone set up with exit 0; starting it and the full checks there wait for the gap after F4 (decision 37). Going public waits for one decision from you (see Needs you).
+**Phase:** 10 (find and fix) round 3 done; 11 (docs) drafted; 12 started. Round 3's fresh code review found four high, nine medium and nine low findings (`docs/AUDIT.md`, 3.3 to 3.25), plus two from my own checks (3.1, 3.2); all are fixed or recorded with a reason, so round 3 does not count toward the exit rule. The GPU hand-over was redesigned after the same problem came back three times (decision 40). Forge: F4 is finished (five sizes, fitted power law, `docs/FORGE.md`). F5 is sized and waits for room: C: free space, memory and the GPU were taken by programs outside this project, and it starts by itself once they free up (decision 41, Needs you). The full test suite and browser tests wait for the same room; CI runs the suite meanwhile. Going public waits for one decision from you (see Needs you).
 
 ### Done
 - Phase 0: machine confirmed (see `docs/BUDGET.md`), versions and licences checked, model options listed; `PLAN.md`, `ARCHITECTURE.md`, `DECISIONS.md`, `BUDGET.md`, `LICENSES.md` and `SECURITY_REVIEW.md` written.

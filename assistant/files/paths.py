@@ -39,13 +39,13 @@ _DRIVE_REMOTE = 4  # GetDriveTypeW: a mapped network drive
 def on_local_drive(path: Path) -> bool:
     """A path on one of this computer's drives. Network shares are read over the network, where the
     socket guard cannot see, and a device-path prefix ("//?/") would get past the folder checks below."""
+    if sys.platform != "win32":  # CI runs on Linux: no drive letters; "//" starts a network path there
+        return path.is_absolute() and not str(path).startswith("//")
     if not _DRIVE_LETTER.fullmatch(path.drive):
         return False
-    if sys.platform == "win32":
-        import ctypes
+    import ctypes
 
-        return int(ctypes.windll.kernel32.GetDriveTypeW(f"{path.drive}\\")) != _DRIVE_REMOTE
-    return True
+    return int(ctypes.windll.kernel32.GetDriveTypeW(f"{path.drive}\\")) != _DRIVE_REMOTE
 
 
 def check_folder(raw: str, app_root: Path) -> Path:

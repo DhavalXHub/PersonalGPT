@@ -12,6 +12,7 @@ import contextlib
 import dataclasses
 import json
 import logging
+import re
 import time
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
@@ -30,7 +31,7 @@ from assistant.engines.base import (
     ToolCallEvent,
     ToolSpec,
 )
-from assistant.models import Choice, ModelManager
+from assistant.models import DEFAULT_MODEL, Choice, ModelManager
 
 BASE_SYSTEM = (
     "You are PersonalGPT, a private assistant that runs entirely on this laptop. "
@@ -102,6 +103,7 @@ class Extension(Protocol):
 
 
 DATA_TAGS = ("document", "file", "pasted", "memory", "tool_result", "summary")
+_DATA_TAG = re.compile(rf"<(/?)({'|'.join(DATA_TAGS)})", re.IGNORECASE)  # </DOCUMENT> too
 
 
 def _user_meta(opts: TurnOptions) -> dict[str, Any] | None:
@@ -121,8 +123,7 @@ def pasted_blocks(pasted: Sequence[str]) -> list[str]:
 def wrap_data(tag: str, text: str, **attrs: str) -> str:
     """Put data inside a tag the model is told never to obey. Text that tries to close the tag (or
     open another data tag) is defused, so a document cannot step outside its own wrapper."""
-    for name in DATA_TAGS:
-        text = text.replace(f"</{name}", f"&lt;/{name}").replace(f"<{name}", f"&lt;{name}")
+    text = _DATA_TAG.sub(r"&lt;\1\2", text)
     attributes = "".join(f' {k}="{_attr(v)}"' for k, v in attrs.items())
     return f"<{tag}{attributes}>\n{text}\n</{tag}>"
 
@@ -232,6 +233,10 @@ class ChatService:
         if opts.mode is None:
             opts = dataclasses.replace(opts, mode=conv.get("mode") or "chat")
         started = time.monotonic()
+        busy = self.models.busy_elsewhere(opts.model_id or conv["model_id"] or DEFAULT_MODEL)
+        if busy is not None:
+            message = f"{busy} is still answering in another conversation. This answer starts when it ends."
+            yield {"type": "notice", "message": message}
         try:
             choice = await self.models.chat_engine(
                 opts.model_id or conv["model_id"], vision=bool(opts.images)
@@ -243,6 +248,11 @@ class ChatService:
         with self.models.using(choice.engine):
             async for event in self._answer(cid, text, opts, stop, conv, choice, user_message_id, started):
                 yield event
+        if conv["title"] == "New conversation":  # after the answer, so a model switch need not wait
+            title = await self._title(text)
+            if title:
+                self.conversations.update(cid, title=title)
+                yield {"type": "title", "title": title}
 
     async def _answer(
         self,
@@ -358,11 +368,6 @@ class ChatService:
                     cid, "assistant", state.answer, thinking=state.thinking, meta=meta
                 ).id
         yield {"type": "done", "stopped": state.stopped, "meta": meta, "message_id": message_id}
-        if conv["title"] == "New conversation":
-            title = await self._title(text)
-            if title:
-                self.conversations.update(cid, title=title)
-                yield {"type": "title", "title": title}
 
     async def _run_tool(self, call: ToolCall, ctx: TurnContext) -> ToolOutcome:
         data = [*ctx.data_blocks, *ctx.tool_data, *ctx.earlier_data]

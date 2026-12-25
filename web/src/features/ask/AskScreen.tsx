@@ -22,10 +22,9 @@ const WIDE = "(min-width: 64rem)";
 
 interface AskScreenProps {
   conversationId: string | null;
-  thinkingDefault: boolean;
 }
 
-export function AskScreen({ conversationId, thinkingDefault }: AskScreenProps) {
+export function AskScreen({ conversationId }: AskScreenProps) {
   const [error, setError] = useState<string | null>(null);
   // Wide windows show the list beside the thread; narrower ones open it over the thread.
   const [listOpen, setListOpen] = useState(() => window.matchMedia(WIDE).matches);
@@ -35,7 +34,7 @@ export function AskScreen({ conversationId, thinkingDefault }: AskScreenProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [source, setSource] = useState<Source | null>(null);
   const [modelId, setModelId] = useState<string | null>(null);
-  const [thinking, setThinking] = useState(thinkingDefault);
+  const [thinking, setThinking] = useState(false);
   const [newMode, setNewMode] = useState<"chat" | "files">("chat");
   const [draft, setDraft] = useState("");
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);

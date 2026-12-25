@@ -53,7 +53,7 @@ flowchart LR
 
 **API** (`assistant/app.py`, `assistant/api/`, `assistant/services.py`). `create_app` wires one router per area (chat, library, system, studio, voice) to the shared services, adds the request log and wraps everything in `assistant/security.py`'s local-only checks. Each router is a small module; the services are built once by `build_services`.
 
-**Engine interface** (`assistant/engines/`). One protocol with `chat_stream`, `embed`, `rerank` and `health`. Implementations: `LlamaCppEngine` (HTTP to `llama-server`), `ForgeEngine` (PyTorch, in-process) and `MockEngine` (deterministic, for tests). Nothing else imports a model library. The model manager starts and stops `llama-server` processes so the GPU plan in `docs/BUDGET.md` holds, and falls back to the small model on the CPU when VRAM is short or a training run holds the GPU lock.
+**Engine interface** (`assistant/engines/base.py`). A chat `Engine` has `info`, `chat` (a stream of events ending in one `Done`), `count_tokens` and `close`; `Embedder`, `Reranker`, `Transcriber` and `Speaker` are separate small protocols. Chat implementations: `LlamaCppEngine` (HTTP to `llama-server`), `ForgeEngine` (PyTorch, in-process) and `MockEngine` (deterministic, for tests). Nothing else imports a model library. The model manager starts and stops `llama-server` processes so the GPU plan in `docs/BUDGET.md` holds. While a training run holds the GPU lock, the small model answers on the CPU; a model that fails to load on the GPU runs on the CPU itself, slower, and the answer says so. Only one chat model is on the GPU at a time, and a switch waits for an answer streaming from another conversation.
 
 **Retrieval** (`assistant/files/`). Each file is parsed in a separate process with caps on size, pages, unpacked size, time and memory. Text is split by structure (headings, pages, paragraphs) with overlap; each piece keeps its page and heading. One SQLite file holds text, an FTS5 index and embedding vectors (float32 blobs, searched in NumPy; decision 23). Search fuses keyword and vector ranks with reciprocal rank fusion, then reranks the top candidates with a local reranker.
 
@@ -83,7 +83,7 @@ Checked on 25 December 2026. `uv.lock` and `web/package-lock.json` hold the exac
 | FastAPI / Uvicorn | 0.168.4 / 0.58.0 | PyPI |
 | transformers / peft / bitsandbytes | 5.27.1 / 0.22.0 / 0.51.0 (style tuning, Whisper, export checks) | PyPI |
 | pypdf | 7.4.2 | PyPI |
-| React / Vite / TypeScript / Tailwind CSS | 19.3.1 / 8.4.6 / 7.1.2 / 4.3.5 | npm |
+| React / Vite / TypeScript / Tailwind CSS | 19.3.1 / 8.4.6 / 6.0.3 / 4.3.5 | npm |
 | Headless UI | 2.2.10 (dialogs, menus, comboboxes) | npm |
 | Playwright / axe-core | 1.66.1 / 4.14.1 | npm |
 | Ruff / Pyright / pytest / Hypothesis | 0.17.8 / 1.1.414 / 9.2.0 / 6.178.0 | PyPI |

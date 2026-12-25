@@ -1,5 +1,6 @@
 import { Radio, RadioGroup } from "@headlessui/react";
 import type { ThemeChoice } from "../../app/theme";
+import { Notice } from "../../components/Notice";
 import { Personas } from "./Personas";
 import { Voice } from "./VoiceSettings";
 import { WritingStyle } from "./WritingStyle";
@@ -8,6 +9,7 @@ import { YourData } from "./YourData";
 interface SettingsScreenProps {
   theme: ThemeChoice;
   onTheme: (theme: ThemeChoice) => void;
+  themeError: string | null;
 }
 
 const THEMES: { value: ThemeChoice; label: string }[] = [
@@ -16,7 +18,7 @@ const THEMES: { value: ThemeChoice; label: string }[] = [
   { value: "dark", label: "Dark" },
 ];
 
-export function SettingsScreen({ theme, onTheme }: SettingsScreenProps) {
+export function SettingsScreen({ theme, onTheme, themeError }: SettingsScreenProps) {
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto flex max-w-2xl flex-col gap-10 px-6 py-10">
@@ -32,6 +34,11 @@ export function SettingsScreen({ theme, onTheme }: SettingsScreenProps) {
               </Radio>
             ))}
           </RadioGroup>
+          {themeError && (
+            <div className="mt-3">
+              <Notice tone="error">{themeError}</Notice>
+            </div>
+          )}
         </section>
         <Voice />
         <WritingStyle />

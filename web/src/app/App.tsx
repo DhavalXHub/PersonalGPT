@@ -36,18 +36,17 @@ const TITLES: Record<Route["screen"], string> = { ask: "Ask", files: "My files",
 export function App() {
   const route = useRoute();
   const [theme, setTheme] = useState<ThemeChoice>("system");
-  const [thinking, setThinking] = useState(false);
+  const [themeError, setThemeError] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   useTheme(theme);
 
-  // Saved choices are a convenience. If they cannot be read or saved, the defaults or the new choice
-  // still apply in this window, and each screen reports a server it cannot reach on its own.
+  // A saved theme is a convenience: if it cannot be read, the default applies, and each screen
+  // reports a server it cannot reach on its own.
   useEffect(() => {
     getJson<SavedSettings>("/api/settings").then(
       (saved) => {
         if (saved.theme) setTheme(saved.theme);
-        if (saved.thinking !== null) setThinking(saved.thinking);
       },
       () => undefined,
     );
@@ -59,7 +58,10 @@ export function App() {
 
   const chooseTheme = useCallback((next: ThemeChoice) => {
     setTheme(next);
-    void sendJson("PUT", "/api/settings", { values: { theme: next } }).catch(() => undefined);
+    setThemeError(null);
+    sendJson("PUT", "/api/settings", { values: { theme: next } }).catch(() => {
+      setThemeError("The theme changed in this window but could not be saved, so the next start uses the old one.");
+    });
   }, []);
 
   const commands = useMemo<Command[]>(
@@ -120,11 +122,11 @@ export function App() {
       <main id="main" className="min-w-0 flex-1">
         <ScreenError screen={route.screen}>
           <Suspense fallback={null}>
-          {route.screen === "ask" && <AskScreen key="ask" conversationId={route.conversationId} thinkingDefault={thinking} />}
+          {route.screen === "ask" && <AskScreen key="ask" conversationId={route.conversationId} />}
           {route.screen === "files" && <FilesScreen />}
           {route.screen === "memory" && <MemoryScreen />}
           {route.screen === "forge" && <ForgeScreen />}
-          {route.screen === "settings" && <SettingsScreen theme={theme} onTheme={chooseTheme} />}
+          {route.screen === "settings" && <SettingsScreen theme={theme} onTheme={chooseTheme} themeError={themeError} />}
           </Suspense>
         </ScreenError>
       </main>

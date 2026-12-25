@@ -196,15 +196,11 @@ export type ChatEvent =
 
 export interface Settings {
   theme: "system" | "light" | "dark" | null;
-  default_model: string | null;
-  thinking: boolean | null;
-  send_on_enter: boolean | null;
   speech_rate: number | null;
   voice: string | null;
   speech_language: string | null;
   speak_replies: boolean | null;
   style_adapter: boolean | null;
-  font_scale: number | null;
 }
 
 /** The last style-tuning run. "left off" means it did not beat the untuned model. */

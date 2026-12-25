@@ -204,13 +204,8 @@ class ModelManager:
         await self._unload_other_gpu_models(model_id)
         await self._make_room_for(e)
         if vision and e.vision and model_id not in self._vision:
-            current = self._engines.get((model_id, "gpu"))
-            if current is not None:
-                await self._wait_idle(current)
-            async with self._loading:
-                self._vision.add(model_id)
-                old = self._engines.pop((model_id, "gpu"), None)
-            if old is not None:
+            self._vision.add(model_id)  # the next start of this model brings its vision projector
+            for old in await self._pop_idle(lambda key: key == (model_id, "gpu")):
                 await old.close()
             logs.event("vision_projector_loaded", model=model_id)
         try:
@@ -497,11 +492,28 @@ class ModelManager:
 
     async def restart(self, model_id: str) -> None:
         """Close a chat model's servers so the next answer starts it again (after the style changes)."""
-        for engine in [v for k, v in self._engines.items() if k[0] == model_id]:
-            await self._wait_idle(engine)
-        async with self._loading:
-            for key in [k for k in self._engines if k[0] == model_id]:
-                await _stop(self._engines.pop(key).close())
+        for engine in await self._pop_idle(lambda key: key[0] == model_id):
+            await _stop(engine.close())
+
+    async def _pop_idle(self, match: Callable[[tuple[str, Device]], bool]) -> list[Engine]:
+        """Take out the matching engines once no answer streams from them; the caller closes them.
+        Checked again under `_loading`: a load that was in progress may have handed one to a turn."""
+        while True:
+            for engine in [v for k, v in self._engines.items() if match(k)]:
+                await self._wait_idle(engine)
+            async with self._loading:
+                keys = [k for k in self._engines if match(k)]
+                if not any(self._users[id(self._engines[k])] for k in keys):
+                    return [self._engines.pop(k) for k in keys]
+
+    def busy_elsewhere(self, model_id: str) -> str | None:
+        """The model answering in another conversation on the GPU that `model_id` would wait for."""
+        if model_id == SMALL_MODEL:  # the only small model, which always runs on the CPU
+            return None
+        for (mid, device), engine in self._engines.items():
+            if device == "gpu" and mid != model_id and self._users[id(engine)]:
+                return engine.info.label
+        return None
 
     # -- real engines ------------------------------------------------------------------------------
     async def _default_factory(self, model_id: str, device: Device) -> Engine:

@@ -204,8 +204,9 @@ def test_a_failed_search_says_so_and_never_blames_the_chat_model(
     embedder.broken = True
     cid = new_conversation(client, mode="files")
     evs = events(client.post(f"/api/conversations/{cid}/messages", json={"text": "Where do the beans go?"}))
-    assert [e["type"] for e in evs][-2:] == ["error", "done"]
-    assert "search" in evs[-2]["message"].lower()
+    types = [e["type"] for e in evs]
+    assert "text" not in types and types.index("error") < types.index("done")
+    assert "search" in evs[types.index("error")]["message"].lower()
 
     plan = iter([(ToolCall("t1", "search_files", '{"query": "beans"}'),)])
     world.script = lambda m, t: (

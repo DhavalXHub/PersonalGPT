@@ -1,6 +1,7 @@
 """The app itself: health, resources and models, settings, and your data (section 6H)."""
 
 import asyncio
+import math
 import shutil
 import tempfile
 import time
@@ -19,15 +20,11 @@ from assistant.services import Services, style_model, style_view
 # Each setting and the type it must have (web/src/api/types.ts); None clears a setting.
 SETTING_TYPES: dict[str, type | tuple[type, ...]] = {
     "theme": str,
-    "default_model": str,
-    "thinking": bool,
     "speech_rate": (int, float),
     "voice": str,
     "speech_language": str,
     "speak_replies": bool,
     "style_adapter": bool,
-    "send_on_enter": bool,
-    "font_scale": (int, float),
 }
 ALLOWED_SETTINGS = frozenset(SETTING_TYPES)
 
@@ -41,9 +38,12 @@ class DeleteAllBody(BaseModel):
 
 
 def _fits(value: object, expected: type | tuple[type, ...]) -> bool:
-    """None clears a setting; True is not a number here, although Python counts it as one."""
+    """None clears a setting. True is not a number here, although Python counts it as one, and neither
+    are NaN and infinity, which Python's JSON reader accepts but no JSON reply can carry."""
     if value is None:
         return True
+    if isinstance(value, float) and not math.isfinite(value):
+        return False
     return isinstance(value, expected) and (expected is bool or not isinstance(value, bool))
 
 

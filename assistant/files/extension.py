@@ -9,6 +9,7 @@ without asking the model, so it cannot fill the gap from general knowledge. Othe
 go into the prompt as numbered, tagged data, and the model is asked to cite them as [n].
 """
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -187,8 +188,6 @@ class FilesExtension:
         return None
 
     async def _read(self, raw: str) -> ToolOutcome:
-        import asyncio
-
         path = self._resolve(raw)
         if path is None:
             raise ToolInputError("that file is not in a folder the user added")

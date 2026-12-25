@@ -19,6 +19,10 @@ from assistant.logs import RequestLog
 from assistant.security import LocalOnly
 from assistant.services import Services, scan_all
 
+# Starlette writes an upload larger than 1 MB to a temporary file while the request runs. Keeping
+# uploads up to the recording cap in memory means a spoken question never touches the disk.
+MultiPartParser.spool_max_size = max(MultiPartParser.spool_max_size, speech.MAX_AUDIO_BYTES)
+
 PLACEHOLDER = """<!doctype html><html lang="en"><head><meta charset="utf-8"><title>PersonalGPT</title></head>
 <body><main><h1>PersonalGPT</h1>
 <p>The interface has not been built yet. Run <code>scripts\\setup.ps1</code>.</p>
@@ -27,9 +31,6 @@ PLACEHOLDER = """<!doctype html><html lang="en"><head><meta charset="utf-8"><tit
 
 def create_app(services: Services, token: str | None = None) -> Any:
     s = services
-    # Starlette writes an upload larger than 1 MB to a temporary file while the request runs. Keeping
-    # uploads up to the recording cap in memory means a spoken question never touches the disk.
-    MultiPartParser.spool_max_size = max(MultiPartParser.spool_max_size, speech.MAX_AUDIO_BYTES)
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:

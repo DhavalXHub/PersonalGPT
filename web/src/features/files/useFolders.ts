@@ -45,11 +45,13 @@ export function useFolders() {
   }, [busy, refresh]);
 
   const add = useCallback(
-    async (path: string) => {
-      await sendJson<Folder>("POST", "/api/folders", { path });
+    async (path: string): Promise<"added" | "already"> => {
+      const known = new Set(folders.map((f) => f.id));
+      const folder = await sendJson<Folder>("POST", "/api/folders", { path });
       await refresh();
+      return known.has(folder.id) ? "already" : "added";
     },
-    [refresh],
+    [folders, refresh],
   );
 
   const rescan = useCallback(

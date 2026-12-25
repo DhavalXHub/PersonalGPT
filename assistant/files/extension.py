@@ -15,7 +15,7 @@ from typing import Any
 from assistant.chat import ToolOutcome, TurnContext, wrap_data
 from assistant.engines.base import ToolCall, ToolSpec
 from assistant.files.index import FileIndex, Hit
-from assistant.files.paths import inside
+from assistant.files.paths import inside, readable
 from assistant.files.worker import extract_isolated
 from assistant.tools import ToolInputError, check_args
 
@@ -182,7 +182,7 @@ class FilesExtension:
             root = Path(folder["path"])
             candidate = Path(raw)
             found = inside(root, candidate if candidate.is_absolute() else root / candidate)
-            if found is not None:
+            if found is not None and readable(root.resolve(), found):
                 return found
         return None
 

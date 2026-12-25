@@ -51,11 +51,11 @@ flowchart LR
 
 ## Components
 
-**Engine interface** (`assistant/engine/`). One protocol with `chat_stream`, `embed`, `rerank` and `health`. Implementations: `LlamaCppEngine` (HTTP to `llama-server`), `ForgeEngine` (PyTorch, in-process) and `MockEngine` (deterministic, for tests). Nothing else imports a model library. The model manager starts and stops `llama-server` processes so the GPU plan in `docs/BUDGET.md` holds, and falls back to the small model on the CPU when VRAM is short or a training run holds the GPU lock.
+**Engine interface** (`assistant/engines/`). One protocol with `chat_stream`, `embed`, `rerank` and `health`. Implementations: `LlamaCppEngine` (HTTP to `llama-server`), `ForgeEngine` (PyTorch, in-process) and `MockEngine` (deterministic, for tests). Nothing else imports a model library. The model manager starts and stops `llama-server` processes so the GPU plan in `docs/BUDGET.md` holds, and falls back to the small model on the CPU when VRAM is short or a training run holds the GPU lock.
 
-**Retrieval** (`assistant/files/`). Each file is parsed in a separate process with caps on size, pages, unpacked size, time and memory. Text is split by structure (headings, pages, paragraphs) with overlap; each piece keeps its page and heading. One SQLite file holds text, an FTS5 index and embedding vectors (float16 blobs, searched in NumPy). Search fuses keyword and vector ranks with reciprocal rank fusion, then reranks the top candidates with a local reranker.
+**Retrieval** (`assistant/files/`). Each file is parsed in a separate process with caps on size, pages, unpacked size, time and memory. Text is split by structure (headings, pages, paragraphs) with overlap; each piece keeps its page and heading. One SQLite file holds text, an FTS5 index and embedding vectors (float32 blobs, searched in NumPy; decision 23). Search fuses keyword and vector ranks with reciprocal rank fusion, then reranks the top candidates with a local reranker.
 
-**Chat** (`assistant/chat/`). Builds prompts that label retrieved text, files and tool results as data, streams tokens over Server-Sent Events, links each answer sentence to its cited passages, summarises old turns when the context fills, and records which memories an answer used.
+**Chat** (`assistant/chat.py`). Builds prompts that label retrieved text, files and tool results as data, streams tokens over Server-Sent Events, links each answer sentence to its cited passages, summarises old turns when the context fills, and records which memories an answer used.
 
 **Memory and tools.** Memories are written only from your own message ("remember …") or a suggestion you approve. Tools have strict JSON schemas. Read-only tools run at once; tools that change anything return a proposal that runs only after you approve it in the interface. File passages, attachments, long pastes, memories and tool results reach the model wrapped as data. Before a tool with arguments runs, `assistant/guard.py` checks where its details came from: a call built from that data rather than from your message is refused, unless your message asks for that kind of action (decision 35).
 
@@ -103,7 +103,4 @@ Checked on 25 December 2026. `uv.lock` and `web/package-lock.json` hold the exac
 | Process | Address |
 |---|---|
 | PersonalGPT backend and interface | `127.0.0.1:8765` |
-| llama-server, chat | `127.0.0.1:8766` |
-| llama-server, embeddings | `127.0.0.1:8767` |
-| llama-server, reranker | `127.0.0.1:8768` |
-| llama-server, small model | `127.0.0.1:8769` |
+| Each llama-server (chat, small model, embeddings, reranker, speech) | `127.0.0.1`, a free port picked at start, with a random key per process |

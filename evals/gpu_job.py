@@ -12,6 +12,7 @@ import runpy
 import sys
 import time
 
+from assistant import netguard
 from forge.gpulock import GpuLock
 from forge.paths import ROOT
 
@@ -21,6 +22,7 @@ def main() -> None:
     if len(args) < 3 or args[1] != "--":
         raise SystemExit("usage: python -m evals.gpu_job <job name> -- <module> [arguments]")
     job, module, rest = args[0], args[2], args[3:]
+    netguard.install()  # evaluations need no network: refuse it outright
     lock = GpuLock()
     started = time.perf_counter()
     outcome = "failed"

@@ -53,9 +53,13 @@ describe("an answer that cites nothing still shows what it was given", () => {
     expect(out).toContain("page 2");
   });
 
-  it("does not add the list when the answer cites its passage", () => {
-    const out = html("The troughs close in November [1].", [SOURCE]);
+  it("lists only the cited passages, for widths where the margin is hidden", () => {
+    const other: Source = { ...SOURCE, n: 2, chunk_id: 8, label: "minutes.docx" };
+    const out = html("The troughs close in November [1].", [SOURCE, other]);
     expect(out).not.toContain("This answer cites no passage");
+    expect(out).toContain("answer-inline-sources");
+    expect(out.split("answer-inline-sources")[1]).toContain("allotment.md");
+    expect(out.split("answer-inline-sources")[1]).not.toContain("minutes.docx");
   });
 
   it("adds nothing when there were no passages", () => {

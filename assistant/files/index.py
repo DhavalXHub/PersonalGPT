@@ -523,10 +523,6 @@ class FileIndex:
     def supported(self) -> list[str]:
         return sorted(SUPPORTED)
 
-    async def wait_idle(self) -> None:
-        async with self._scan_lock:
-            return
-
 
 def _blob(vector: Sequence[float]) -> bytes:
     return np.asarray(vector, dtype=np.float32).tobytes()

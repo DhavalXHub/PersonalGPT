@@ -126,7 +126,12 @@ class LocalOnly:
         origin = _header(scope, b"origin")
         if origin is not None and origin not in self.settings.origins:
             return 403, "Requests from other sites are refused."
-        if _header(scope, b"sec-fetch-site") == "cross-site":
+        fetch_site = _header(scope, b"sec-fetch-site")
+        if fetch_site == "cross-site":
+            return 403, "Requests from other sites are refused."
+        # A page on another localhost port is "same-site" and its requests carry the session cookie,
+        # so the API answers only this page's own requests ("same-origin") or a typed address ("none").
+        if path.startswith("/api/") and fetch_site not in (None, "same-origin", "none"):
             return 403, "Requests from other sites are refused."
         if path.startswith("/api/") and path not in PUBLIC_API:
             cookie = _cookie(scope, COOKIE)

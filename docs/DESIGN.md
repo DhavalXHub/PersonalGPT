@@ -219,3 +219,24 @@ the palette no longer lists itself.
 - Still open: the empty state is bare on a 1920 px screen until Files gives it a first action ("Add a
   folder"); the source margin cannot be judged until answers carry sources (Phase 5); the palette
   has no focused option until something is typed.
+
+### Round 4 (Phase 10, round 1)
+
+All nine screens (empty, answer, approval, palette, settings, files, memory, speaking, Forge) at
+768, 1280, 1440 and 1920 px in both themes, 72 screenshots in `.cache/screens/p10-r1c/`. Forge is
+new to the set. Hallmark's audit list was applied by hand alongside (decision 1).
+
+- Visibility of system status 3 → 4: indexing shows "Reading N of M"; answers name model and device;
+  a stopped server now says so instead of asking for a reload (AUDIT 1.5).
+- Help and documentation 3 → 4: the empty conversation gives the three first steps when no folder
+  is added (AUDIT 1.1).
+- Consistency stays 4: Files, Memory and Settings share the 35rem reading column; Forge uses the
+  full width for its charts, as planned.
+- Found: in the first frame after Forge opened, charts were drawn at a guessed 560 px and ran past
+  their cards; they now measure their box before the first paint (`web/e2e/forge.spec.ts`).
+- Found: below the margin's width an answer showed its sources only as small markers (AUDIT 1.2).
+- Hallmark: no gradient text, glow, glass, emoji or sparkle icons, mascot, nested cards or stock
+  phrases; one label ("Invented demo files") and one filled control per screen.
+- Still open: the conversation list can hold many items with the same title (seen with test data);
+  titles come from the first question, and renaming is in the item's menu.
+

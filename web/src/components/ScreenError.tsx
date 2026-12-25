@@ -1,4 +1,4 @@
-import { Component } from "react";
+import { Component, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { Button } from "./Button";
 
@@ -34,11 +34,14 @@ export class ScreenError extends Component<Props, State> {
       <div className="h-full overflow-y-auto">
         <div role="alert" className="mx-auto flex max-w-2xl flex-col gap-4 px-6 py-10">
           <h1 className="text-h1 font-semibold">This screen could not be shown</h1>
-          <p className="max-w-[62ch] text-body text-muted">
-            {stale
-              ? "The app was updated or restarted while this page was open. Reload to get the new version. Nothing you saved is lost."
-              : "Something went wrong while drawing it. Your conversations, files and memories are not affected. Reload to try again."}
-          </p>
+          {stale ? (
+            <StaleReason />
+          ) : (
+            <p className="max-w-[62ch] text-body text-muted">
+              Something went wrong while drawing it. Your conversations, files and memories are not affected. Reload to
+              try again.
+            </p>
+          )}
           <p className="font-mono text-ui text-muted">{error.message}</p>
           <div>
             <Button
@@ -54,4 +57,26 @@ export class ScreenError extends Component<Props, State> {
       </div>
     );
   }
+}
+
+/** A screen's code could not be fetched: either the app was updated, or its server is not running. */
+function StaleReason() {
+  const [server, setServer] = useState<"checking" | "up" | "down">("checking");
+  useEffect(() => {
+    fetch("/api/health", { cache: "no-store" }).then(
+      (r) => {
+        setServer(r.ok ? "up" : "down");
+      },
+      () => {
+        setServer("down");
+      },
+    );
+  }, []);
+  return (
+    <p className="max-w-[62ch] text-body text-muted" aria-live="polite">
+      {server === "down"
+        ? "PersonalGPT's server is not running. Start it with scripts\\start.ps1, then reload this page. Nothing you saved is lost."
+        : "The app was updated or restarted while this page was open. Reload to get the new version. Nothing you saved is lost."}
+    </p>
+  );
 }

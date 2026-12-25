@@ -27,6 +27,8 @@ export function watchErrors(page: Page): string[] {
 
 /** WCAG 2.2 A and AA rules from axe; any violation fails the test with the rule and the elements. */
 export async function expectAccessible(page: Page): Promise<void> {
+  // Check the settled screen: a dialog fading in has, for a moment, colours it never keeps.
+  await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running"));
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
     .analyze();

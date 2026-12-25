@@ -135,7 +135,17 @@ export function Answer({ text, sources, onOpenSource }: AnswerProps) {
             {text}
           </ReactMarkdown>
         </div>
-        {cited.length === 0 && sources.length > 0 && <Uncited sources={sources} onOpen={onOpenSource} />}
+        {cited.length === 0 && sources.length > 0 && (
+          <SourceList caption="This answer cites no passage. It was written from these:" sources={sources} onOpen={onOpenSource} />
+        )}
+        {cited.length > 0 && (
+          <SourceList
+            caption="Sources"
+            className="answer-inline-sources"
+            sources={cited.flatMap((n) => bySource.get(n) ?? [])}
+            onOpen={onOpenSource}
+          />
+        )}
       </div>
       {cited.length > 0 && (
         <aside aria-label="Sources for this answer" style={{ minHeight: marginHeight }} className="answer-margin relative">
@@ -164,11 +174,22 @@ export function Answer({ text, sources, onOpenSource }: AnswerProps) {
   );
 }
 
-/** An answer that cites none of its passages still lists them, so it can be checked against the files. */
-function Uncited({ sources, onOpen }: { sources: Source[]; onOpen: (source: Source) => void }) {
+interface SourceListProps {
+  caption: string;
+  sources: Source[];
+  onOpen: (source: Source) => void;
+  className?: string;
+}
+
+/**
+ * Passages listed under an answer: the cited ones when the margin is too narrow to show them (the class
+ * hides the list once the margin appears), or all of them when the answer cites none, so it can still be
+ * checked against the files.
+ */
+function SourceList({ caption, sources, onOpen, className = "" }: SourceListProps) {
   return (
-    <div className="mt-4 border-t border-line pt-3">
-      <p className="text-caption text-muted">This answer cites no passage. It was written from these:</p>
+    <div className={`mt-4 border-t border-line pt-3 ${className}`}>
+      <p className="text-caption text-muted">{caption}</p>
       <ul className="mt-1.5 flex flex-wrap gap-1.5">
         {sources.map((source) => {
           const where = locationLabel(source);

@@ -243,6 +243,20 @@ def test_a_recording_is_resampled_transcribed_and_not_kept(
     assert not [p for p in stored if p.suffix in (".wav", ".webm", ".ogg")]
 
 
+def test_a_long_recording_stays_in_memory(
+    client: TestClient, ears: MockTranscriber, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 20 s browser recording (3.8 MB) is never spooled to a temporary file on the disk."""
+    import tempfile
+
+    def no_disk(self: tempfile.SpooledTemporaryFile[bytes]) -> None:
+        raise AssertionError("the recording was written to a temporary file")
+
+    monkeypatch.setattr(tempfile.SpooledTemporaryFile, "rollover", no_disk)
+    r = send(client, tone(20.0, 48_000, channels=2), language="en")
+    assert r.status_code == 200 and ears.heard[-1] == (320_000, "en")
+
+
 def test_only_tested_languages_are_accepted(client: TestClient, ears: MockTranscriber) -> None:
     assert send(client, tone(1.0)).json()["language"] == "en"  # the default
     assert set(voice.INPUT_LANGUAGES) == {"en"}  # until the speech evaluation supports more
@@ -426,3 +440,32 @@ def test_a_minute_long_recording_is_accepted(client: TestClient, ears: MockTrans
     assert len(data) > 2 * 1024 * 1024
     assert send(client, data).status_code == 200
     assert ears.heard == [(960_000, "en")]
+
+
+def test_closing_whisper_during_a_transcription_does_not_stall_the_server(tmp_path: Path) -> None:
+    """close() once waited for the transcription's lock on the event loop (Phase 10 review, M6)."""
+    import asyncio
+    import threading
+    import time
+
+    from assistant.engines.whisper import WhisperTranscriber
+
+    stt = WhisperTranscriber(tmp_path, "whisper-small", "cpu")
+    held = threading.Event()
+
+    def transcribing() -> None:
+        with stt._lock:  # pyright: ignore[reportPrivateUsage]
+            held.set()
+            time.sleep(1.0)
+
+    async def scenario() -> float:
+        threading.Thread(target=transcribing).start()
+        held.wait()
+        closing = asyncio.create_task(stt.close())
+        started = time.perf_counter()
+        await asyncio.sleep(0.05)  # other requests keep being served meanwhile
+        tick = time.perf_counter() - started
+        await closing
+        return tick
+
+    assert asyncio.run(scenario()) < 0.5

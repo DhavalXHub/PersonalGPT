@@ -1,6 +1,6 @@
 """The real backend and interface with a scripted mock model and invented data, for browser tests.
 
-Run from the repository root: python -m tests.e2e_server --port 8799
+Run from the repository root: python -m tests.e2e_server --port 8799 [--fresh]
 Everything is stored in a fresh temporary folder that is deleted on exit. Nothing here reads
 personal/ or loads a model. The person, Mira, and her garden are invented.
 """
@@ -235,6 +235,7 @@ def seed_forge(settings: Settings) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8799)
+    parser.add_argument("--fresh", action="store_true", help="no conversations or runs: the first start")
     args = parser.parse_args()
     netguard.install()
     tmp = Path(tempfile.mkdtemp(prefix="pgpt-e2e-"))
@@ -256,8 +257,9 @@ def main() -> None:
             speaker=MockSpeaker(),
         )
         services = build_services(settings, models=manager)
-        seed(services)
-        seed_forge(settings)
+        if not args.fresh:
+            seed(services)
+            seed_forge(settings)
         app = create_app(services)
         logging.getLogger("uvicorn.access").disabled = True
         uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False, log_level="warning")

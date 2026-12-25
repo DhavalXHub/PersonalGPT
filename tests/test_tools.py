@@ -9,7 +9,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from assistant.db import Database
-from assistant.tools import ToolBox, ToolInputError, calculate, check_args, convert
+from assistant.tools import ToolBox, ToolInputError, _number, calculate, check_args, convert
 
 
 @pytest.mark.parametrize(
@@ -129,3 +129,22 @@ def test_every_side_effect_tool_describes_its_action(tmp_path: Path) -> None:
         assert tool.spec.parameters["additionalProperties"] is False
         if tool.side_effect:
             assert tool.describe is not None
+
+
+def test_huge_powers_are_refused_quickly_and_never_reach_the_model_process() -> None:
+    """A nested power once ran for minutes and stalled every request; 9**9999 could not be shown and
+    the error was taken for a crashed model (Phase 10 review, H1)."""
+    import time
+
+    for expression in ("(9**9999)**9999", "9**9999", "((2**100)**100)**100", "2**9999 * 2**9999 * 2**9999"):
+        started = time.perf_counter()
+        with pytest.raises(ToolInputError, match="too large"):
+            _number(calculate(expression))
+        assert time.perf_counter() - started < 0.5
+    assert _number(calculate("2**64")) == "18446744073709551616"
+    assert _number(calculate("1.5**200")) == f"{1.5**200:.10g}"
+
+
+def test_an_empty_notebook_says_none(tmp_path: Path) -> None:
+    run = ToolBox(Database(tmp_path / "t.db")).tools["list_notes_and_todos"].run
+    assert run({}) == "Notes:\n- none\nTo-dos:\n- none"

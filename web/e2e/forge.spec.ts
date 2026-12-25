@@ -18,6 +18,15 @@ test("training view: numbers, curves and a table view", async ({ page }) => {
   for (const title of ["Training loss", "Validation bits per byte", "Speed", "GPU temperature"]) {
     await expect(page.getByRole("img", { name: title, exact: true })).toBeVisible();
   }
+  // Every chart is drawn at its card's width from the first frame, never past the card's edge.
+  for (const width of [1440, 900]) {
+    await page.setViewportSize({ width, height: 900 });
+    const overflow = () =>
+      page.locator("figure.viz svg").evaluateAll((svgs) =>
+        Math.max(...svgs.map((svg) => Number(svg.getAttribute("width")) - (svg.parentElement?.clientWidth ?? 0))),
+      );
+    await expect.poll(overflow).toBeLessThanOrEqual(1);
+  }
   // A finished run cannot be resumed, and nothing is training it, so Stop is off too.
   await expect(page.getByRole("button", { name: "Resume" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Stop" })).toBeDisabled();

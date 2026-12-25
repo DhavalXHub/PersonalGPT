@@ -8,12 +8,13 @@ The GPU is shared with Forge training through the same lock file (`forge.gpulock
 """
 
 import asyncio
+import collections
 import contextlib
 import dataclasses
 import logging
 import os
 import time
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -85,6 +86,8 @@ class ModelManager:
         self._engines: dict[tuple[str, Device], Engine] = {}
         self._vision: set[str] = set()  # chat models whose GPU server has its vision projector loaded
         self._loading = asyncio.Lock()
+        self._users: collections.Counter[int] = collections.Counter()  # answers streaming, by engine
+        self._idle = asyncio.Event()  # set (and replaced) whenever an answer finishes
         # Retrieval models sit on the GPU beside the chat model, or on the CPU while training holds it.
         self._retrieval: dict[tuple[str, Device], Any] = {}
         self._retrieval_lock = asyncio.Lock()
@@ -160,8 +163,11 @@ class ModelManager:
         """Unload GPU models and release the lock when another job asks for the GPU."""
         if not self._we_hold_gpu() or not self.lock.pause_requested():
             return False
-        await self.unload(device="gpu")
-        self.lock.release()
+        # Wait for any load in progress, so a model is never put on the GPU after the lock is given up.
+        # No other path holds two of these locks, so taking all three in this order cannot deadlock.
+        async with self._loading, self._retrieval_lock, self._voice_lock:
+            await self.unload(device="gpu")
+            self.lock.release()
         logs.event("gpu_yielded", job=(self.lock.holder() or {}).get("job"))
         return True
 
@@ -176,8 +182,14 @@ class ModelManager:
         vision projector, loaded only now (its server restarts once) and kept until the GPU is freed."""
         model_id = model_id or DEFAULT_MODEL
         if model_id.startswith("forge:"):
-            device: Device = "cpu" if self.gpu_holder() else "gpu"
-            return Choice(await self._get(model_id, device))
+            if model_id not in {run["id"] for run in forge_runs(self.settings.runs)}:
+                raise ModelUnavailableError(
+                    f"There is no Forge run called {model_id.removeprefix('forge:')}."
+                )
+            free = self.gpu_holder() is None and (self._we_hold_gpu() or self.lock.try_acquire("assistant"))
+            if free:
+                await self._unload_other_gpu_models(model_id)
+            return Choice(await self._get(model_id, "gpu" if free else "cpu"))
         e = entry(model_id)
         if not e.available(self.settings.models):
             raise ModelUnavailableError(f"{e.label} is not downloaded. Run scripts\\setup.ps1 to fetch it.")
@@ -197,6 +209,9 @@ class ModelManager:
         await self._unload_other_gpu_models(model_id)
         await self._make_room_for(e)
         if vision and e.vision and model_id not in self._vision:
+            current = self._engines.get((model_id, "gpu"))
+            if current is not None:
+                await self._wait_idle(current)
             async with self._loading:
                 self._vision.add(model_id)
                 old = self._engines.pop((model_id, "gpu"), None)
@@ -240,10 +255,33 @@ class ModelManager:
                            seconds=round(time.perf_counter() - started, 1))  # fmt: skip
             return self._engines[key]
 
+    @contextlib.contextmanager
+    def using(self, engine: Engine) -> Generator[None]:
+        """Mark an engine busy while an answer streams from it."""
+        self._users[id(engine)] += 1
+        try:
+            yield
+        finally:
+            self._users[id(engine)] -= 1
+            if self._users[id(engine)] <= 0:
+                del self._users[id(engine)]
+            self._idle.set()
+            self._idle = asyncio.Event()
+
+    async def _wait_idle(self, engine: Engine) -> None:
+        """Wait until no answer streams from the engine: a model switch in one conversation then
+        queues behind an answer in another, instead of cutting it off."""
+        while self._users[id(engine)] > 0:
+            await self._idle.wait()
+
     async def _unload_other_gpu_models(self, keep: str) -> None:
-        for mid, dev in list(self._engines):
-            if dev == "gpu" and mid != keep:
-                await self._engines.pop((mid, dev)).close()
+        for key in [k for k in self._engines if k[1] == "gpu" and k[0] != keep]:
+            engine = self._engines.get(key)
+            if engine is None:
+                continue
+            await self._wait_idle(engine)
+            if self._engines.get(key) is engine:
+                await self._engines.pop(key).close()
 
     async def embedder(self) -> Embedder:
         if self._fixed_embedder is not None:
@@ -432,6 +470,8 @@ class ModelManager:
 
     async def restart(self, model_id: str) -> None:
         """Close a chat model's servers so the next answer starts it again (after the style changes)."""
+        for engine in [v for k, v in self._engines.items() if k[0] == model_id]:
+            await self._wait_idle(engine)
         async with self._loading:
             for key in [k for k in self._engines if k[0] == model_id]:
                 await _stop(self._engines.pop(key).close())
@@ -442,7 +482,9 @@ class ModelManager:
             from assistant.engines.forge import ForgeEngine
 
             run = self.settings.runs / model_id.removeprefix("forge:")
-            return ForgeEngine(run, device="cuda" if device == "gpu" else "cpu")
+            engine = ForgeEngine(run, device="cuda" if device == "gpu" else "cpu")
+            await asyncio.to_thread(engine.load)  # off the event loop, and before the turn reads its info
+            return engine
         from assistant.engines.llamacpp import LlamaCppEngine, LlamaServer
 
         e = entry(model_id)

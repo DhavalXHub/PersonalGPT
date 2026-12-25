@@ -70,6 +70,14 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.getByRole("heading", { name: /saved memor/ })).toBeVisible();
       await shoot(page, "7-memory", theme, width);
 
+      await page.goto("/#/forge");
+      await expect(page.getByRole("heading", { name: "Forge studio", level: 1 })).toBeVisible();
+      await expect(page.getByRole("img", { name: "Training loss", exact: true })).toBeVisible();
+      await expect
+        .poll(() => page.locator("figure.viz svg").evaluateAll((svgs) => svgs.every((svg) => Number(svg.getAttribute("width")) <= (svg.parentElement?.clientWidth ?? 0) + 1)))
+        .toBe(true); // charts settle on their cards' width a frame after the layout does
+      await shoot(page, "9-forge", theme, width);
+
       // A spoken question being answered aloud (the mock speaker's audio is long enough to catch).
       await page.goto("/");
       await page.getByRole("button", { name: /^Talk/ }).hover();

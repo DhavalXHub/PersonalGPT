@@ -148,10 +148,10 @@ def test_a_damaged_or_foreign_database_is_refused(tmp_path: Path, settings: Sett
 
     db = Database(settings.personal / "personalgpt.db")
     with pytest.raises(backup.BackupError, match="missing PersonalGPT's tables"):
-        backup.restore_zip(db, settings.personal, archive)
+        backup.restore_zip(db, settings.personal, archive, settings.root)
     archive.write_bytes(b"not a zip")
     with pytest.raises(backup.BackupError, match="not a zip"):
-        backup.restore_zip(db, settings.personal, archive)
+        backup.restore_zip(db, settings.personal, archive, settings.root)
     db.close()
 
 
@@ -163,3 +163,38 @@ def test_a_newer_format_is_refused(client: TestClient, settings: Settings) -> No
         "/api/privacy/restore", files={"file": ("x.zip", hostile(entries, {"format": 99}), "application/zip")}
     )
     assert response.status_code == 400 and "format" in response.json()["detail"]
+
+
+def test_an_export_that_lists_a_system_folder_or_has_a_bad_checksum_is_refused(
+    client: TestClient, settings: Settings, tmp_path: Path
+) -> None:
+    """A crafted export could register C:\\Windows, and a CRC error was a 500 (Phase 10 review)."""
+    import os
+    import sqlite3
+
+    fill(client, settings)
+    original = export(client)
+    db_bytes = zipfile.ZipFile(io.BytesIO(original)).read("personalgpt.db")
+    crafted = tmp_path / "crafted.db"
+    crafted.write_bytes(db_bytes)
+    conn = sqlite3.connect(crafted)
+    conn.execute(
+        "INSERT INTO folders(id, path, added) VALUES ('x', ?, 0)",
+        (os.environ.get("SYSTEMROOT", "C:\\Windows"),),
+    )
+    conn.commit()
+    conn.close()
+    response = client.post(
+        "/api/privacy/restore",
+        files={"file": ("x.zip", hostile({"personalgpt.db": crafted.read_bytes()}), "application/zip")},
+    )
+    assert response.status_code == 400 and "cannot be added" in response.json()["detail"]
+
+    damaged = bytearray(hostile({"personalgpt.db": db_bytes}))
+    at = bytes(damaged).index(b"personalgpt.db") + len(b"personalgpt.db") + 40  # inside the compressed data
+    damaged[at] ^= 0xFF
+    response = client.post(
+        "/api/privacy/restore", files={"file": ("x.zip", bytes(damaged), "application/zip")}
+    )
+    assert response.status_code == 400 and "damaged" in response.json()["detail"]
+    assert [c["title"] for c in client.get("/api/conversations").json()] == ["Bean planting"]

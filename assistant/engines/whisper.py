@@ -70,6 +70,10 @@ class WhisperTranscriber:
         return await asyncio.to_thread(self._run, audio, language)
 
     async def close(self) -> None:
+        # A transcription may hold the lock for many seconds: wait in a thread, not on the event loop.
+        await asyncio.to_thread(self._release)
+
+    def _release(self) -> None:
         with self._lock:
             self._model = self._processor = None
         gc.collect()

@@ -172,6 +172,7 @@ def test_forge_engine_streams_from_a_trained_run(
     run = tmp_path / "run"
     train(cfg, run)
     engine = ForgeEngine(run)
+    engine.load()
     assert engine.info.kind == "forge" and engine.info.notes  # a base model says it only continues text
     params = GenerationParams(max_tokens=8, temperature=0.8, seed=3)
     events = asyncio.run(collect(engine.chat([Message("user", "Mira")], params)))
@@ -180,3 +181,30 @@ def test_forge_engine_streams_from_a_trained_run(
     assert json.loads((run / "summary.json").read_text())["steps"] == 6
     with pytest.raises(ValueError, match="no tool calling"):
         asyncio.run(collect(engine.chat([Message("user", "x")], params, [ToolSpec("t", "d", {})])))
+    asyncio.run(engine.close())
+    assert engine.info.context_tokens > 0 and engine._model is None  # pyright: ignore[reportPrivateUsage]
+
+
+class _NeverReady(ServerSpec):
+    def args(self, port: int, key: str) -> list[str]:
+        return [sys.executable, "-c", "import time; time.sleep(60)"]
+
+
+def test_a_cancelled_load_leaves_no_server_running(tmp_path: Path) -> None:
+    """Switching conversation during a cold load once left llama-server holding GPU memory (review H3)."""
+    server = LlamaServer(_NeverReady(tmp_path / "llama-server.exe", tmp_path / "m.gguf", gpu_layers=0))
+
+    async def scenario() -> int:
+        task = asyncio.create_task(server.start(timeout_s=30))
+        while server.proc is None:
+            await asyncio.sleep(0.05)
+        pid = server.proc.pid
+        await asyncio.sleep(0.5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return pid
+
+    pid = asyncio.run(scenario())
+    assert server.proc is None
+    assert not psutil.pid_exists(pid)

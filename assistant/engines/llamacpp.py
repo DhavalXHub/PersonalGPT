@@ -115,7 +115,20 @@ class LlamaServer:
             stderr=subprocess.DEVNULL,
             creationflags=flags,
         )
-        job().assign(self.proc)
+        try:
+            job().assign(self.proc)
+            await self._wait_ready(timeout_s)
+        except BaseException:
+            # A cancelled load (the user switched conversation) or a failed one must not leave a
+            # server holding GPU memory. Killing is immediate, so it also works while being cancelled.
+            self.proc.kill()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                self.proc.wait(5)  # a killed process exits at once; this is only so its memory is free
+            self.proc = None
+            raise
+
+    async def _wait_ready(self, timeout_s: float) -> None:
+        assert self.proc is not None
         deadline = time.monotonic() + timeout_s
         async with httpx.AsyncClient(timeout=2) as client:
             while True:
@@ -128,7 +141,6 @@ class LlamaServer:
                     if (await client.get(self.url + "/health")).status_code == 200:
                         return
                 if time.monotonic() > deadline:
-                    await self.stop()
                     raise ServerError(
                         f"llama-server did not load {self.spec.model.name} in {timeout_s:.0f} s"
                     )

@@ -183,6 +183,10 @@
     .answer-margin {
       display: block;
     }
+
+    .answer-inline-sources {
+      display: none;
+    }
   }
 
   .prose-answer > * + * {

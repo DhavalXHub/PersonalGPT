@@ -21,6 +21,7 @@ from assistant.engines.base import ToolCall, ToolSpec
 
 MAX_EXPRESSION = 200
 MAX_POWER = 10_000
+MAX_RESULT_BITS = 10_000  # about 3,000 digits: a power is refused before it is worked out if larger
 
 
 class ToolInputError(ValueError):
@@ -107,8 +108,16 @@ def calculate(expression: str) -> float | int:
             return node.value
         if isinstance(node, ast.BinOp) and type(node.op) in _BINARY:
             left, right = walk(node.left), walk(node.right)
-            if isinstance(node.op, ast.Pow) and abs(right) > MAX_POWER:
-                raise ToolInputError("exponent too large")
+            if isinstance(node.op, ast.Pow):
+                if abs(right) > MAX_POWER:
+                    raise ToolInputError("exponent too large")
+                # Nested powers such as (9**9999)**9999 would run for minutes and stall every request.
+                if (
+                    isinstance(left, int)
+                    and isinstance(right, int)
+                    and left.bit_length() * right > MAX_RESULT_BITS
+                ):
+                    raise ToolInputError("the result would be too large to show")
             return _BINARY[type(node.op)](left, right)
         if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY:
             return _UNARY[type(node.op)](walk(node.operand))
@@ -258,7 +267,8 @@ class ToolBox:
                 text = f"The action '{action['summary']}' is waiting for the user's approval. It has not run."
                 return ToolOutcome(text, event, stop_turn=True)
             result = tool.run(args)
-        except ToolInputError as exc:
+        except (ValueError, ArithmeticError) as exc:  # bad input, including ToolInputError: the model is told
+            exc = exc if isinstance(exc, ToolInputError) else ToolInputError(str(exc) or type(exc).__name__)
             return ToolOutcome(
                 f"Error: {exc}", {"type": "tool", "name": call.name, "status": "error", "error": str(exc)}
             )
@@ -426,8 +436,8 @@ class ToolBox:
     def _list_notes(self) -> str:
         notes = self.db.all("SELECT title, body FROM notes ORDER BY updated DESC LIMIT 50")
         todos = self.db.all("SELECT text, done FROM todos ORDER BY created LIMIT 100")
-        lines = ["Notes:"] + [f"- {n['title']}: {n['body']}" for n in notes] or ["- none"]
-        lines += ["To-dos:"] + [f"- [{'x' if t['done'] else ' '}] {t['text']}" for t in todos]
+        lines = ["Notes:"] + ([f"- {n['title']}: {n['body']}" for n in notes] or ["- none"])
+        lines += ["To-dos:"] + ([f"- [{'x' if t['done'] else ' '}] {t['text']}" for t in todos] or ["- none"])
         return "\n".join(lines)
 
     def _add_note(self, args: dict[str, Any]) -> str:
@@ -450,6 +460,8 @@ class ToolBox:
 
 
 def _number(value: float | int) -> str:
+    if isinstance(value, int) and value.bit_length() > MAX_RESULT_BITS:
+        raise ToolInputError("the result would be too large to show")  # long products of big numbers
     if isinstance(value, float) and value.is_integer() and abs(value) < 1e15:
         return str(int(value))
     if isinstance(value, float):

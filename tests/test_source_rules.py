@@ -1,7 +1,9 @@
 """Rules about our own source that a unit test of behaviour would not catch."""
 
 import ast
+import re
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = ("assistant", "evals", "forge", "scripts")
@@ -56,3 +58,38 @@ def test_downloads_take_only_https_from_the_approved_hosts(tmp_path: Path) -> No
         with pytest.raises(VerifyError):
             fetch(url, tmp_path / "x.gguf", 1)
     assert not list(tmp_path.iterdir())
+
+
+def test_a_download_redirected_away_from_https_is_refused(tmp_path: Path, monkeypatch: Any) -> None:
+    import io
+    import urllib.request
+
+    import pytest
+
+    from scripts.download import VerifyError, fetch
+
+    class Redirected(io.BytesIO):
+        status = 200
+
+        def geturl(self) -> str:
+            return "http://cdn.example/x.gguf"
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: Redirected(b"model"))
+    with pytest.raises(VerifyError, match="not https"):
+        fetch("https://huggingface.co/x.gguf", tmp_path / "x.gguf", 5)
+    assert not (tmp_path / "x.gguf").exists()
+
+
+def test_every_evaluation_and_training_entry_point_refuses_the_network() -> None:
+    """The socket guard was once installed in only two evaluations (Phase 10 review, M3)."""
+    entry_points = [
+        "assistant/__main__.py", "evals/gpu_job.py", "evals/runtime.py", "evals/shortlist.py",
+        "evals/speech_eval.py", "evals/style_eval.py", "forge/train.py", "forge/hellaswag.py",
+        "assistant/style_train.py",
+    ]  # fmt: skip
+    for name in entry_points:
+        assert "netguard.install()" in (ROOT / name).read_text(encoding="utf-8"), name
+    runner = (ROOT / "scripts" / "eval.ps1").read_text(encoding="utf-8")
+    direct = set(re.findall(r"Step '[^']+' \(?@\('-m', '([\w.]+)'", runner))
+    wrapped = {m.replace(".", "/") + ".py" for m in direct}
+    assert wrapped <= {*entry_points, "forge/report.py", "forge/ablations.py", "forge/scaling.py"}, wrapped

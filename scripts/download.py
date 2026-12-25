@@ -54,6 +54,9 @@ def fetch(url: str, target: Path, size: int) -> None:
     if done:
         request.add_header("Range", f"bytes={done}-")
     with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310 (host checked above)
+        # Publishers redirect to their own download hosts; whatever the host, the file's hash is checked.
+        if urlparse(response.geturl()).scheme != "https":
+            raise VerifyError(f"{url}: redirected to a download that is not https")
         if done and response.status != 206:
             done = 0
         started, last = time.monotonic(), 0.0

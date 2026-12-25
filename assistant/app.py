@@ -19,6 +19,7 @@ import psutil
 from fastapi import FastAPI, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field, model_validator
+from starlette.formparsers import MultiPartParser
 
 from assistant import backup, style
 from assistant import voice as speech
@@ -233,22 +234,34 @@ class SayBody(BaseModel):
 DEFAULT_VOICE = "af_heart"
 SILENCE_RMS = 0.003  # below this a recording is treated as silence (Whisper invents words for silence)
 
-ALLOWED_SETTINGS = {
-    "theme",
-    "default_model",
-    "thinking",
-    "speech_rate",
-    "voice",
-    "speech_language",
-    "speak_replies",
-    "style_adapter",
-    "send_on_enter",
-    "font_scale",
+# Each setting and the type it must have (web/src/api/types.ts); None clears a setting.
+SETTING_TYPES: dict[str, type | tuple[type, ...]] = {
+    "theme": str,
+    "default_model": str,
+    "thinking": bool,
+    "speech_rate": (int, float),
+    "voice": str,
+    "speech_language": str,
+    "speak_replies": bool,
+    "style_adapter": bool,
+    "send_on_enter": bool,
+    "font_scale": (int, float),
 }
+ALLOWED_SETTINGS = frozenset(SETTING_TYPES)
+
+
+def _fits(value: object, expected: type | tuple[type, ...]) -> bool:
+    """None clears a setting; True is not a number here, although Python counts it as one."""
+    if value is None:
+        return True
+    return isinstance(value, expected) and (expected is bool or not isinstance(value, bool))
 
 
 def create_app(services: Services, token: str | None = None) -> Any:
     s = services
+    # Starlette writes an upload larger than 1 MB to a temporary file while the request runs. Keeping
+    # uploads up to the recording cap in memory means a spoken question never touches the disk.
+    MultiPartParser.spool_max_size = max(MultiPartParser.spool_max_size, speech.MAX_AUDIO_BYTES)
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
@@ -556,6 +569,9 @@ def create_app(services: Services, token: str | None = None) -> Any:
         unknown = set(body.values) - ALLOWED_SETTINGS
         if unknown:
             raise HTTPException(400, f"Unknown setting(s): {', '.join(sorted(unknown))}")
+        wrong = sorted(key for key, value in body.values.items() if not _fits(value, SETTING_TYPES[key]))
+        if wrong:
+            raise HTTPException(400, f"Wrong type for setting(s): {', '.join(wrong)}")
         style_before = _style_model(s)
         for key, value in body.values.items():
             s.db.set_setting(key, value)
@@ -628,7 +644,9 @@ def create_app(services: Services, token: str | None = None) -> Any:
                 while chunk := await file.read(1024 * 1024):
                     out.write(chunk)
             try:
-                result = await asyncio.to_thread(backup.restore_zip, s.db, s.settings.personal, archive)
+                result = await asyncio.to_thread(
+                    backup.restore_zip, s.db, s.settings.personal, archive, s.settings.root
+                )
             except backup.BackupError as exc:
                 raise HTTPException(400, str(exc)) from exc
         s.files.forget_cached_vectors()

@@ -36,6 +36,7 @@ class ForgeEngine:
     _model: GPT | None = None
     _tok: Tokenizer | CharTokenizer | None = None
     _chat: bool = False
+    _context: int = 0
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def load(self) -> None:
@@ -46,12 +47,11 @@ class ForgeEngine:
         self._tok = load_tokenizer(resolve(str(config["tokenizer"])))
         specials = getattr(self._tok, "specials", {})
         self._chat = config.get("stage") == "F6" and all(t in specials for t in CHAT_TOKENS)
+        self._context = model.cfg.block_size
 
     @property
     def info(self) -> EngineInfo:
-        if self._model is None:
-            self.load()
-        assert self._model is not None
+        """What the last load found. Reading it never loads weights, so it is safe after close()."""
         notes = (
             () if self._chat else ("Base model: it continues your text and does not follow instructions.",)
         )
@@ -59,7 +59,7 @@ class ForgeEngine:
             id=f"forge:{self.run_dir.name}",
             label=f"Forge {self.run_dir.name}",
             kind="forge",
-            context_tokens=self._model.cfg.block_size,
+            context_tokens=self._context,
             device="gpu" if self.device == "cuda" else "cpu",
             notes=notes,
         )

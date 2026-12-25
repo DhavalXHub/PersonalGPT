@@ -4,7 +4,7 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 
 ## Status
 
-**Phase:** 4 (assistant), with Phase 3's Forge runs continuing in the background as section 4D allows. Phase 4's measurements are done (shortlist, decision 31; runtime settings and time to first word, decision 32); its last exit item is a full run of the offline check, which needs a gap with the GPU free. Phases 5 and 6 (voice, images, style tuning) are built (decision 10); their measured exits wait for the GPU.
+**Phase:** 10 (find and fix), round 1 done (`docs/AUDIT.md`): 3 high, 12 medium and 8 low findings, all fixed with tests except one low group recorded for round 2. Phases 4 to 9 are built and measured, apart from the full offline check, which needs a gap with the GPU free. Forge: F3's ablation queue is still running in the background (12 of 18 runs done, 3 to resume); F4 to F6 follow.
 
 ### Done
 - Phase 0: machine confirmed (see `docs/BUDGET.md`), versions and licences checked, model options listed; `PLAN.md`, `ARCHITECTURE.md`, `DECISIONS.md`, `BUDGET.md`, `LICENSES.md` and `SECURITY_REVIEW.md` written.
@@ -51,6 +51,11 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
   - **`docs/RUNBOOK.md`:** setup, start, update, backup, restore, delete, logs, offline check, style tuning, problems and uninstall.
 - Your data (section 6H, PR #7, merged into `main` at `6151f30`): Settings → Your data exports everything the app keeps to one zip (the database copied with SQLite's backup API, images and files sent in chats, the style result and adapter), restores from it, and deletes everything after you type "delete everything". Your own folders are never put in the zip or deleted. A restore accepts only the names an export writes and refuses links, parent paths, archives that expand too far, damaged or foreign databases and newer formats, and nothing changes until every check passes. Delete-all vacuums the database so deleted text is gone from the file. Tests: 10 in `tests/test_backup.py` and a Playwright test that exports, deletes and restores through the interface.
 - Evaluations now hold the GPU lock: `python -m evals.gpu_job <name> -- <module> ...` asks training to pause and keeps the request for the whole evaluation, so the model manager never falls back to the CPU model mid-run. `GpuLock.held()` is re-entrant within one process.
+
+- Phase 10 round 1 (`docs/AUDIT.md`, branch `phase-10-round-1`): the app used in a real browser as the five people from section 14, a fresh reviewer that had not seen the code, a design critique of nine screens at four widths in both themes (`docs/DESIGN.md` round 4), and section 11's banned list. Fixed, each with a test:
+  - **High:** the calculator could freeze the server; the GPU lock could be given up while a model loaded; a cancelled load left llama-server holding GPU memory.
+  - **Medium:** a model switch in one conversation cut off another's answer; dropped files did not block `remember`; the socket guard missed most evaluations; pages on other localhost ports could use the API; spoken questions over about five seconds were briefly written to a temporary file, despite "recordings are not saved"; documents that did not match the code; Whisper's close blocked the server; unknown Forge ids; the conversation summary was not wrapped as data; the error page blamed an update when the server had stopped; no first steps for a new user; sources invisible at narrow widths.
+  - **Checks after the fixes:** ruff, ruff format and pyright clean; every fast pytest passes; 17 vitest and 28 Playwright tests pass (9 are the design screenshots, run on demand).
 
 ### Running
 - The shortlist finished (table below in "Next"); the 18 F3 ablation runs started (`runs/f3-queue.log`). `f3-gpt2-s1337` finished its 3,600 steps.

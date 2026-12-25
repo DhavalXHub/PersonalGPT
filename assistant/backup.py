@@ -16,10 +16,12 @@ import sqlite3
 import tempfile
 import time
 import zipfile
+import zlib
 from pathlib import Path
 from typing import Any
 
 from assistant.db import MIGRATIONS, Database
+from assistant.files.paths import FolderError, check_folder
 
 FORMAT = 1
 DIRS = ("uploads", "attachments", "style")
@@ -102,7 +104,7 @@ def _check_members(z: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
     return [m for m in members if not m.is_dir()]
 
 
-def _check_database(path: Path) -> None:
+def _check_database(path: Path, app_root: Path) -> None:
     if path.read_bytes()[:16] != b"SQLite format 3\x00":
         raise BackupError("The database in this archive is not an SQLite database.")
     conn = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
@@ -111,15 +113,22 @@ def _check_database(path: Path) -> None:
             raise BackupError("The database in this archive is damaged.")
         version = int(conn.execute("PRAGMA user_version").fetchone()[0])
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        folders = [r[0] for r in conn.execute("SELECT path FROM folders")] if "folders" in tables else []
     finally:
         conn.close()
     if version > len(MIGRATIONS):
         raise BackupError("This export comes from a newer version of PersonalGPT.")
     if not tables >= REQUIRED_TABLES:
         raise BackupError("The database in this archive is missing PersonalGPT's tables.")
+    for folder in folders:  # the same rules as adding a folder; one on another computer may be missing
+        try:
+            check_folder(str(folder), app_root)
+        except FolderError as exc:
+            if "does not exist" not in str(exc):
+                raise BackupError(f"This export lists a folder that cannot be added: {folder}.") from None
 
 
-def restore_zip(db: Database, personal: Path, archive: Path) -> dict[str, Any]:
+def restore_zip(db: Database, personal: Path, archive: Path, app_root: Path) -> dict[str, Any]:
     """Replace everything with the archive's contents. Nothing changes unless every check passes."""
     try:
         z = zipfile.ZipFile(archive)
@@ -136,9 +145,12 @@ def restore_zip(db: Database, personal: Path, archive: Path) -> dict[str, Any]:
             if not target.is_relative_to(staged.resolve()):
                 raise BackupError("This archive tries to write outside its folder.")
             target.parent.mkdir(parents=True, exist_ok=True)
-            with z.open(m) as src, target.open("wb") as dst:
-                shutil.copyfileobj(src, dst, 1024 * 1024)
-        _check_database(staged / "personalgpt.db")
+            try:
+                with z.open(m) as src, target.open("wb") as dst:
+                    shutil.copyfileobj(src, dst, 1024 * 1024)
+            except (zipfile.BadZipFile, zlib.error, EOFError) as exc:  # a CRC mismatch is BadZipFile
+                raise BackupError("This archive is damaged, so nothing was restored.") from exc
+        _check_database(staged / "personalgpt.db", app_root)
         db.restore_from(staged / "personalgpt.db")
         old = Path(tmp) / "old"
         old.mkdir()

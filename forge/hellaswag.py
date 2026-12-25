@@ -21,6 +21,7 @@ import pyarrow.parquet as pq
 import torch
 import torch.nn.functional as F
 
+from assistant import netguard
 from forge.export import load_run_model
 from forge.model import GPT
 from forge.paths import DATASETS
@@ -115,6 +116,7 @@ def main() -> None:
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--limit", type=int)
     args = parser.parse_args()
+    netguard.install()  # evaluation needs no network: refuse it outright
     lock = contextlib.nullcontext()
     if args.device == "cuda":
         from forge.gpulock import GpuLock

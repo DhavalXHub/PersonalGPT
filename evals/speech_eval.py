@@ -27,7 +27,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from assistant import voice
+from assistant import netguard, voice
 
 ROOT = Path(__file__).resolve().parents[1]
 RAW = ROOT / "datasets" / "raw" / "fleurs"
@@ -392,6 +392,7 @@ def main() -> None:
     parser.add_argument("--model")
     parser.add_argument("--device", choices=["gpu", "cpu"], default="gpu")
     args = parser.parse_args()
+    netguard.install()  # evaluations need no network: refuse it outright
     if args.task == "prepare":
         clips = prepare()
         counts = Counter(f"{c['kind']} {c['lang']}" for c in clips)

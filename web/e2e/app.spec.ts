@@ -199,6 +199,16 @@ test("a screen whose code cannot load shows an error page, not a blank app", asy
   await expect(page.getByRole("heading", { name: "Memory", level: 1 })).toBeVisible();
 });
 
+test("when the server has stopped, the error page says so and how to start it", async ({ page }) => {
+  await page.goto("/");
+  await page.route(/\/assets\/MemoryScreen-[^/]+\.js$/, (route) => route.abort());
+  await page.route("**/api/health", (route) => route.abort());
+  await page.getByRole("link", { name: "Memory" }).click();
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("server is not running");
+  await expect(alert).toContainText("scripts\\start.ps1");
+});
+
 test("a long paste is sent apart as pasted text and shown folded", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/");

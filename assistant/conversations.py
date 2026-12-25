@@ -102,9 +102,6 @@ class Conversations:
             self.db.execute(sql, (*values, now(), cid))
         return self.get(cid)
 
-    def touch(self, cid: str) -> None:
-        self.db.execute("UPDATE conversations SET updated = ? WHERE id = ?", (now(), cid))
-
     def delete(self, cid: str) -> bool:
         return self.db.execute("DELETE FROM conversations WHERE id = ?", (cid,)) > 0
 
@@ -135,12 +132,6 @@ class Conversations:
             )  # fmt: skip
             conn.execute("UPDATE conversations SET updated = ? WHERE id = ?", (t, cid))
         return StoredMessage(mid, pos, role, content, thinking, tool_calls or [], tool_call_id, meta or {}, t)
-
-    def update_message(self, mid: str, content: str, thinking: str, meta: dict[str, Any]) -> None:
-        self.db.execute(
-            "UPDATE messages SET content = ?, thinking = ?, meta = ? WHERE id = ?",
-            (content, thinking, json.dumps(meta), mid),
-        )
 
     def truncate_from(self, cid: str, position: int) -> None:
         """Delete the message at `position` and everything after it (edit and resend, regenerate)."""

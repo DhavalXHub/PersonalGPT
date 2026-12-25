@@ -42,6 +42,8 @@ export function LineChart({ title, series, xLabel, yLabel, format = (y) => y.toP
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
+    // Measure now, before the first paint, rather than drawing at a guessed width until the observer reports.
+    setWidth(Math.max(240, Math.round(el.clientWidth)));
     const observer = new ResizeObserver(([entry]) => {
       if (entry) setWidth(Math.max(240, Math.round(entry.contentRect.width)));
     });

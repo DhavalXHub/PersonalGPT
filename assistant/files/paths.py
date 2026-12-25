@@ -40,9 +40,11 @@ def check_folder(raw: str, app_root: Path) -> Path:
     try:
         folder = path.resolve(strict=True)
     except OSError:
-        raise FolderError("That folder does not exist.") from None
+        raise FolderError(
+            "That folder does not exist. Check the spelling, or copy the path from File Explorer."
+        ) from None
     if not folder.is_dir():
-        raise FolderError("That is a file, not a folder.")
+        raise FolderError("That is a file, not a folder. Add the folder that holds it.")
     if folder.parent == folder:
         raise FolderError("A whole drive is too broad. Add the folders you want instead.")
     for system in _system_dirs():
@@ -65,6 +67,14 @@ def inside(folder: Path, candidate: Path) -> Path | None:
 
 def _is_link(entry: os.DirEntry[str]) -> bool:
     return entry.is_symlink() or entry.is_junction()
+
+
+def readable(folder: Path, path: Path) -> bool:
+    """Whether `walk` would read this file (already resolved, inside `folder`): the same skip rules
+    apply when the model asks for a file by name."""
+    parts = path.relative_to(folder).parts
+    hidden = any(p.lower() in SKIP_DIRS or p.startswith(".") for p in parts[:-1])
+    return not hidden and not path.name.startswith("~$") and path.suffix.lower() in SUPPORTED
 
 
 def walk(folder: Path) -> Iterator[tuple[Path, str | None]]:

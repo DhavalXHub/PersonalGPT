@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+from assistant import netguard
 from assistant.catalog import entry
 from assistant.engines.llamacpp import LlamaCppEngine
 from assistant.models import Device
@@ -183,6 +184,7 @@ def main() -> None:
     )
     parser.add_argument("--rerun", default="", help="tasks to run again, keeping the earlier result")
     args = parser.parse_args()
+    netguard.install()  # evaluations need no network: refuse it outright
     models = [m.strip() for m in args.models.split(",") if m.strip()]
     rerun = frozenset(t.strip() for t in args.rerun.split(",") if t.strip())
     if rerun - set(TASKS):

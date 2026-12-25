@@ -102,9 +102,10 @@ export function FilesScreen() {
   );
 }
 
-function AddFolder({ onAdd }: { onAdd: (path: string) => Promise<void> }) {
+function AddFolder({ onAdd }: { onAdd: (path: string) => Promise<"added" | "already"> }) {
   const [path, setPath] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [already, setAlready] = useState(false);
   const [saving, setSaving] = useState(false);
   return (
     <form
@@ -114,9 +115,11 @@ function AddFolder({ onAdd }: { onAdd: (path: string) => Promise<void> }) {
         if (!path.trim() || saving) return;
         setSaving(true);
         setError(null);
+        setAlready(false);
         onAdd(path.trim()).then(
-          () => {
+          (outcome) => {
             setPath("");
+            setAlready(outcome === "already");
           },
           (e: unknown) => {
             setError(e instanceof Error ? e.message : "The folder could not be added.");
@@ -152,8 +155,10 @@ function AddFolder({ onAdd }: { onAdd: (path: string) => Promise<void> }) {
           {error}
         </p>
       ) : (
-        <p id="folder-help" className="text-caption text-muted">
-          Paste the full path from File Explorer's address bar. Whole drives and system folders are refused.
+        <p id="folder-help" className="text-caption text-muted" aria-live="polite">
+          {already
+            ? "That folder is already in the list below. Use its Read again button to pick up changes."
+            : "Paste the full path from File Explorer's address bar. Whole drives and system folders are refused."}
         </p>
       )}
     </form>

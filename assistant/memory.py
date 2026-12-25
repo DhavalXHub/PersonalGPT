@@ -213,8 +213,10 @@ class MemoryExtension:
     async def run_tool(self, call: ToolCall, ctx: TurnContext) -> ToolOutcome | None:
         if call.name != "remember":
             return None
-        read_files = ctx.options.mode == "files" or any(
-            t.get("name") in ("search_files", "read_file") for t in ctx.meta.get("tools", [])
+        read_files = (
+            ctx.options.mode == "files"
+            or bool(ctx.meta.get("sources"))  # files dropped into the chat are read as documents too
+            or any(t.get("name") in ("search_files", "read_file") for t in ctx.meta.get("tools", []))
         )
         if read_files:
             reason = "memories cannot be suggested while reading files"

@@ -8,7 +8,7 @@ removes the request, and the paused job waits until the lock is free again.
 import json
 import os
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -19,6 +19,9 @@ from forge.paths import RUNS
 
 class GpuBusyError(TimeoutError):
     """The GPU lock stayed taken for longer than the caller was willing to wait."""
+
+
+ASSISTANT_JOB = "assistant"  # the app's job name; training asks it to give the GPU up
 
 
 class GpuLock:
@@ -67,15 +70,36 @@ class GpuLock:
             return False
         return True
 
+    def requester(self) -> str | None:
+        """The job another process is asking the GPU for, if any."""
+        info = _read(self.request_path) if self.pause_requested() else None
+        return None if info is None else str(info.get("job", "another job"))
+
     def withdraw_request(self) -> None:
         info = _read(self.request_path)
         if info is not None and info.get("pid") == os.getpid():
             self.request_path.unlink(missing_ok=True)
 
-    def wait_to_resume(self, job: str, poll: float = 2.0) -> None:
-        """Block until no one is asking for the GPU and the lock can be taken again."""
-        while self.pause_requested() or not self.try_acquire(job):
-            time.sleep(poll)
+    def wait_to_resume(
+        self, job: str, poll: float = 2.0, waiting: Callable[[str], bool] | None = None
+    ) -> bool:
+        """Block until no one else is asking for the GPU and the lock can be taken. The assistant, which
+        keeps the GPU for as long as a model is loaded, is asked to give it up; another job is waited for.
+        `waiting(holder)` runs at each wait; if it returns False, the wait ends and the result is False."""
+        asked = False
+        try:
+            while self.pause_requested() or not self.try_acquire(job):
+                holder = str((self.holder() or {}).get("job", "another job"))
+                if holder == ASSISTANT_JOB and not asked:
+                    self.request_pause(job)
+                    asked = True
+                if waiting is not None and not waiting(holder):
+                    return False
+                time.sleep(poll)
+            return True
+        finally:
+            if asked:
+                self.withdraw_request()
 
     @contextmanager
     def held(self, job: str, timeout: float = 24 * 3600.0) -> Generator[None]:

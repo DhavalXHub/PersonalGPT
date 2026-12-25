@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from unittest import mock
 
 import psutil
 import pytest
@@ -110,6 +111,7 @@ def test_llama_engine_streams_counts_and_survives_cancel(
 CHILD = """
 import asyncio, sys
 from pathlib import Path
+from unittest import mock
 from assistant.engines.llamacpp import LlamaServer, ServerSpec
 async def main():
     s = LlamaServer(ServerSpec(Path(sys.argv[1]), Path(sys.argv[2]), context=128, gpu_layers=0,
@@ -184,6 +186,21 @@ def test_forge_engine_streams_from_a_trained_run(
         asyncio.run(collect(engine.chat([Message("user", "x")], params, [ToolSpec("t", "d", {})])))
     asyncio.run(engine.close())
     assert engine.info.context_tokens > 0 and engine._model is None  # pyright: ignore[reportPrivateUsage]
+    # Closed to free the GPU, it must not load its weights again behind the GPU lock (round 3 review M6).
+    with pytest.raises(RuntimeError, match="was closed"):
+        asyncio.run(collect(engine.chat([Message("user", "Mira")], params)))
+
+    # A failure inside generation reaches the answer; it once ended it as a normal stop (review L6).
+    broken = ForgeEngine(run)
+    broken.load()
+    with (
+        mock.patch(
+            "assistant.engines.forge.stream_text",
+            side_effect=torch.cuda.OutOfMemoryError("CUDA out of memory"),
+        ),
+        pytest.raises(torch.cuda.OutOfMemoryError),
+    ):
+        asyncio.run(collect(broken.chat([Message("user", "Mira")], params)))
 
 
 class _NeverReady(ServerSpec):

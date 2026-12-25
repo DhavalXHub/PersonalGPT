@@ -54,6 +54,18 @@ def test_calculator_reports_wrong_arguments_and_complex_results_as_input_errors(
         calculate(expression)
 
 
+@pytest.mark.parametrize("expression", ["round(1, -400)", "round(1, -10**6)", "round(2.5, 10**6)"])
+def test_calculator_refuses_rounding_to_huge_digit_counts(expression: str) -> None:
+    """round(1, -10**8) works out 10**(10**8) and froze the server (round 3 review H3)."""
+    with pytest.raises(ToolInputError, match="round to at most"):
+        calculate(expression)
+
+
+def test_calculator_still_rounds() -> None:
+    assert calculate("round(1234.5678, 2)") == 1234.57
+    assert calculate("round(1234, -2)") == 1200
+
+
 def test_calculator_reports_division_by_zero() -> None:
     with pytest.raises(ToolInputError):
         calculate("1 / 0")

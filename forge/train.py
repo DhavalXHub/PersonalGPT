@@ -261,16 +261,10 @@ class Run:
             "updated": time.time(),
             **extra,
         }
-        tmp = self.dir / "status.tmp"
-        tmp.write_text(json.dumps(record))
-        tmp.replace(self.dir / "status.json")
+        _write_status(self.dir, record)
 
     def control(self) -> str:
-        path = self.dir / "control.json"
-        try:
-            return str(json.loads(path.read_text()).get("action", "run"))
-        except (FileNotFoundError, json.JSONDecodeError):
-            return "run"
+        return _control(self.dir)
 
     def samples(self) -> None:
         params = SamplingParams(
@@ -293,10 +287,11 @@ def train(
     max_steps: int | None = None,
     on_step: Callable[[int, float], None] | None = None,
 ) -> dict[str, Any]:
-    if lock is not None:
-        lock.wait_to_resume(cfg.run_id)  # before touching the GPU, so a queued run holds no VRAM
+    run_dir = run_dir or RUNS / cfg.run_id
+    if lock is not None and not _take_gpu(cfg, run_dir, lock):
+        return {"run_id": cfg.run_id, "outcome": "stopped", "reason": STOPPED_WAITING}
     try:
-        run = Run(cfg, run_dir or RUNS / cfg.run_id)
+        run = Run(cfg, run_dir)
     except BaseException:
         if lock is not None:
             lock.release()
@@ -391,6 +386,45 @@ def train(
     return summary
 
 
+STOPPED_WAITING = "stop requested from the app while waiting for the GPU"
+
+
+def _control(run_dir: Path) -> str:
+    try:
+        return str(json.loads((run_dir / "control.json").read_text()).get("action", "run"))
+    except (FileNotFoundError, json.JSONDecodeError):
+        return "run"
+
+
+def _take_gpu(cfg: TrainConfig, run_dir: Path, lock: GpuLock) -> bool:
+    """Take the GPU before touching it, so a queued run holds no VRAM. While it waits the run says so,
+    and Stop works: then the result is False."""
+
+    def waiting(holder: str) -> bool:
+        stop = _control(run_dir) == "stop"
+        reason = STOPPED_WAITING if stop else f"waiting for the GPU (held by {holder})"
+        record = {"run_id": cfg.run_id, "stage": cfg.stage, "state": "stopped" if stop else "waiting",
+                  "max_steps": cfg.max_steps, "reason": reason, "updated": time.time()}  # fmt: skip
+        _write_status(run_dir, _read_status(run_dir) | record)
+        return not stop
+
+    return lock.wait_to_resume(cfg.run_id, waiting=waiting)
+
+
+def _read_status(run_dir: Path) -> dict[str, Any]:
+    try:
+        return dict(json.loads((run_dir / "status.json").read_text()))
+    except (FileNotFoundError, json.JSONDecodeError):
+        return {"step": 0}
+
+
+def _write_status(run_dir: Path, record: dict[str, Any]) -> None:
+    run_dir.mkdir(parents=True, exist_ok=True)
+    tmp = run_dir / "status.tmp"
+    tmp.write_text(json.dumps(record))
+    tmp.replace(run_dir / "status.json")
+
+
 def _should_pause(run: Run, guard: TrainingGuard | None, lock: GpuLock | None) -> str:
     action = run.control()
     if action in ("pause", "stop"):
@@ -419,8 +453,8 @@ def _wait(run: Run, guard: TrainingGuard | None, lock: GpuLock | None) -> str:
                 decision = guard.hold()
                 if decision.action is Action.STOP:
                     return decision.reason
-            if lock is not None:
-                lock.wait_to_resume(run.cfg.run_id)
+            if lock is not None and not _take_gpu(run.cfg, run.dir, lock):
+                return STOPPED_WAITING
             run.return_to_device()
             return ""
         time.sleep(2)

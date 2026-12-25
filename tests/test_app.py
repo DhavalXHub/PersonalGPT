@@ -459,7 +459,7 @@ def test_a_switch_that_waited_while_training_took_the_gpu_answers_on_the_cpu(
     settings: Settings, world: World
 ) -> None:
     """A model switch waiting for another tab's answer once loaded its model onto the GPU after training
-    had taken it (round 2 review H2)."""
+    had taken it (round 2 review H2). The hand-over now lets tab A's answer finish (round 3 review M5)."""
     import asyncio
 
     gemma_downloaded(settings)
@@ -472,8 +472,11 @@ def test_a_switch_that_waited_while_training_took_the_gpu_answers_on_the_cpu(
             switch = asyncio.create_task(manager.chat_engine("gemma-4-e4b"))  # tab B waits for it
             await asyncio.sleep(0.1)
             (settings.runs / "gpu.request").write_text(train)
-            assert await manager.yield_gpu_if_asked()
-            (settings.runs / "gpu.lock").write_text(train)  # training takes the GPU
+            handing_over = asyncio.create_task(manager.yield_gpu_if_asked())
+            await asyncio.sleep(0.1)
+            assert not handing_over.done() and not cast(MockEngine, qwen).closed  # tab A finishes first
+        assert await handing_over
+        (settings.runs / "gpu.lock").write_text(train)  # training takes the GPU
         choice = await switch
         assert ("gemma-4-e4b", "gpu") not in world.engines
         assert choice.engine is world.engines[("qwen3.5-0.8b", "cpu")]

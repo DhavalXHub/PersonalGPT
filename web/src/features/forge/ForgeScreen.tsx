@@ -7,6 +7,7 @@ import { Notice } from "../../components/Notice";
 import { Inspector } from "./Inspector";
 import { LineChart } from "./LineChart";
 import type { Series } from "./LineChart";
+import { reasonLine, stateLabel } from "./runText";
 import { SideBySide } from "./SideBySide";
 import type { ConfigFile, RunDetail, RunRow } from "./types";
 
@@ -24,12 +25,6 @@ function duration(seconds: number | undefined): string {
   if (seconds < 60) return `${Math.round(seconds)} s`;
   const m = Math.round(seconds / 60);
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
-}
-
-function stateLabel(run: Pick<RunRow, "state" | "alive">): string {
-  if (run.state === "running" && !run.alive) return "stopped (no trainer)";
-  if (run.state === "paused" && !run.alive) return "paused (trainer closed)";
-  return run.state ?? "unknown";
 }
 
 const fmt = (digits: number) => (v: number) => v.toFixed(digits);
@@ -237,7 +232,9 @@ export function ForgeScreen() {
 function Training({ row, detail, onControl }: { row: RunRow | undefined; detail: RunDetail | null; onControl: (a: "pause" | "resume" | "stop") => void }) {
   if (!row) return <p className="text-ui text-muted">Choose a run.</p>;
   const running = row.alive && row.state === "running";
-  const canResume = row.state !== "done" && !running;
+  const waiting = row.alive && row.state === "waiting"; // its trainer takes the GPU as soon as it can
+  const canResume = row.state !== "done" && !running && !waiting;
+  const reason = reasonLine(row);
   const train = detail?.train ?? [];
   const one = (key: "loss" | "tokens_per_s" | "gpu_temp_c"): Series[] => [
     { name: row.id, slot: 1, points: train.flatMap((t) => { const y = t[key]; return typeof y === "number" ? [{ x: t.step, y }] : []; }) },
@@ -258,7 +255,7 @@ function Training({ row, detail, onControl }: { row: RunRow | undefined; detail:
         <div>
           <h2 className="font-mono text-h3">{row.id}</h2>
           {detail?.config.notes && <p className="text-ui text-muted">{detail.config.notes}</p>}
-          {row.reason && row.state === "paused" && <p className="text-caption text-muted">Paused: {row.reason}</p>}
+          {reason && <p className="text-caption text-muted">{reason}</p>}
         </div>
         <div className="flex gap-2">
           {running ? (

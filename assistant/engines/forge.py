@@ -38,8 +38,11 @@ class ForgeEngine:
     _chat: bool = False
     _context: int = 0
     _lock: threading.Lock = field(default_factory=threading.Lock)
+    _closed: bool = False
 
     def load(self) -> None:
+        if self._closed:  # the manager closed it to free the GPU; loading again would bypass the GPU lock
+            raise RuntimeError(f"Forge {self.run_dir.name} was closed")
         model, config = load_run_model(
             self.run_dir, best=self.best and (self.run_dir / "ckpt" / "best.pt").exists()
         )
@@ -98,6 +101,7 @@ class ForgeEngine:
         queue: asyncio.Queue[str | None] = asyncio.Queue()
         cancel = threading.Event()
         started = time.perf_counter()
+        failed: list[BaseException] = []
 
         def work() -> None:
             with self._lock, torch.inference_mode():
@@ -106,6 +110,8 @@ class ForgeEngine:
                         if cancel.is_set():
                             break
                         loop.call_soon_threadsafe(queue.put_nowait, piece)
+                except Exception as exc:  # noqa: BLE001  (raised again in the answer, below)
+                    failed.append(exc)
                 finally:
                     loop.call_soon_threadsafe(queue.put_nowait, None)
 
@@ -120,6 +126,8 @@ class ForgeEngine:
                 yield TextDelta(piece)
         finally:
             cancel.set()
+        if failed:
+            raise failed[0]
         elapsed = time.perf_counter() - (first or started)
         completion = await self.count_tokens("".join(generated))
         speed = completion / elapsed if elapsed > 0 and completion else None
@@ -134,6 +142,7 @@ class ForgeEngine:
         return len(self._tok.encode(text))
 
     async def close(self) -> None:
+        self._closed = True
         self._model = None
         if self.device == "cuda":
             with contextlib.suppress(RuntimeError):

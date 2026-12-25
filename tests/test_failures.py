@@ -6,6 +6,8 @@ reader is in tests/test_files.py.
 """
 
 import asyncio
+import json
+import os
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from dataclasses import dataclass, field
@@ -22,7 +24,7 @@ from assistant.engines.mock import MockEngine, MockReply
 from assistant.models import ModelManager
 from assistant.services import Services, build_services
 from forge.gpulock import GpuLock
-from tests.test_app import app_settings
+from tests.test_app import World, app_settings
 from tests.test_file_index import make_index
 
 
@@ -285,3 +287,123 @@ def test_lists_and_search_stay_quick_with_1000_conversations(settings: Settings)
         timings[query] = time.perf_counter() - started
         assert len(found) == {"": 200, "carrots": 200, "bed 517": 1, "Garden question 999": 1}.get(query, 0)
     assert max(timings.values()) < 0.25, timings  # with the match inside a join, "bed 517" took 0.68 s
+
+
+def _asked_for_the_gpu(lock: GpuLock, job: str = "style tuning") -> None:
+    """A pause request from another live process (this test's parent stands in for it)."""
+    lock.request_path.write_text(json.dumps({"pid": os.getppid(), "job": job, "since": time.time()}))
+
+
+def test_the_gpu_stays_held_while_a_chat_model_loads_onto_it(settings: Settings) -> None:
+    """The last scan ending let the GPU lock go while the chat model was still loading onto the GPU,
+    so a queued training run could start beside it (round 3 review H1)."""
+    world = World()
+
+    async def scenario() -> None:
+        loading, finish = asyncio.Event(), asyncio.Event()
+
+        async def slow(model_id: str, device: str) -> Engine:
+            if device == "gpu":
+                loading.set()
+                await finish.wait()
+            return await world.factory(model_id, device)
+
+        manager = ModelManager(settings, factory=slow, lock=GpuLock(settings.runs))
+        async with manager.indexing():
+            assert manager.lock.try_acquire("assistant")  # the scan's GPU embedder took the GPU
+            embedder = FakeRetrieval("qwen3-embedding-0.6b")
+            manager._retrieval[(manager.embed_model, "gpu")] = embedder  # pyright: ignore[reportPrivateUsage]
+            turn = asyncio.create_task(manager.chat_engine("qwen3.5-4b"))
+            await loading.wait()
+        assert embedder.server.stopped  # the scan ended while the chat model was still loading
+        assert manager.gpu_holder() is None and manager.lock.holder() is not None  # still ours
+        finish.set()
+        choice = await turn
+        assert choice.notice is None and world.engines[("qwen3.5-4b", "gpu")] is choice.engine
+        await manager.close()
+
+    asyncio.run(scenario())
+
+
+def test_nothing_new_goes_onto_the_gpu_while_another_job_asks_for_it(settings: Settings) -> None:
+    """Chat, search and scans took the GPU back within milliseconds of handing it over, while the job
+    that asked for it polled once a second (round 3 review M5)."""
+    world = World()
+
+    async def scenario() -> None:
+        manager = ModelManager(settings, factory=world.factory, lock=GpuLock(settings.runs))
+        _asked_for_the_gpu(manager.lock)
+        choice = await manager.chat_engine("qwen3.5-4b")
+        assert choice.notice is not None and "on the CPU" in choice.notice
+        assert manager.lock.holder() is None  # the asking job can take it
+        assert manager._retrieval_device() == "cpu"  # pyright: ignore[reportPrivateUsage]
+        manager.lock.request_path.unlink()
+        assert (await manager.chat_engine("qwen3.5-4b")).notice is None  # the GPU again, once nobody asks
+        await manager.close()
+
+    asyncio.run(scenario())
+
+
+def test_handing_the_gpu_over_lets_a_streaming_answer_finish(settings: Settings) -> None:
+    """The hand-over closed GPU models mid-answer ("stopped while answering"); it now waits for the
+    answer, and takes nothing new meanwhile (round 3 review M5)."""
+    world = World()
+
+    async def scenario() -> None:
+        manager = ModelManager(settings, factory=world.factory, lock=GpuLock(settings.runs))
+        engine = (await manager.chat_engine("qwen3.5-4b")).engine
+        with manager.using(engine):
+            _asked_for_the_gpu(manager.lock)
+            handing_over = asyncio.create_task(manager.yield_gpu_if_asked())
+            await asyncio.sleep(0.1)
+            assert not cast(MockEngine, engine).closed and not handing_over.done()
+        assert await handing_over
+        assert cast(MockEngine, engine).closed and manager.lock.holder() is None
+        await manager.close()
+
+    asyncio.run(scenario())
+
+
+def test_models_left_on_the_gpu_without_the_lock_are_unloaded(settings: Settings) -> None:
+    """Whatever path loses the lock, the watcher never leaves a model on the GPU beside another job."""
+    world = World()
+
+    async def scenario() -> None:
+        manager = ModelManager(settings, factory=world.factory, lock=GpuLock(settings.runs))
+        engine = (await manager.chat_engine("qwen3.5-4b")).engine
+        manager.lock.release()
+        holder = GpuLock(settings.runs)
+        holder.lock_path.write_text(
+            json.dumps({"pid": os.getppid(), "job": "f5-fineweb-edu", "since": time.time()})
+        )
+        assert await manager.keep_gpu_rule()
+        assert cast(MockEngine, engine).closed and manager.loaded() == []
+        holder.lock_path.unlink()
+        await manager.close()
+
+    asyncio.run(scenario())
+
+
+def test_a_forge_model_that_fails_on_the_gpu_runs_on_the_cpu_and_says_so(settings: Settings) -> None:
+    """A CUDA error reached the person as raw text, and the lock stayed taken with nothing on the GPU
+    (round 3 review M8)."""
+    (settings.runs / "f2-tinystories" / "ckpt").mkdir(parents=True)
+    (settings.runs / "f2-tinystories" / "ckpt" / "best.pt").write_bytes(b"")  # listed, never loaded here
+    world = World()
+
+    async def factory(model_id: str, device: str) -> Engine:
+        if device == "gpu":
+            raise RuntimeError("CUDA out of memory")
+        return await world.factory(model_id, device)
+
+    async def scenario() -> None:
+        manager = ModelManager(settings, factory=factory, lock=GpuLock(settings.runs))
+        choice = await manager.chat_engine("forge:f2-tinystories")
+        assert (
+            choice.notice
+            == "Forge f2-tinystories did not fit on the GPU, so it runs on the CPU and will be slower."
+        )
+        assert ("forge:f2-tinystories", "cpu") in world.engines and manager.lock.holder() is None
+        await manager.close()
+
+    asyncio.run(scenario())

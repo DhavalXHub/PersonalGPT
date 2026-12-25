@@ -470,3 +470,18 @@ def test_closing_whisper_during_a_transcription_does_not_stall_the_server(tmp_pa
         return tick
 
     assert asyncio.run(scenario()) < 0.5
+
+
+def test_a_closed_whisper_never_loads_its_weights_again(tmp_path: Path) -> None:
+    """Closed to free the GPU, it once loaded itself again on the next request, behind the GPU lock's
+    back (round 3 review M6)."""
+    import asyncio
+
+    import numpy as np
+
+    from assistant.engines.whisper import WhisperTranscriber
+
+    stt = WhisperTranscriber(tmp_path, "whisper-small", "cpu")
+    asyncio.run(stt.close())
+    with pytest.raises(RuntimeError, match="was closed"):
+        asyncio.run(stt.transcribe(np.zeros(16_000, dtype=np.float32), "en"))

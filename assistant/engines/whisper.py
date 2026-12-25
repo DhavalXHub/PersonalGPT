@@ -22,11 +22,15 @@ class WhisperTranscriber:
         self.model_dir, self.model_id, self.device = model_dir, model_id, device
         self._model: Any = None
         self._processor: Any = None
+        self._closed = False
         self._lock = threading.Lock()
         self.load_s: float | None = None
 
     def _load(self) -> tuple[Any, Any]:
         import torch
+
+        if self._closed:  # the manager closed it to free the GPU; loading again would bypass the GPU lock
+            raise RuntimeError(f"{self.model_id} was closed")
         from transformers import WhisperForConditionalGeneration, WhisperProcessor
 
         started = time.monotonic()
@@ -74,6 +78,7 @@ class WhisperTranscriber:
         await asyncio.to_thread(self._release)
 
     def _release(self) -> None:
+        self._closed = True
         with self._lock:
             self._model = self._processor = None
         gc.collect()

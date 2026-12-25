@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import sqlite3
 import time
 import zipfile
 from collections.abc import Generator, Iterator
@@ -69,6 +70,38 @@ def export(client: TestClient) -> bytes:
     assert response.headers["content-type"] == "application/zip"
     assert "attachment" in response.headers["content-disposition"]
     return response.content
+
+
+def test_delete_everything_leaves_no_word_in_the_search_indexes(
+    client: TestClient, settings: Settings
+) -> None:
+    """The full-text indexes keep every word of every message and passage, and deleting the rows only
+    added delete markers: single words stayed in the file after VACUUM (round 3 review H4). The phrase
+    checked before, "runner beans", is never stored side by side, so that check could not see it."""
+    cid = fill(client, settings)
+    events(client.post(f"/api/conversations/{cid}/messages", json={"text": "Is quillerbyfen soil acid?"}))
+    database = settings.personal / "personalgpt.db"
+    with contextlib.closing(sqlite3.connect(database)) as conn, conn:
+        conn.execute(
+            "INSERT INTO folders (id, path, added) VALUES ('f', ?, 0)", (str(settings.personal / "notes"),)
+        )
+        conn.execute(
+            "INSERT INTO files (id, folder_id, path, size, mtime, state)"
+            " VALUES ('x', 'f', 'x.txt', 1, 0, 'done')"
+        )
+        conn.execute(
+            "INSERT INTO sections (id, file_id, ordinal, text) VALUES (1, 'x', 0, 'The marrowvale floods.')"
+        )
+        conn.execute(
+            "INSERT INTO chunks (file_id, section_id, ordinal, start, end, text)"
+            " VALUES ('x', 1, 0, 0, 22, 'The marrowvale floods.')"
+        )
+    stored = b"".join(f.read_bytes() for f in settings.personal.glob("personalgpt.db*"))
+    assert b"quillerbyfen" in stored and b"marrowvale" in stored
+
+    client.post("/api/privacy/delete-all", json={"confirm": "delete everything"})
+    leftover = b"".join(f.read_bytes() for f in settings.personal.glob("personalgpt.db*"))
+    assert b"quillerbyfen" not in leftover and b"marrowvale" not in leftover
 
 
 def test_export_holds_everything_the_app_keeps_and_nothing_else(

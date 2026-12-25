@@ -179,12 +179,16 @@ def restore_zip(
 def delete_everything(db: Database, personal: Path) -> dict[str, int]:
     """Delete every chat, memory, note, to-do, setting, persona and index entry, and the app's files."""
     before = counts(db)
-    tables = [r["name"] for r in db.all("SELECT name FROM sqlite_master WHERE type = 'table'")]
-    plain = [t for t in tables if not t.startswith("sqlite_") and "_fts" not in t]
+    rows = db.all("SELECT name, sql FROM sqlite_master WHERE type = 'table'")
+    search = [r["name"] for r in rows if "USING fts5" in (r["sql"] or "")]
+    plain = [r["name"] for r in rows if not r["name"].startswith("sqlite_") and "_fts" not in r["name"]]
     order = [t for t in DELETE_ORDER if t in plain] + [t for t in plain if t not in DELETE_ORDER]
     with db.transaction() as conn:
         for table in order:
             conn.execute(f"DELETE FROM {table}")  # noqa: S608  (names from sqlite_master)
+        # Deleting rows only adds delete markers to a full-text index; its segments still hold every word.
+        for index in search:
+            conn.execute(f"INSERT INTO {index}({index}) VALUES ('delete-all')")  # noqa: S608
     db.compact()  # VACUUM, so deleted text does not stay in the file's free pages
     for name in DIRS:
         shutil.rmtree(personal / name, ignore_errors=True)

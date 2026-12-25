@@ -21,6 +21,7 @@ from assistant.engines.base import ToolCall, ToolSpec
 
 MAX_EXPRESSION = 200
 MAX_POWER = 10_000
+MAX_ROUND_DIGITS = 308  # the range of a float
 MAX_RESULT_BITS = 10_000  # about 3,000 digits: a power is refused before it is worked out if larger
 
 
@@ -74,6 +75,15 @@ _BINARY: dict[type[ast.operator], Callable[[Any, Any], Any]] = {
     ast.Pow: operator.pow,
 }
 _UNARY: dict[type[ast.unaryop], Callable[[Any], Any]] = {ast.UAdd: operator.pos, ast.USub: operator.neg}
+
+
+def _round(number: float, ndigits: int | None = None) -> float | int:
+    # round(1, -10**8) works out 10**(10**8) first and would stall every request for minutes.
+    if ndigits is not None and abs(ndigits) > MAX_ROUND_DIGITS:
+        raise ToolInputError(f"round to at most {MAX_ROUND_DIGITS} digits")
+    return round(number, ndigits)
+
+
 _FUNCS: dict[str, Callable[..., Any]] = {
     "sqrt": math.sqrt,
     "log": math.log,
@@ -83,7 +93,7 @@ _FUNCS: dict[str, Callable[..., Any]] = {
     "cos": math.cos,
     "tan": math.tan,
     "abs": abs,
-    "round": round,
+    "round": _round,
 }
 _CONSTS = {"pi": math.pi, "e": math.e}
 

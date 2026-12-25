@@ -2,9 +2,13 @@
 
 The GPU is shared with Forge training through the same lock file (`forge.gpulock`):
 - if a training job holds the GPU, chat uses the small model on the CPU and says so;
-- while the assistant holds the GPU, a job that asks for it (a pause request) makes the manager
-  unload its GPU models and release the lock at the next check;
+- while the assistant holds the GPU, a job that asks for it (a pause request) gets it: nothing new
+  goes onto the GPU, answers streaming from it finish, then its models are unloaded and the lock released;
 - if a model fails to load on the GPU (usually out of memory), it is retried on the CPU, with a notice.
+
+Three rules keep this simple (decision 40): `_claim_gpu` is the only way to take the GPU, a load onto
+the GPU counts as use until its engine is registered, and `_release_gpu_if_idle` is the only way to let
+it go. The watcher also unloads anything left on the GPU without the lock.
 """
 
 import asyncio
@@ -25,7 +29,7 @@ from assistant import logs
 from assistant.catalog import CATALOG, ModelEntry, entry
 from assistant.config import Settings
 from assistant.engines.base import Embedder, Engine, Reranker, Speaker, Transcriber
-from forge.gpulock import GpuLock
+from forge.gpulock import ASSISTANT_JOB, GpuLock
 
 Device = Literal["gpu", "cpu"]
 EngineFactory = Callable[[str, Device], Awaitable[Engine]]
@@ -91,6 +95,7 @@ class ModelManager:
         self._engines: dict[tuple[str, Device], Engine] = {}
         self._vision: set[str] = set()  # chat models whose GPU server has its vision projector loaded
         self._loading = asyncio.Lock()
+        self._gpu_loads = 0  # loads onto the GPU in progress: until registered, nothing else shows them
         self._users: collections.Counter[int] = collections.Counter()  # answers streaming, by engine
         self._idle = asyncio.Event()  # set (and replaced) whenever an answer finishes
         # Retrieval models sit on the GPU beside the chat model, or on the CPU while training holds it.
@@ -164,21 +169,57 @@ class ModelManager:
             return None
         return str(holder.get("job", "another job"))
 
+    def _claim_gpu(self) -> bool:
+        """May a model go onto the GPU? Only while no other job holds it or asks for it: while a request
+        waits nothing new goes there, so the hand-over below can finish."""
+        if self.lock.pause_requested():
+            return False
+        return self._we_hold_gpu() or (self.gpu_holder() is None and self.lock.try_acquire(ASSISTANT_JOB))
+
+    @contextlib.contextmanager
+    def _gpu_load(self) -> Generator[None]:
+        self._gpu_loads += 1
+        try:
+            yield
+        finally:
+            self._gpu_loads -= 1
+
+    def _release_gpu_if_idle(self) -> None:
+        """The one place the lock is let go: only when nothing is on the GPU or on its way there."""
+        if not self._gpu_in_use():
+            self.lock.release()
+
     async def yield_gpu_if_asked(self) -> bool:
-        """Unload GPU models and release the lock when another job asks for the GPU."""
+        """Give the GPU to a job that asks for it: nothing new goes onto it (`_claim_gpu`), answers
+        streaming from it finish (each is capped at the answer limit), then its models are unloaded."""
         if not self._we_hold_gpu() or not self.lock.pause_requested():
             return False
-        # Wait for any load in progress, so a model is never put on the GPU after the lock is given up.
-        # No other path holds two of these locks, so taking all three in this order cannot deadlock.
+        for engine in [e for (_, device), e in list(self._engines.items()) if device == "gpu"]:
+            await self._wait_idle(engine)
+        # Loads happen under these locks, so none is in progress once all three are held. No other path
+        # holds two of them, so taking all three in this order cannot deadlock.
         async with self._loading, self._retrieval_lock, self._voice_lock:
             await self.unload(device="gpu")
             self.lock.release()
         logs.event("gpu_yielded", job=(self.lock.holder() or {}).get("job"))
         return True
 
+    async def keep_gpu_rule(self) -> bool:
+        """Models stay on the GPU only while the assistant holds its lock. If the lock was lost anyway,
+        take it back, or unload them so they never sit beside another job's work."""
+        if self._we_hold_gpu() or not self._gpu_in_use() or self._claim_gpu():
+            return False
+        async with self._loading, self._retrieval_lock, self._voice_lock:
+            if self._we_hold_gpu() or self._claim_gpu():
+                return False
+            await self.unload(device="gpu")
+        logs.event("gpu_models_unloaded", logging.WARNING, holder=self.gpu_holder())
+        return True
+
     async def watch(self, interval_s: float = 3.0) -> None:
         while True:
             await self.yield_gpu_if_asked()
+            await self.keep_gpu_rule()
             await asyncio.sleep(interval_s)
 
     # -- engines -----------------------------------------------------------------------------------
@@ -191,15 +232,19 @@ class ModelManager:
                 raise ModelUnavailableError(
                     f"There is no Forge run called {model_id.removeprefix('forge:')}."
                 )
-            free = self.gpu_holder() is None and (self._we_hold_gpu() or self.lock.try_acquire("assistant"))
-            engine = await self._gpu_engine(model_id) if free else None
+            try:
+                engine = await self._gpu_engine(model_id)
+            except Exception as exc:  # noqa: BLE001  (any load failure on the GPU falls back to the CPU, and says so)
+                return await self._cpu_after_gpu_failure(
+                    model_id, f"Forge {model_id.removeprefix('forge:')}", exc
+                )
             return Choice(engine or await self._get(model_id, "cpu"))
         e = entry(model_id)
         if not e.available(self.settings.models):
             raise ModelUnavailableError(f"{e.label} is not downloaded. Run scripts\\setup.ps1 to fetch it.")
         if e.role == "small":
             return Choice(await self._get(model_id, "cpu"))
-        if self.gpu_holder() is not None or not (self._we_hold_gpu() or self.lock.try_acquire("assistant")):
+        if not self._claim_gpu():
             return await self._small_on_cpu(e)
         await self._unload_other_gpu_models(model_id)
         await self._make_room_for(e)
@@ -211,18 +256,18 @@ class ModelManager:
         try:
             engine = await self._gpu_engine(model_id)
         except Exception as exc:  # noqa: BLE001  (any load failure on the GPU falls back to the CPU, and says so)
-            logs.event("gpu_load_failed", logging.WARNING, model=model_id, error=type(exc).__name__)
-            if not self._gpu_in_use():  # what else is on the GPU may be serving another request
-                self.lock.release()
-            return Choice(
-                await self._get(model_id, "cpu"),
-                f"{e.label} did not fit on the GPU, so it runs on the CPU and will be slower.",
-            )
+            return await self._cpu_after_gpu_failure(model_id, e.label, exc)
         return Choice(engine) if engine is not None else await self._small_on_cpu(e)
+
+    async def _cpu_after_gpu_failure(self, model_id: str, label: str, exc: Exception) -> Choice:
+        logs.event("gpu_load_failed", logging.WARNING, model=model_id, error=type(exc).__name__)
+        self._release_gpu_if_idle()  # what else is on the GPU may be serving another request
+        notice = f"{label} did not fit on the GPU, so it runs on the CPU and will be slower."
+        return Choice(await self._get(model_id, "cpu"), notice)
 
     async def _small_on_cpu(self, e: ModelEntry) -> Choice:
         logs.event("cpu_fallback", model=e.id, reason="gpu busy")
-        small, busy = entry(SMALL_MODEL), self.gpu_holder()
+        small, busy = entry(SMALL_MODEL), self.gpu_holder() or self.lock.requester()
         where = f"The GPU is busy with {busy}" if busy else "The GPU is busy"
         notice = f"{where}, so {small.label} answers on the CPU instead of {e.label}."
         return Choice(await self._get(SMALL_MODEL, "cpu"), notice)
@@ -232,17 +277,15 @@ class ModelManager:
         while this waited for another conversation's answer. The check and the load happen under one
         lock, so a model still loading for another conversation is never joined by a second one."""
         while True:
+            if not self._claim_gpu():
+                return None
             await self._unload_other_gpu_models(model_id)
             async with self._loading:
-                ours = self._we_hold_gpu() or (
-                    self.gpu_holder() is None
-                    and not self.lock.pause_requested()
-                    and self.lock.try_acquire("assistant")
-                )
-                if not ours:
+                if not self._claim_gpu():
                     return None
                 if not any(dev == "gpu" and mid != model_id for mid, dev in self._engines):
-                    return await self._load(model_id, "gpu")
+                    with self._gpu_load():
+                        return await self._load(model_id, "gpu")
 
     async def small_engine(self) -> Engine:
         return await self._get(SMALL_MODEL, "cpu")
@@ -343,13 +386,11 @@ class ModelManager:
                     found = self._retrieval.pop((self.embed_model, "gpu"), None)
                 if found is not None:
                     await _stop(found.server.stop())
-                    if not self._gpu_in_use():
-                        self.lock.release()
+                    self._release_gpu_if_idle()
 
     def _gpu_in_use(self) -> bool:
-        return any(dev == "gpu" for _, dev in [*self._engines, *self._retrieval]) or (
-            self._stt is not None and self._stt.device == "gpu"
-        )
+        on_gpu = any(dev == "gpu" for _, dev in [*self._engines, *self._retrieval])
+        return self._gpu_loads > 0 or on_gpu or (self._stt is not None and self._stt.device == "gpu")
 
     async def reranker(self) -> Reranker | None:
         if self._fixed_embedder is not None:
@@ -360,9 +401,7 @@ class ModelManager:
 
     def _retrieval_device(self) -> Device:
         """The GPU unless another job holds it; on the GPU these small models share the lock with chat."""
-        if self.gpu_holder() is not None:
-            return "cpu"
-        return "gpu" if self._we_hold_gpu() or self.lock.try_acquire("assistant") else "cpu"
+        return "gpu" if self._claim_gpu() else "cpu"
 
     async def _retrieval_server(self, model_id: str, mode: Literal["embedding", "rerank"]) -> Any:
         async with self._retrieval_lock:
@@ -373,13 +412,15 @@ class ModelManager:
             for other in [k for k in self._retrieval if k[0] == model_id]:
                 await _stop(self._retrieval.pop(other).server.stop())
             try:
-                found = await self._start_retrieval(model_id, mode, device)
+                with self._gpu_load() if device == "gpu" else contextlib.nullcontext():
+                    found = await self._start_retrieval(model_id, mode, device)
             except ModelUnavailableError:
                 raise
             except Exception:  # a GPU load failure falls back to the CPU
                 if device == "cpu":
                     raise
                 device = "cpu"
+                self._release_gpu_if_idle()
                 found = await self._start_retrieval(model_id, mode, device)
             self._retrieval[(model_id, device)] = found
             return found
@@ -423,15 +464,19 @@ class ModelManager:
                 return self._stt
             from assistant.engines.whisper import WhisperTranscriber
 
-            if self._stt is not None:
-                await self._stt.close()
-                self._stt = None
             e = entry(model_id)
             if not e.available(self.settings.models):
+                self._release_gpu_if_idle()
                 raise ModelUnavailableError(
                     f"{e.label} is not downloaded. Run scripts\\setup.ps1 to fetch it."
                 )
-            self._stt = WhisperTranscriber(e.path(self.settings.models).parent, model_id, device)
+            with self._gpu_load() if device == "gpu" else contextlib.nullcontext():
+                if self._stt is not None:
+                    await self._stt.close()
+                    self._stt = None
+                self._stt = WhisperTranscriber(e.path(self.settings.models).parent, model_id, device)
+            if device == "cpu":
+                self._release_gpu_if_idle()
             return self._stt
 
     async def _make_room_for(self, e: ModelEntry) -> None:
@@ -484,8 +529,8 @@ class ModelManager:
         if device in (None, "cpu") and self._query_embedder is not None:
             await _stop(self._query_embedder.server.stop())
             self._query_embedder = None
-        if device in (None, "gpu") and not self._gpu_in_use():
-            self.lock.release()
+        if device in (None, "gpu"):
+            self._release_gpu_if_idle()
 
     async def close(self) -> None:
         await self.unload()

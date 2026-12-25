@@ -1,11 +1,15 @@
 import dataclasses
 import json
+import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
 import torch
 
 from forge.export import load_run_model
+from forge.gpulock import GpuLock
 from forge.model import ModelConfig
 from forge.sample import write_samples
 from forge.train import Run, TrainConfig, lr_at, train
@@ -137,3 +141,66 @@ def test_offload_to_ram_and_back_keeps_training_identical(
         mp.setattr(Run, "__init__", capture)
         train(cfg, tmp_path / "moved", on_step=offload_midway)
     assert seen == straight
+
+
+# Holds the GPU lock as `job` until asked to pause (or 15 s pass), then saves what the run's status said.
+HOLDER = """
+import json, sys, time
+from pathlib import Path
+from forge.gpulock import GpuLock
+locks, job, status, report = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]), Path(sys.argv[4])
+lock = GpuLock(locks)
+assert lock.try_acquire(job)
+report.write_text(json.dumps({"holding": True}))
+start = time.monotonic()
+while not lock.pause_requested() and time.monotonic() - start < 15:
+    time.sleep(0.05)
+seen = json.loads(status.read_text()) if status.exists() else None
+report.write_text(json.dumps({"asked": lock.pause_requested(), "status": seen}))
+time.sleep(0.3)
+lock.release()
+"""
+
+
+def hold_gpu(tmp_path: Path, job: str, run: Path) -> tuple[subprocess.Popen[bytes], Path]:
+    report = tmp_path / f"{job}.json"
+    args = [str(tmp_path / "locks"), job, str(run / "status.json"), str(report)]
+    holder = subprocess.Popen([sys.executable, "-c", HOLDER, *args])
+    deadline = time.monotonic() + 30
+    while not report.exists():
+        assert time.monotonic() < deadline and holder.poll() is None
+        time.sleep(0.05)
+    return holder, report
+
+
+def test_a_run_asks_the_assistant_for_the_gpu_and_says_it_is_waiting(
+    tmp_path: Path, token_files: tuple[Path, Path, Path], tiny_config: ModelConfig
+) -> None:
+    """The assistant keeps the GPU while a model is loaded, and a run started from the app only waited,
+    so it never started (round 3 review H2)."""
+    run = tmp_path / "run"
+    holder, report = hold_gpu(tmp_path, "assistant", run)
+    summary = train(
+        tiny_train_config(token_files, tiny_config, max_steps=2), run, lock=GpuLock(tmp_path / "locks")
+    )
+    assert holder.wait(timeout=30) == 0
+    seen = json.loads(report.read_text())
+    assert seen["asked"] is True
+    assert seen["status"]["state"] == "waiting" and "held by assistant" in seen["status"]["reason"]
+    assert summary["outcome"] == "done"
+
+
+def test_a_run_waits_for_another_training_job_and_stop_works_meanwhile(
+    tmp_path: Path, token_files: tuple[Path, Path, Path], tiny_config: ModelConfig
+) -> None:
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "control.json").write_text(json.dumps({"action": "stop"}))
+    holder, report = hold_gpu(tmp_path, "f5-other", run)
+    summary = train(tiny_train_config(token_files, tiny_config), run, lock=GpuLock(tmp_path / "locks"))
+    assert summary["outcome"] == "stopped"
+    status = json.loads((run / "status.json").read_text())
+    assert status["state"] == "stopped" and "waiting for the GPU" in status["reason"]
+    holder.terminate()
+    holder.wait(timeout=30)
+    assert "asked" not in json.loads(report.read_text())  # another training job is never asked to pause

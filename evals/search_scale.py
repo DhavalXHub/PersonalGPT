@@ -25,6 +25,7 @@ import numpy as np
 
 from assistant.config import Settings
 from assistant.db import Database, new_id, now
+from assistant.engines.base import embedder_id
 from assistant.files.index import FileIndex
 from assistant.models import ModelManager
 from evals.files_eval import load_questions, pct
@@ -45,7 +46,7 @@ def vocabulary() -> list[str]:
     return sorted(words)
 
 
-def build(db_path: Path, pieces: int, dims: int) -> None:
+def build(db_path: Path, pieces: int, dims: int, model: str) -> None:
     rng = random.Random(SEED)  # noqa: S311  (reproducible test data, not security)
     vectors = np.random.default_rng(SEED)
     words = vocabulary()
@@ -72,8 +73,8 @@ def build(db_path: Path, pieces: int, dims: int) -> None:
                 v = vectors.standard_normal(dims).astype(np.float32)
                 conn.execute(
                     "INSERT INTO chunks(file_id, section_id, ordinal, start, end, text, embedding, "
-                    "embed_model) VALUES (?, ?, ?, 0, ?, ?, ?, 'random')",
-                    (file_id, section, p, len(text), text, (v / np.linalg.norm(v)).tobytes()),
+                    "embed_model) VALUES (?, ?, ?, 0, ?, ?, ?, ?)",
+                    (file_id, section, p, len(text), text, (v / np.linalg.norm(v)).tobytes(), model),
                 )
     db.close()
 
@@ -83,14 +84,16 @@ async def run(pieces: int, queries: int) -> dict[str, Any]:
     try:
         embedder = await manager.embedder()
         dims = len((await embedder.embed(["size"], "query"))[0])
+        model = embedder_id(embedder)  # search uses only vectors stored under the current model's name
         OUT.mkdir(parents=True, exist_ok=True)
-        db_path = OUT / f"pieces-{pieces}-{dims}.db"
+        db_path = OUT / f"pieces-{pieces}-{model}.db"
         if not db_path.exists():
             started = time.monotonic()
-            build(db_path, pieces, dims)
+            build(db_path, pieces, dims, model)
             print(f"built {pieces:,} passages in {time.monotonic() - started:.0f} s")  # noqa: T201
         index = FileIndex(Database(db_path), ROOT, manager.embedder, manager.reranker)
         count = index.db.one("SELECT COUNT(*) AS n FROM chunks")
+        searched = index.db.one("SELECT COUNT(*) AS n FROM chunks WHERE embed_model = ?", (model,))
         asked = [q["question"] for q in load_questions("all")][:queries]
         await index.search(asked[0])  # warm: loads the vectors and both models once
         seconds: list[float] = []
@@ -102,12 +105,17 @@ async def run(pieces: int, queries: int) -> dict[str, Any]:
     finally:
         await manager.close()
     summary = {
-        "passages": count and count["n"], "queries": len(seconds), "vector_dims": dims,
-        "search_p50_s": pct(seconds, 0.5, 3), "search_p95_s": pct(seconds, 0.95, 3),
-        "candidates_reranked": index.candidates, "devices": devices,
+        "passages": count and count["n"],
+        "vectors_searched": searched and searched["n"],
+        "queries": len(seconds),
+        "vector_dims": dims,
+        "search_p50_s": pct(seconds, 0.5, 3),
+        "search_p95_s": pct(seconds, 0.95, 3),
+        "candidates_reranked": index.candidates,
+        "devices": devices,
         "note": "passage vectors are random unit vectors: this measures speed, not quality",
         "command": f"python -m evals.search_scale --pieces {pieces} --queries {queries}",
-    }  # fmt: skip
+    }
     (OUT / f"summary-{pieces}.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     return summary
 

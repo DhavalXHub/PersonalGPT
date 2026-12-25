@@ -1,6 +1,7 @@
 """Rebuild Forge numbers from saved runs.
 
     python -m forge.report runs                     # table of every finished run (runs/report.json)
+    python -m forge.report ledger                   # GPU hours per job and stage (runs/gpu_hours.json)
     python -m forge.report bpb --run runs/<id> [--best] [--device cpu|cuda]
 
 `bpb` reloads the checkpoint and evaluates it on the whole validation file (every non-overlapping
@@ -63,6 +64,28 @@ def markdown(rows: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def gpu_hours(ledger: Path = RUNS / "gpu_ledger.jsonl") -> dict[str, Any]:
+    """GPU hours per job and per stage. A paused job logs a line each time it stops, carrying its
+    running total, so each job counts once at its largest total."""
+    jobs: dict[str, dict[str, Any]] = {}
+    for line in ledger.read_text(encoding="utf-8").splitlines():
+        entry = json.loads(line)
+        job = jobs.setdefault(entry["run_id"], {"stage": entry["stage"], "gpu_seconds": 0.0})
+        job["gpu_seconds"] = max(job["gpu_seconds"], entry["gpu_seconds_total"])
+        job["outcome"] = entry["outcome"]
+    stages: dict[str, float] = {}
+    for job in jobs.values():
+        job["gpu_hours"] = round(job.pop("gpu_seconds") / 3600, 3)
+        stages[job["stage"]] = round(stages.get(job["stage"], 0.0) + job["gpu_hours"], 3)
+    pretraining = round(sum(h for stage, h in stages.items() if stage.startswith("F")), 3)
+    return {
+        "jobs": jobs,
+        "stages": stages,
+        "pretraining": pretraining,
+        "other": round(sum(stages.values()) - pretraining, 3),
+    }
+
+
 def full_bpb(run_dir: Path, best: bool, device_name: str) -> dict[str, Any]:
     model, config = load_run_model(run_dir, best=best)
     cfg = TrainConfig(**config)  # type: ignore[arg-type]
@@ -90,6 +113,7 @@ def main() -> None:
     )
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("runs")
+    sub.add_parser("ledger")
     bpb = sub.add_parser("bpb")
     bpb.add_argument("--run", type=Path, required=True)
     bpb.add_argument("--best", action="store_true")
@@ -97,6 +121,11 @@ def main() -> None:
     args = parser.parse_args()
     if args.action == "runs":
         print(markdown(run_table()))  # noqa: T201
+        return
+    if args.action == "ledger":
+        totals = gpu_hours()
+        (RUNS / "gpu_hours.json").write_text(json.dumps(totals, indent=1) + "\n", encoding="utf-8")
+        print(json.dumps({k: v for k, v in totals.items() if k != "jobs"}, indent=1))  # noqa: T201
         return
     lock = contextlib.nullcontext()
     if args.device == "cuda":

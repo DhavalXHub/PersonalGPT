@@ -1,6 +1,8 @@
 """Experiment scripts: the scaling fit recovers a known law, plots are valid SVG, ablations are matched."""
 
+import json
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -8,6 +10,7 @@ import pytest
 from forge.ablations import LADDER, variants
 from forge.ablations import non_embedding as ablation_params
 from forge.f5 import BUDGET_HOURS, choose
+from forge.report import gpu_hours
 from forge.scaling import fit_power_law
 from forge.svgplot import Plot, Series, render
 
@@ -74,3 +77,18 @@ def test_f5_takes_the_largest_size_that_fits_the_hours_the_memory_and_the_data()
     name, chosen = choose(measured, train_tokens=2_000_000_000)
     assert name == "medium" and chosen["tokens"] == 800e6 and chosen["hours"] <= BUDGET_HOURS
     assert choose(measured, train_tokens=500_000_000)[0] == "small"  # medium needs more tokens than exist
+
+
+def test_gpu_hours_count_a_paused_job_once_at_its_largest_total(tmp_path: Path) -> None:
+    lines = [
+        {"run_id": "f3-a", "stage": "F3", "outcome": "stopped", "gpu_seconds_total": 1800.0},
+        {"run_id": "f3-a", "stage": "F3", "outcome": "done", "gpu_seconds_total": 3600.0},
+        {"run_id": "f4-b", "stage": "F4", "outcome": "done", "gpu_seconds_total": 1800.0},
+        {"run_id": "judge", "stage": "eval", "outcome": "done", "gpu_seconds_total": 7200.0},
+    ]
+    ledger = tmp_path / "ledger.jsonl"
+    ledger.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+    totals = gpu_hours(ledger)
+    assert totals["jobs"]["f3-a"] == {"stage": "F3", "outcome": "done", "gpu_hours": 1.0}
+    assert totals["stages"] == {"F3": 1.0, "F4": 0.5, "eval": 2.0}
+    assert (totals["pretraining"], totals["other"]) == (1.5, 2.0)

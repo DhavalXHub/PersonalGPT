@@ -81,6 +81,10 @@ export function uploadImage(file: File): Promise<{ id: string }> {
   return upload("/api/images", file);
 }
 
+export function uploadRestore<T>(file: File): Promise<T> {
+  return upload("/api/privacy/restore", file);
+}
+
 export function uploadAttachment<T>(conversationId: string, file: File): Promise<T> {
   return upload(`/api/conversations/${conversationId}/attachments`, file);
 }

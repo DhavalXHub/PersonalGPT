@@ -125,6 +125,10 @@ class FileIndex:
         assert row is not None
         return row
 
+    def forget_vectors(self) -> None:
+        """Drop the cached passage vectors (after a restore or delete-all replaced the database)."""
+        self._matrix = None
+
     def remove_folder(self, folder_id: str) -> bool:
         removed = self.db.execute("DELETE FROM folders WHERE id = ?", (folder_id,))
         self._matrix = None

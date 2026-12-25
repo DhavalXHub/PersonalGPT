@@ -29,16 +29,19 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
   - **Speech evaluation:** `evals/speech_eval.py` with 99 clips: 25 recorded FLEURS clips each for English, Hindi and Gujarati, and 24 synthetic Kokoro questions, each labelled.
   - **Fixed on the way:** uploads over 2 MB (dropped files and recordings) were refused by the security layer's JSON limit; the upload routes are now matched exactly.
   - **Tests:** 46 voice test cases in pytest, 5 voice Playwright tests (fake microphone), axe in both themes.
-- Phase 6 style tuning so far (PR #6):
+- Phase 6 style tuning so far (PR #6, merged into `main` at `21c36ae`):
   - `scripts\style-tune.ps1` is the one command: QLoRA on `personal\writing`, GGUF export, comparison with and without the adapter, and the on/off decision (decision 30). Settings shows the result and can switch a winning adapter off.
   - An invented writer, Odile Brannock, with 120 notes on 30 topics, proves it (`evals/style_writer.py`).
   - Checked on the real 0.8B model on the CPU: 2 LoRA steps, export of 144 tensors, and llama-server loaded the adapter and changed its answers. The QLoRA run on the GPU waits for the shortlist.
   - Tests: 15 in `tests/test_style.py` (training on a tiny random Qwen3.5 resumes exactly; export names match gguf-py's table) and 4 app tests.
 - Phase 6 images so far: an image sent to a model that cannot see (any model on the CPU, where the vision projector is not loaded) is no longer passed on; the answer says why. `evals/image_eval.py` draws 26 invented pictures (colours, counts, sizes, digits, shapes) with one-word answers.
 
+- Your data (section 6H, PR #7): Settings → Your data exports everything the app keeps to one zip (the database copied with SQLite's backup API, images and files sent in chats, the style result and adapter), restores from it, and deletes everything after you type "delete everything". Your own folders are never put in the zip or deleted. A restore accepts only the names an export writes and refuses links, parent paths, archives that expand too far, damaged or foreign databases and newer formats, and nothing changes until every check passes. Delete-all vacuums the database so deleted text is gone from the file. Tests: 10 in `tests/test_backup.py` and a Playwright test that exports, deletes and restores through the interface.
+- Evaluations now hold the GPU lock: `python -m evals.gpu_job <name> -- <module> ...` asks training to pause and keeps the request for the whole evaluation, so the model manager never falls back to the CPU model mid-run. `GpuLock.held()` is re-entrant within one process.
+
 ### Running
-- One background queue (`runs/after-f2.log`, then `runs/evals/shortlist.log`, then `runs/f3-queue.log`): F2's bits-per-byte report on the CPU, then the shortlist of five chat models on the GPU (speed and memory gates first, then IFEval, GSM8K, tool calls and languages), then the 18 F3 ablation runs.
-- Qwen3.5 4B finished the shortlist at 53.8 tokens/s and 3,265 MiB VRAM; Gemma 4 E4B is being measured.
+- The shortlist finished (table below in "Next"); the 18 F3 ablation runs started (`runs/f3-queue.log`). `f3-gpt2-s1337` finished its 3,600 steps.
+- An evaluation queue (`runs/eval-queue.log`) pauses F3 and runs, in order: the tool-call rerun with the fixed unit converter (decision 26; both results kept), flash attention and KV-cache settings, time to first word and tokens per second in the app with the network guard on, retrieval for both embedders, speech word error rates and latency, the image questions, and the style-tuning proof on the invented writer. F3 resumes from its checkpoint after each.
 
 ### Next
 - When the shortlist finishes: table into `docs/DECISIONS.md`, choose the default and small models, measure flash attention and KV-cache settings on the default, delete the losers' files, and measure time to first token and tokens per second in the app with the network guard on (Phase 4 exit).

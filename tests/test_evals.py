@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -214,3 +215,18 @@ def test_image_cases_are_valid_pngs_with_one_right_answer() -> None:
         if case["id"] in counts:  # the number of drawn dots matches the expected answer
             dark = (case["image"].sum(axis=2) < 100).sum()
             assert abs(dark / (3.1416 * 24 * 24) - counts[case["id"]]) < 0.2
+
+
+def test_a_rerun_keeps_the_first_result_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from evals import shortlist
+
+    monkeypatch.setattr(shortlist, "OUT", tmp_path)
+    (tmp_path / "m.tools.jsonl").write_text("first\n")
+    tools, maths = {"right_tool_and_arguments": 0.5}, {"accuracy": 0.9}
+    result: dict[str, Any] = {"tasks": {"tools": tools, "gsm8k": maths}}
+    shortlist.keep_before(result, "m", "tools")
+    assert result["tasks"] == {"tools_before": tools, "gsm8k": maths}
+    assert (tmp_path / "m.tools_before.jsonl").read_text() == "first\n"
+    result["tasks"]["tools"] = {"right_tool_and_arguments": 0.8}  # the rerun finished; run it once more
+    shortlist.keep_before(result, "m", "tools")
+    assert result["tasks"]["tools_before"] == tools and "tools" not in result["tasks"]

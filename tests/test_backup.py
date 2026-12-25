@@ -1,0 +1,165 @@
+"""Export everything, restore it, delete everything (section 6H), through the API and on hostile archives."""
+
+import io
+import json
+import zipfile
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from assistant import backup
+from assistant.app import build_services, create_app
+from assistant.config import Settings
+from assistant.models import ModelManager
+from forge.gpulock import GpuLock
+from tests.test_app import BASE, TOKEN, World, app_settings, events
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+
+
+@pytest.fixture
+def settings(tmp_path: Path) -> Settings:
+    return app_settings(tmp_path)
+
+
+@pytest.fixture
+def client(settings: Settings) -> Iterator[TestClient]:
+    world = World()
+    manager = ModelManager(settings, factory=world.factory, lock=GpuLock(settings.runs))
+    app = create_app(build_services(settings, models=manager), token=TOKEN)
+    with TestClient(app, base_url=BASE) as c:
+        c.cookies.set("pgpt_session", TOKEN)
+        yield c
+
+
+def fill(client: TestClient, settings: Settings) -> str:
+    """Invented data of every kind the app keeps."""
+    cid = client.post("/api/conversations", json={"title": "Bean planting"}).json()["id"]
+    events(client.post(f"/api/conversations/{cid}/messages", json={"text": "When do runner beans go out?"}))
+    client.put("/api/settings", json={"values": {"theme": "dark"}})
+    client.post("/api/personas", json={"name": "Gardener", "system_prompt": "Talk about plants."})
+    client.post("/api/images", files={"file": ("leaf.png", PNG)})
+    client.post(f"/api/conversations/{cid}/attachments", files={"file": ("plan.txt", b"Sow beans in May.")})
+    style = settings.personal / "style"
+    style.mkdir(parents=True)
+    (style / "result.json").write_text(json.dumps({"model": "qwen3.5-0.8b", "turn_on": False}))
+    (style / "adapter.gguf").write_bytes(b"GGUF")
+    (style / "checkpoint").mkdir()  # training leftovers are not exported
+    writing = settings.personal / "writing"
+    writing.mkdir()
+    (writing / "mine.txt").write_text("My own writing stays where it is.")
+    return cid
+
+
+def export(client: TestClient) -> bytes:
+    response = client.get("/api/privacy/export")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/zip"
+    assert "attachment" in response.headers["content-disposition"]
+    return response.content
+
+
+def test_export_holds_everything_the_app_keeps_and_nothing_else(
+    client: TestClient, settings: Settings
+) -> None:
+    fill(client, settings)
+    names = set(zipfile.ZipFile(io.BytesIO(export(client))).namelist())
+    assert {"manifest.json", "personalgpt.db", "style/result.json", "style/adapter.gguf"} <= names
+    assert any(n.startswith("uploads/") and n.endswith(".png") for n in names)
+    assert any(n.startswith("attachments/") and n.endswith("plan.txt") for n in names)
+    assert not any("writing" in n or "checkpoint" in n for n in names)
+
+
+def test_delete_everything_then_restore_brings_it_all_back(client: TestClient, settings: Settings) -> None:
+    cid = fill(client, settings)
+    archive = export(client)
+    refused = client.post("/api/privacy/delete-all", json={"confirm": "yes"})
+    assert refused.status_code == 400
+    assert client.get("/api/conversations").json()  # nothing was deleted
+
+    deleted = client.post("/api/privacy/delete-all", json={"confirm": "delete everything"}).json()
+    assert deleted["deleted"]["conversations"] == 1 and deleted["deleted"]["personas"] == 1
+    assert client.get("/api/conversations").json() == []
+    assert client.get("/api/personas").json() == []
+    assert client.get("/api/settings").json()["theme"] is None
+    assert not (settings.personal / "uploads").exists() and not (settings.personal / "style").exists()
+    assert (settings.personal / "writing" / "mine.txt").exists()  # the user's own files are never deleted
+    db_bytes = (settings.personal / "personalgpt.db").read_bytes()
+    assert b"runner beans" not in db_bytes  # vacuumed: the deleted text is gone from the file
+
+    restored = client.post("/api/privacy/restore", files={"file": ("export.zip", archive, "application/zip")})
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["restored"]["conversations"] == 1
+    titles = [c["title"] for c in client.get("/api/conversations").json()]
+    assert titles == ["Bean planting"]
+    texts = [m["content"] for m in client.get(f"/api/conversations/{cid}").json()["messages"]]
+    assert "When do runner beans go out?" in texts
+    assert client.get("/api/settings").json()["theme"] == "dark"
+    assert (settings.personal / "style" / "adapter.gguf").read_bytes() == b"GGUF"
+    assert list((settings.personal / "uploads").glob("*.png"))
+
+
+def hostile(entries: dict[str, bytes], manifest: dict[str, Any] | None = None) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("manifest.json", json.dumps(manifest or {"format": 1}))
+        for name, data in entries.items():
+            z.writestr(name, data)
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("entries", "message"),
+    [
+        ({"personalgpt.db": b"x", "../evil.txt": b"x"}, "not a PersonalGPT export"),
+        ({"personalgpt.db": b"x", "uploads/../../evil.png": b"x"}, "not a PersonalGPT export"),
+        ({"personalgpt.db": b"x", "scripts/run.ps1": b"x"}, "not a PersonalGPT export"),
+        ({"personalgpt.db": b"not a database at all"}, "not an SQLite database"),
+        ({"uploads/" + "a" * 32 + ".png": PNG}, "database is missing"),
+        ({"personalgpt.db": b"\x00" * 50_000_000}, "expands far beyond"),
+    ],
+)
+def test_hostile_archives_change_nothing(
+    client: TestClient, settings: Settings, entries: dict[str, bytes], message: str
+) -> None:
+    fill(client, settings)
+    response = client.post(
+        "/api/privacy/restore", files={"file": ("x.zip", hostile(entries), "application/zip")}
+    )
+    assert response.status_code == 400 and message in response.json()["detail"]
+    assert [c["title"] for c in client.get("/api/conversations").json()] == ["Bean planting"]
+    assert not (settings.root / "evil.txt").exists()
+
+
+def test_a_damaged_or_foreign_database_is_refused(tmp_path: Path, settings: Settings) -> None:
+    import sqlite3
+
+    foreign = tmp_path / "other.db"
+    conn = sqlite3.connect(foreign)
+    conn.execute("CREATE TABLE things (x)")
+    conn.commit()
+    conn.close()
+    archive = tmp_path / "x.zip"
+    archive.write_bytes(hostile({"personalgpt.db": foreign.read_bytes()}))
+    from assistant.db import Database
+
+    db = Database(settings.personal / "personalgpt.db")
+    with pytest.raises(backup.BackupError, match="missing PersonalGPT's tables"):
+        backup.restore_zip(db, settings.personal, archive)
+    archive.write_bytes(b"not a zip")
+    with pytest.raises(backup.BackupError, match="not a zip"):
+        backup.restore_zip(db, settings.personal, archive)
+    db.close()
+
+
+def test_a_newer_format_is_refused(client: TestClient, settings: Settings) -> None:
+    fill(client, settings)
+    z = zipfile.ZipFile(io.BytesIO(export(client)))
+    entries = {n: z.read(n) for n in z.namelist() if n != "manifest.json"}
+    response = client.post(
+        "/api/privacy/restore", files={"file": ("x.zip", hostile(entries, {"format": 99}), "application/zip")}
+    )
+    assert response.status_code == 400 and "format" in response.json()["detail"]

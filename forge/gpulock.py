@@ -76,6 +76,17 @@ class GpuLock:
             time.sleep(poll)
 
     @contextmanager
+    def held(self, job: str, timeout: float = 24 * 3600.0) -> Generator[None]:
+        """Hold the GPU for an evaluation, asking a training run to pause first. Re-entrant: inside a
+        process that already holds the lock it does nothing, and leaves the release to the outer holder."""
+        info = self.holder()
+        if info is not None and info.get("pid") == os.getpid():
+            yield
+            return
+        with self.acquire(job, timeout=timeout, ask_pause=True):
+            yield
+
+    @contextmanager
     def acquire(
         self, job: str, timeout: float = 3600.0, ask_pause: bool = False, poll: float = 1.0
     ) -> Generator[None]:

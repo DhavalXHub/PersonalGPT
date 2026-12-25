@@ -1,8 +1,9 @@
 """Measure every shortlisted chat model: the hard gates first (memory, speed), then the quality tests.
 
-Run:  python -m evals.shortlist [--models a,b] [--limit N] [--device gpu|cpu]
+Run:  python -m evals.shortlist [--models a,b] [--limit N] [--device gpu|cpu] [--rerun tools]
 Writes runs/evals/shortlist/<model>.json (summaries), <model>.<task>.jsonl (every response) and
-table.md. A model's finished tasks are kept, so a stopped run picks up where it left off.
+table.md. A model's finished tasks are kept, so a stopped run picks up where it left off. --rerun runs a
+task again and keeps the earlier result as "<task>_before" (decision 26: tools after the unit fix).
 """
 
 import argparse
@@ -58,7 +59,21 @@ def gates(measured: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-async def evaluate(model_id: str, device: Device, limit: int | None) -> dict[str, Any]:
+def keep_before(result: dict[str, Any], model_id: str, task: str) -> None:
+    """Move a finished task's result aside once, so running it again keeps both."""
+    tasks: dict[str, Any] = result.setdefault("tasks", {})
+    if task in tasks and f"{task}_before" not in tasks:
+        tasks[f"{task}_before"] = tasks.pop(task)
+        old = OUT / f"{model_id}.{task}.jsonl"
+        if old.exists():
+            old.replace(OUT / f"{model_id}.{task}_before.jsonl")
+    else:
+        tasks.pop(task, None)
+
+
+async def evaluate(
+    model_id: str, device: Device, limit: int | None, rerun: frozenset[str] = frozenset()
+) -> dict[str, Any]:
     e = entry(model_id)
     path = OUT / f"{model_id}.json"
     result: dict[str, Any] = {
@@ -68,6 +83,8 @@ async def evaluate(model_id: str, device: Device, limit: int | None) -> dict[str
         "device": device,
         "limit": limit,
     }
+    for task in rerun:
+        keep_before(result, model_id, task)
     tasks: dict[str, Any] = result.setdefault("tasks", {})
     seconds = float(result.get("seconds", 0.0))
     started = time.perf_counter()
@@ -105,8 +122,8 @@ def _num(value: float | None, fmt: str = "{:.1f}") -> str:
 def table(results: list[dict[str, Any]]) -> str:
     head = (
         "| Model | VRAM (MiB) | tok/s short p50 | TTFT short p50 (s) | TTFT 4k p50 (s) | IFEval prompt | "
-        "GSM8K | Right tool + args | No-tool kept | Hindi | Gujarati | Hinglish |\n"
-        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n"
+        "GSM8K | Right tool + args | (before the unit fix) | No-tool kept | Hindi | Gujarati | Hinglish |\n"
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n"
     )
     rows: list[str] = []
     for r in results:
@@ -122,6 +139,7 @@ def table(results: list[dict[str, Any]]) -> str:
             _pct(t.get("ifeval", {}).get("prompt_level_strict")),
             _pct(t.get("gsm8k", {}).get("accuracy")),
             _pct(tools.get("right_tool_and_arguments")),
+            _pct(t.get("tools_before", {}).get("right_tool_and_arguments")),
             _pct(tools.get("no_tool_cases_without_a_call")),
             _pct(lang.get("hi", {}).get("accuracy")),
             _pct(lang.get("gu", {}).get("accuracy")),
@@ -144,12 +162,14 @@ def _ledger(job: str, seconds: float) -> None:
         fh.write(json.dumps(record) + "\n")
 
 
-async def main_async(models: list[str], device: Device, limit: int | None) -> None:
+async def main_async(
+    models: list[str], device: Device, limit: int | None, rerun: frozenset[str] = frozenset()
+) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     results = []
     for model_id in models:
         print(f"[shortlist] {model_id} on {device}", flush=True)  # noqa: T201
-        results.append(await evaluate(model_id, device, limit))
+        results.append(await evaluate(model_id, device, limit, rerun))
         print(f"[shortlist] {model_id} done: {json.dumps(results[-1].get('gates'))}", flush=True)  # noqa: T201
     (OUT / "table.md").write_text(table([_load(OUT / f"{m}.json") for m in models]), encoding="utf-8")
 
@@ -161,15 +181,19 @@ def main() -> None:
     parser.add_argument(
         "--limit", type=int, default=None, help="only the first N items of each test (smoke runs)"
     )
+    parser.add_argument("--rerun", default="", help="tasks to run again, keeping the earlier result")
     args = parser.parse_args()
     models = [m.strip() for m in args.models.split(",") if m.strip()]
+    rerun = frozenset(t.strip() for t in args.rerun.split(",") if t.strip())
+    if rerun - set(TASKS):
+        parser.error(f"unknown task(s): {', '.join(sorted(rerun - set(TASKS)))}")
     if args.device == "cpu":
-        asyncio.run(main_async(models, "cpu", args.limit))
+        asyncio.run(main_async(models, "cpu", args.limit, rerun))
         return
     started = time.perf_counter()
     with GpuLock().acquire("eval shortlist", timeout=6 * 3600, ask_pause=True):
         try:
-            asyncio.run(main_async(models, "gpu", args.limit))
+            asyncio.run(main_async(models, "gpu", args.limit, rerun))
         finally:
             _ledger("eval-shortlist", time.perf_counter() - started)
 

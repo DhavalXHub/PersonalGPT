@@ -7,6 +7,8 @@ temporary database. `assistant.__main__` builds the real one.
 import asyncio
 import contextlib
 import shutil
+import tempfile
+import time
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -14,11 +16,11 @@ from typing import Annotated, Any
 
 import numpy as np
 import psutil
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from assistant import style
+from assistant import backup, style
 from assistant import voice as speech
 from assistant.catalog import CATALOG
 from assistant.chat import ChatService, Extension, TurnOptions, sse
@@ -131,6 +133,10 @@ async def scan_all(s: Services) -> None:
 
 
 # -- request bodies --------------------------------------------------------------------------------
+class DeleteAllBody(BaseModel):
+    confirm: str = Field(max_length=40)
+
+
 class NewConversation(BaseModel):
     title: str = Field("New conversation", max_length=200)
     persona_id: str | None = Field(None, max_length=64)
@@ -511,8 +517,44 @@ def create_app(services: Services, token: str | None = None) -> Any:
     async def get_style() -> dict[str, Any]:
         return style_view(s)
 
+    # -- your data: export, restore, delete everything (section 6H) ------------------------------------
+    from starlette.background import BackgroundTask
+
+    @app.get("/api/privacy/export")
+    async def export_everything() -> FileResponse:
+        s.settings.personal.mkdir(parents=True, exist_ok=True)
+        folder = Path(tempfile.mkdtemp(dir=s.settings.personal, prefix=".export-"))
+        name = f"personalgpt-export-{time.strftime('%Y-%m-%d')}.zip"
+        await asyncio.to_thread(backup.export_zip, s.db, s.settings.personal, folder / name)
+        return FileResponse(
+            folder / name, media_type="application/zip", filename=name,
+            background=BackgroundTask(shutil.rmtree, folder, ignore_errors=True),
+        )  # fmt: skip
+
+    @app.post("/api/privacy/restore")
+    async def restore_everything(file: UploadFile) -> dict[str, Any]:
+        s.settings.personal.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=s.settings.personal, prefix=".restore-") as tmp:
+            archive = Path(tmp) / "export.zip"
+            with archive.open("wb") as out:
+                while chunk := await file.read(1024 * 1024):
+                    out.write(chunk)
+            try:
+                result = await asyncio.to_thread(backup.restore_zip, s.db, s.settings.personal, archive)
+            except backup.BackupError as exc:
+                raise HTTPException(400, str(exc)) from exc
+        s.files.forget_vectors()
+        return result
+
+    @app.post("/api/privacy/delete-all")
+    async def delete_everything(body: DeleteAllBody) -> dict[str, Any]:
+        if body.confirm != "delete everything":
+            raise HTTPException(400, 'Type "delete everything" to confirm.')
+        deleted = await asyncio.to_thread(backup.delete_everything, s.db, s.settings.personal)
+        s.files.forget_vectors()
+        return {"deleted": deleted}
+
     # -- uploads -----------------------------------------------------------------------------------
-    from fastapi import UploadFile
 
     @app.post("/api/images", status_code=201)
     async def upload_image(file: UploadFile) -> dict[str, Any]:

@@ -15,6 +15,7 @@ Usage:
 
 import argparse
 import asyncio
+import contextlib
 import csv
 import json
 import random
@@ -253,9 +254,8 @@ async def stt(model_id: str, device: str) -> dict[str, Any]:
     from forge.gpulock import GpuLock
 
     lock = GpuLock(ROOT / "runs")
-    if device == "gpu" and not lock.try_acquire("speech eval"):
-        raise SystemExit("The GPU is busy; run this when runs/gpu.lock is free.")
-    try:
+    held = lock.held("speech eval") if device == "gpu" else contextlib.nullcontext()
+    with held:
         before = _gpu_used_mib() if device == "gpu" else None
         engine = WhisperTranscriber(entry(model_id).path(ROOT / "models").parent, model_id, device)
         rows: list[dict[str, Any]] = []
@@ -272,9 +272,6 @@ async def stt(model_id: str, device: str) -> dict[str, Any]:
             peak = round(torch.cuda.max_memory_reserved() / 2**20)
         after = _gpu_used_mib() if device == "gpu" else None
         await engine.close()
-    finally:
-        if device == "gpu":
-            lock.release()
     first, rest = rows[0], rows[1:]
     groups: dict[str, Any] = {}
     for lang in FLEURS:

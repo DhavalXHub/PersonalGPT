@@ -191,6 +191,31 @@ class Database:
             (key, json.dumps(value)),
         )
 
+    def backup_to(self, path: Path) -> None:
+        """A consistent copy of the whole database in another file (SQLite's online backup)."""
+        dest = sqlite3.connect(path)
+        try:
+            with self._lock:
+                self._conn.backup(dest)
+        finally:
+            dest.close()
+
+    def restore_from(self, path: Path) -> None:
+        """Replace this database's contents with another file's, then bring its schema up to date."""
+        src = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+        try:
+            with self._lock:
+                src.backup(self._conn)
+        finally:
+            src.close()
+        self.migrate()
+
+    def compact(self) -> None:
+        """Rewrite the file without free pages, so deleted rows cannot be read from it afterwards."""
+        with self._lock:
+            self._conn.execute("VACUUM")
+            self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
     def close(self) -> None:
         with self._lock:
             self._conn.close()

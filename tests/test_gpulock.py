@@ -54,3 +54,14 @@ def test_pause_request_is_seen_by_other_processes(tmp_path: Path) -> None:
             child.kill()
     del child  # closes the process handle, as a crashed requester would leave none open
     assert not lock.pause_requested()  # the requester died, so its request is dropped
+
+
+def test_held_is_reentrant_and_leaves_the_release_to_the_outer_holder(tmp_path: Path) -> None:
+    lock = GpuLock(tmp_path)
+    with lock.held("outer"):
+        with lock.held("inner"):
+            holder = lock.holder()
+            assert holder is not None and holder["job"] == "outer"
+        assert lock.holder() is not None  # the inner hold did not release it
+    assert lock.holder() is None
+    assert not lock.request_path.exists()  # the pause request was withdrawn

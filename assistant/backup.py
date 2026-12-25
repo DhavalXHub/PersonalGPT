@@ -1,0 +1,165 @@
+"""Export everything the app keeps to one zip, restore from it, and delete everything (section 6H).
+
+What the app keeps: the SQLite database (chats, memories, notes, to-dos, settings, personas and the
+file index), images sent in chats (`uploads/`), files dropped into chats (`attachments/`) and the
+style-tuning result and adapter (`style/`). Your own folders, such as `personal/writing` or folders
+added to My files, are never put in the zip and never deleted: they stay where they are.
+
+A restore accepts only the names an export writes, refuses links, absolute or parent paths and
+archives that expand far beyond their size, and checks the database before anything is replaced.
+"""
+
+import json
+import re
+import shutil
+import sqlite3
+import tempfile
+import time
+import zipfile
+from pathlib import Path
+from typing import Any
+
+from assistant.db import MIGRATIONS, Database
+
+FORMAT = 1
+DIRS = ("uploads", "attachments", "style")
+STYLE_FILES = ("result.json", "adapter.gguf", "table.md")
+MAX_MEMBERS = 100_000
+MAX_TOTAL_BYTES = 8 * 1024**3
+MAX_RATIO = 200  # a member may expand at most 200 times (text compresses well; bombs expand far more)
+REQUIRED_TABLES = {"conversations", "messages", "memories", "settings", "personas", "folders"}
+_NAME = re.compile(
+    r"^(?:manifest\.json|personalgpt\.db"
+    r"|uploads/[0-9a-f]{32}\.(?:png|jpg|gif|webp)"
+    r"|attachments/[A-Za-z0-9_-]{1,64}/[^\\:*?\"<>|]{1,400}"
+    r"|style/(?:result\.json|adapter\.gguf|table\.md))$"
+)
+# Deleting children before parents keeps foreign keys happy; tables added later are wiped at the end.
+DELETE_ORDER = ["pending_actions", "todos", "notes", "memories", "chunks", "sections", "files", "folders",
+                "messages", "conversations", "personas", "settings"]  # fmt: skip
+
+
+class BackupError(ValueError):
+    pass
+
+
+def counts(db: Database) -> dict[str, int]:
+    return {
+        t: int((db.one(f"SELECT COUNT(*) AS n FROM {t}") or {"n": 0})["n"])  # noqa: S608  (fixed names)
+        for t in ("conversations", "messages", "memories", "notes", "todos", "personas", "folders")
+    }
+
+
+def _files(personal: Path) -> list[tuple[Path, str]]:
+    out: list[tuple[Path, str]] = []
+    for name in ("uploads", "attachments"):
+        base = personal / name
+        if base.is_dir():
+            out += [
+                (p, f"{name}/{p.relative_to(base).as_posix()}")
+                for p in sorted(base.rglob("*"))
+                if p.is_file()
+            ]
+    out += [(personal / "style" / f, f"style/{f}") for f in STYLE_FILES if (personal / "style" / f).is_file()]
+    return out
+
+
+def export_zip(db: Database, personal: Path, out: Path) -> dict[str, Any]:
+    """Write everything to `out`. The database is copied with SQLite's backup API, so it is consistent."""
+    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
+        snapshot = Path(tmp) / "personalgpt.db"
+        db.backup_to(snapshot)
+        manifest = {"format": FORMAT, "created": time.time(), "schema": len(MIGRATIONS), "counts": counts(db)}
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("manifest.json", json.dumps(manifest, indent=1))
+            z.write(snapshot, "personalgpt.db")
+            for path, name in _files(personal):
+                z.write(path, name)
+    return manifest
+
+
+def _check_members(z: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
+    members = z.infolist()
+    if len(members) > MAX_MEMBERS:
+        raise BackupError("This archive has too many files to be a PersonalGPT export.")
+    total = 0
+    for m in members:
+        if m.is_dir():
+            continue
+        name = m.filename
+        if not _NAME.match(name) or ".." in name.split("/") or name.startswith("/"):
+            raise BackupError(f"This is not a PersonalGPT export: it contains {name[:80]!r}.")
+        if (m.external_attr >> 16) & 0o170000 == 0o120000:
+            raise BackupError("This archive contains a link, which an export never does.")
+        if m.compress_size and m.file_size / m.compress_size > MAX_RATIO and m.file_size > 1_000_000:
+            raise BackupError("This archive expands far beyond its size, so it was not opened.")
+        total += m.file_size
+    if total > MAX_TOTAL_BYTES:
+        raise BackupError("This archive would take more than 8 GB, so it was not opened.")
+    names = {m.filename for m in members}
+    if "manifest.json" not in names or "personalgpt.db" not in names:
+        raise BackupError("This is not a PersonalGPT export: the manifest or the database is missing.")
+    return [m for m in members if not m.is_dir()]
+
+
+def _check_database(path: Path) -> None:
+    if path.read_bytes()[:16] != b"SQLite format 3\x00":
+        raise BackupError("The database in this archive is not an SQLite database.")
+    conn = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+    try:
+        if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise BackupError("The database in this archive is damaged.")
+        version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    finally:
+        conn.close()
+    if version > len(MIGRATIONS):
+        raise BackupError("This export comes from a newer version of PersonalGPT.")
+    if not tables >= REQUIRED_TABLES:
+        raise BackupError("The database in this archive is missing PersonalGPT's tables.")
+
+
+def restore_zip(db: Database, personal: Path, archive: Path) -> dict[str, Any]:
+    """Replace everything with the archive's contents. Nothing changes unless every check passes."""
+    try:
+        z = zipfile.ZipFile(archive)
+    except zipfile.BadZipFile as exc:
+        raise BackupError("This file is not a zip archive.") from exc
+    with z, tempfile.TemporaryDirectory(dir=personal) as tmp:
+        members = _check_members(z)
+        manifest = json.loads(z.read("manifest.json"))
+        if not isinstance(manifest, dict) or manifest.get("format") != FORMAT:
+            raise BackupError("This export's format is not one this version can read.")
+        staged = Path(tmp) / "staged"
+        for m in members:
+            target = (staged / m.filename).resolve()
+            if not target.is_relative_to(staged.resolve()):
+                raise BackupError("This archive tries to write outside its folder.")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(m) as src, target.open("wb") as dst:
+                shutil.copyfileobj(src, dst, 1024 * 1024)
+        _check_database(staged / "personalgpt.db")
+        db.restore_from(staged / "personalgpt.db")
+        old = Path(tmp) / "old"
+        old.mkdir()
+        for name in DIRS:
+            if (personal / name).exists():
+                (personal / name).replace(old / name)
+            if (staged / name).exists():
+                (staged / name).replace(personal / name)
+    return {"restored": counts(db), "exported": manifest.get("created")}
+
+
+def delete_everything(db: Database, personal: Path) -> dict[str, int]:
+    """Delete every chat, memory, note, to-do, setting, persona and index entry, and the app's files."""
+    before = counts(db)
+    tables = [r["name"] for r in db.all("SELECT name FROM sqlite_master WHERE type = 'table'")]
+    plain = [t for t in tables if not t.startswith("sqlite_") and "_fts" not in t]
+    order = [t for t in DELETE_ORDER if t in plain] + [t for t in plain if t not in DELETE_ORDER]
+    with db.transaction() as conn:
+        for table in order:
+            conn.execute(f"DELETE FROM {table}")  # noqa: S608  (names from sqlite_master)
+    db.compact()  # VACUUM, so deleted text does not stay in the file's free pages
+    for name in DIRS:
+        shutil.rmtree(personal / name, ignore_errors=True)
+    return before

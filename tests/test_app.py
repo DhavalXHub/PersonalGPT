@@ -1,5 +1,6 @@
 """Backend API and local-server security, with the mock engine and a temporary database."""
 
+import asyncio
 import json
 import os
 import time
@@ -428,3 +429,33 @@ def test_health_reports_its_checks(client: TestClient) -> None:
     assert health["checks"]["database"] is True and health["checks"]["disk"] is True
     assert set(health) == {"ok", "checks", "disk_free_gb", "gpu_busy_with"}
     assert health["ok"] == all(health["checks"].values())
+
+
+def test_the_vision_projector_loads_only_when_an_image_comes(settings: Settings) -> None:
+    binary = settings.models / "engines" / "llama.cpp-b1" / "llama-server.exe"
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"")
+    made: list[MockEngine] = []
+
+    async def factory(_model_id: str, _device: str) -> Engine:
+        made.append(MockEngine(lambda _m, _t: MockReply("ok")))
+        return made[-1]
+
+    manager = ModelManager(settings, factory=factory, lock=GpuLock(settings.runs))
+    e = entry("qwen3.5-4b")
+
+    async def go() -> None:
+        assert manager.chat_spec(e, "gpu").mmproj is None  # text turns: no projector
+        first = (await manager.chat_engine("qwen3.5-4b")).engine
+        assert (await manager.chat_engine("qwen3.5-4b")).engine is first
+        seeing = (await manager.chat_engine("qwen3.5-4b", vision=True)).engine
+        assert seeing is not first and made[0].closed  # restarted once, with the projector
+        assert manager.chat_spec(e, "gpu").mmproj == e.mmproj_path(settings.models)
+        assert (await manager.chat_engine("qwen3.5-4b", vision=True)).engine is seeing
+        assert (await manager.chat_engine("qwen3.5-4b")).engine is seeing  # kept for later turns
+        assert manager.chat_spec(e, "cpu").mmproj is None
+        await manager.unload("gpu")
+        assert manager.chat_spec(e, "gpu").mmproj is None  # freeing the GPU drops it
+        assert len(made) == 2
+
+    asyncio.run(go())

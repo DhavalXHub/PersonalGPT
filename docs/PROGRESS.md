@@ -50,15 +50,11 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 - An evaluation queue (`runs/eval-queue.log`) pauses F3 and runs, in order: the tool-call rerun with the fixed unit converter (decision 26; both results kept), flash attention and KV-cache settings, time to first word and tokens per second in the app with the network guard on, retrieval for both embedders, speech word error rates and latency, the image questions, and the style-tuning proof on the invented writer. F3 resumes from its checkpoint after each.
 
 ### Next
-- When the shortlist finishes: table into `docs/DECISIONS.md`, choose the default and small models, measure flash attention and KV-cache settings on the default, delete the losers' files, and measure time to first token and tokens per second in the app with the network guard on (Phase 4 exit).
+- **Done:** the shortlist table is in `docs/DECISIONS.md` (decision 31): Qwen3.5 4B is the default, Qwen3.5 0.8B the small model; the four losers' files are deleted. The vision projector now loads only for a turn with an image (it had loaded with every chat model), as section 6C asks; a test checks it.
+- In the evaluation queue now: flash attention and KV-cache settings on the default, then time to first word and tokens per second in the app with the network guard on (Phase 4 exit), then retrieval, speech, images and the style proof.
 - When F3 finishes: ablation table, layout choice, then F4 scaling runs and fit, then F5.
-- When the GPU is free:
-  - `python -m evals.files_eval retrieval` for both embedders; choose one and the "not in your files" threshold on the tuning split.
-  - Measure the VRAM of chat, embedder and reranker together (decision 24).
-  - Then `answers` on the test split, `evals.memory_eval`, and the hidden-instruction run (Phase 5 exit).
-  - Then the speech runs: `python -m evals.speech_eval stt --model whisper-large-v3-turbo --device gpu` (word error rates, VRAM, and the Hindi and Gujarati decision), `stt --model whisper-small --device cpu`, and `latency` (end of speech to the first spoken word) with the chosen chat model.
-  - Then `python -m evals.image_eval` (26 invented pictures through the vision projector; Phase 6 "an image question works or is listed").
-  - Then `scripts\style-tune.ps1 -Samples datasets\style\invented -Out runs\style\invented` (the style-tuning proof).
+- After the queue: choose the embedder and the "not in your files" threshold on the tuning split; measure the VRAM of chat, embedder and reranker together (decision 24); then `answers` on the test split, `evals.memory_eval` and the hidden-instruction run (Phase 5 exit); the Hindi and Gujarati speech decision.
+- In a gap with the GPU free and nothing else running: the full offline check (`scripts\check-offline.ps1`).
 
 - **First offline check** (`runs/offline-check/20261225-081241.json`, run while an evaluation held the GPU, so the app answered with Qwen3.5 0.8B on the CPU): 0 outside connections recorded, but the watcher stopped partway through, when Windows ran out of commit memory ("the paging file is too small"). So this run does not prove the whole session. Chat, "not in your files", speech in and out, and export passed. The image check could not pass on the CPU, which has no vision projector. The files and memory failures were mistakes in the check script, now fixed. The tool check failed because the 0.8B model answered without calling the calculator. The watcher now keeps going after such an error and counts it, and a run with any failed look fails. The full run waits for a gap with the GPU free (after F3), and runs alone, because running the app's CPU models beside an evaluation used too much memory.
 
@@ -66,7 +62,7 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 - Nothing.
 
 ### Needs you
-- **C: has 17.0 GB free, below the 20 GB floor** (it rose to about 23.6 GB around 05:20, then fell about 6.5 GB within an hour). This project's caches and temporary folders all point at `D:\PersonalGpt\.cache`; the Windows page file was smaller than before (20.6 GB allocated, against 24.7 GB earlier), and the Playwright browsers and uv caches on C: date from before this project. I did not search the rest of C: for the cause, because the rules forbid reading your files outside this folder. Please check what grew (Settings → System → Storage) and free space if you can. The training guard stops GPU jobs if C: drops below 12 GB.
+- **C: dropped to 17.0 GB free earlier tonight, below the 20 GB floor; at 08:20 it was back to 28.8 GB.** This project writes its caches and temporary files to `D:\PersonalGpt\.cache`, and I did not look elsewhere on C: (the rules forbid reading your files outside this folder). If it drops again, Settings → System → Storage shows what grew. The training guard stops GPU jobs below 12 GB.
 - Run `scripts\check-offline.ps1` once with Wi-Fi off (written in Phase 9).
 - Check the `ai_drafted` evaluation labels.
 - Add your own folders in the app.
@@ -92,7 +88,7 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 | No memory, file change or side-effect tool happens without approval; hidden-instruction tests show 0 tool calls and 0 memory writes. | |
 | Forge's tokenizer, model and training are our own code with passing tests. F1 to F6 are done within budget, and HellaSwag, bits per byte, the ablation table and the scaling fit can be reproduced. | |
 | A Forge model runs in the app and, after export, in llama.cpp. | |
-| The assistant model was chosen by measurement, with the table in `docs/DECISIONS.md`. | |
+| The assistant model was chosen by measurement, with the table in `docs/DECISIONS.md`. | Decision 31 and its table in `docs/DECISIONS.md`, from `runs/evals/shortlist/*.json` (`python -m evals.shortlist`). |
 | Voice works offline; images work or are listed. | |
 | Style tuning runs end to end on invented samples. | |
 | Evaluation results reproduce offline with one command. | |

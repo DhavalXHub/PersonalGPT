@@ -72,6 +72,7 @@ class ModelManager:
         self.factory = factory or self._default_factory
         self.lock = lock or GpuLock(settings.runs)
         self._engines: dict[tuple[str, Device], Engine] = {}
+        self._vision: set[str] = set()  # chat models whose GPU server has its vision projector loaded
         self._loading = asyncio.Lock()
         # Retrieval models sit on the GPU beside the chat model, or on the CPU while training holds it.
         self._retrieval: dict[tuple[str, Device], Any] = {}
@@ -154,7 +155,9 @@ class ModelManager:
             await asyncio.sleep(interval_s)
 
     # -- engines -----------------------------------------------------------------------------------
-    async def chat_engine(self, model_id: str | None) -> Choice:
+    async def chat_engine(self, model_id: str | None, vision: bool = False) -> Choice:
+        """The engine for a turn. `vision`: the turn has an image, so a model that can see gets its
+        vision projector, loaded only now (its server restarts once) and kept until the GPU is freed."""
         model_id = model_id or DEFAULT_MODEL
         if model_id.startswith("forge:"):
             device: Device = "cpu" if self.gpu_holder() else "gpu"
@@ -177,6 +180,13 @@ class ModelManager:
             )
         await self._unload_other_gpu_models(model_id)
         await self._make_room_for(e)
+        if vision and e.vision and model_id not in self._vision:
+            async with self._loading:
+                self._vision.add(model_id)
+                old = self._engines.pop((model_id, "gpu"), None)
+            if old is not None:
+                await old.close()
+            logs.event("vision_projector_loaded", model=model_id)
         try:
             return Choice(await self._get(model_id, "gpu"))
         except Exception as exc:  # noqa: BLE001  (any load failure on the GPU falls back to the CPU, and says so)
@@ -339,6 +349,8 @@ class ModelManager:
             if device is None or key[1] == device:
                 with contextlib.suppress(Exception):
                     await self._engines.pop(key).close()
+        if device in (None, "gpu"):
+            self._vision.clear()
         for key in list(self._retrieval):
             if device is None or key[1] == device:
                 with contextlib.suppress(Exception):
@@ -369,15 +381,18 @@ class ModelManager:
         from assistant.engines.llamacpp import LlamaCppEngine, LlamaServer
 
         e = entry(model_id)
-        server = LlamaServer(self.chat_spec(e, device))
+        spec = self.chat_spec(e, device)
+        server = LlamaServer(spec)
         await server.start()
-        return LlamaCppEngine(server, e.id, e.label, e.tools, e.thinking, e.vision and device == "gpu")
+        return LlamaCppEngine(server, e.id, e.label, e.tools, e.thinking, spec.mmproj is not None)
 
     def chat_spec(self, e: ModelEntry, device: Device) -> Any:
-        """A chat model's server, with its style adapter (llama-server --lora) when one applies."""
-        return dataclasses.replace(self.server_spec(e, device), lora=self.style_adapter(e.id))
+        """A chat model's server, with its style adapter (llama-server --lora) when one applies, and its
+        vision projector only after a turn with an image asked for it."""
+        vision = device == "gpu" and e.vision and e.id in self._vision
+        return dataclasses.replace(self.server_spec(e, device, vision=vision), lora=self.style_adapter(e.id))
 
-    def server_spec(self, e: ModelEntry, device: Device, context: int = 8192) -> Any:
+    def server_spec(self, e: ModelEntry, device: Device, context: int = 8192, vision: bool = False) -> Any:
         from assistant.engines.llamacpp import ServerSpec
 
         binaries = sorted((self.settings.models / "engines").glob("llama.cpp-*/llama-server.exe"))
@@ -388,7 +403,7 @@ class ModelManager:
             model=e.path(self.settings.models),
             context=context if device == "gpu" else min(context, 4096),
             gpu_layers=99 if device == "gpu" else 0,
-            mmproj=e.mmproj_path(self.settings.models) if device == "gpu" else None,
+            mmproj=e.mmproj_path(self.settings.models) if vision and device == "gpu" else None,
             flash_attention=device == "gpu",
             kv_type="q8_0" if device == "gpu" else "f16",
             cpu_moe=e.cpu_moe,

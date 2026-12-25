@@ -167,7 +167,9 @@ class ChatService:
         stop = self._stops[cid] = asyncio.Event()
         started = time.monotonic()
         try:
-            choice = await self.models.chat_engine(opts.model_id or conv["model_id"])
+            choice = await self.models.chat_engine(
+                opts.model_id or conv["model_id"], vision=bool(opts.images)
+            )
         except Exception as exc:  # noqa: BLE001  (shown to the user as the reason no answer came)
             yield {"type": "error", "message": str(exc)}
             self._stops.pop(cid, None)

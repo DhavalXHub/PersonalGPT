@@ -84,13 +84,13 @@ Checked on 25 December 2026. `uv.lock` and `web/package-lock.json` hold the exac
 | Playwright / axe-core | 1.66.1 / 4.14.1 | npm |
 | Ruff / Pyright / pytest / Hypothesis | 0.17.8 / 1.1.414 / 9.2.0 / 6.178.0 | PyPI |
 
-## Models (candidates; the choice is made by measurement in Phase 4)
+## Models (chat and vision chosen by measurement, decision 31; retrieval and speech choices follow their evaluations)
 
 | Role | Candidates | Source |
 |---|---|---|
-| Default chat | Qwen3.5-4B Q4_K_M, Gemma 4 E4B-it Q4_0, Granite 4.2 3B Q4_K_M, Ministral 3 3B Instruct Q4_K_M, gpt-oss-20b MXFP4 (experts on CPU) | `ggml-org/`, `ibm-granite/`, `mistralai/` |
+| Default chat | **Qwen3.5-4B Q4_K_M** (chosen). Also measured: Gemma 4 E4B-it Q4_0, Granite 4.2 3B Q4_K_M, Ministral 3 3B Instruct Q4_K_M, gpt-oss-20b MXFP4 (experts on the CPU) | `ggml-org/` |
 | Small background model | Qwen3.5-0.8B Q4_0 | `ggml-org/` |
-| Vision | Qwen3.5-4B projector (mmproj Q8_0), else Gemma 4 E4B projector | `ggml-org/` |
+| Vision | Qwen3.5-4B projector (mmproj Q8_0), loaded only when a turn has an image; the chat server restarts once with it and keeps it until the GPU is freed | `ggml-org/` |
 | Embeddings | Qwen3-Embedding-0.6B Q8_0, EmbeddingGemma-300M Q8_0 | `Qwen/`, `ggml-org/` |
 | Reranker | Qwen3-Reranker-0.6B Q8_0 | `ggml-org/` |
 | Speech to text | Whisper small, Whisper large-v3-turbo | `openai/` |

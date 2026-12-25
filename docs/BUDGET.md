@@ -78,9 +78,25 @@ From `runs/gpu_ledger.jsonl` (one line per finished or paused job; GPU seconds c
 | f1-throughput-test | F1 | 0.006 | 0.006 |
 | f1-shakespeare-char | F1 | 0.146 | 0.152 |
 | f2-throughput-test | F2 | 0.024 | 0.177 |
-| f2-tinystories | F2 | 1.468 | 1.645 of 48 |
+| f2-tinystories | F2 | 1.468 | 1.645 |
+| f3-gpt2-s1337 | F3 | 0.128 | 1.773 of 48 |
 
-Evaluation jobs (the model shortlist and later) are added here as they finish.
+| Evaluation job | GPU hours | Running total, evaluation |
+|---|---|---|
+| Model shortlist, 5 models (`eval-shortlist`) | 3.404 | 3.404 |
+| Tool-call rerun after the unit fix, 4 models (decision 26) | 0.210 | 3.614 of 20 |
+
+The shortlist was planned at 5 h and took 3.6 h with the rerun.
+
+## Disk now (measured 25 December 2026, 08:20, `python scripts\disk_report.py`)
+
+| | Value |
+|---|---|
+| Project folder | 35.7 GB of the 70 GB limit (datasets 9.35, models 11.65, runs 1.74, web 0.27; the rest is the Python environment and caches) |
+| D: free | 81.0 GB (floor: 25 GB) |
+| C: free | 28.8 GB (floor: 20 GB) |
+
+The four shortlist losers (gpt-oss 20B, Gemma 4 E4B, Granite 4.2 3B, Ministral 3 3B; 20.4 GB) were deleted after the table went into decision 31. `scripts\setup.ps1 -Shortlist` downloads them again to rerun the comparison.
 
 ## Downloads (listed before downloading)
 

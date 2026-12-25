@@ -4,7 +4,7 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 
 ## Status
 
-**Phase:** 10 (find and fix) round 3 done; 11 (docs) drafted; 12 started. Round 3's fresh code review found four high, nine medium and nine low findings (`docs/AUDIT.md`, 3.3 to 3.25), plus two from my own checks (3.1, 3.2); all are fixed or recorded with a reason, so round 3 does not count toward the exit rule. The GPU hand-over was redesigned after the same problem came back three times (decision 40). Forge: F4 is finished (five sizes, fitted power law, `docs/FORGE.md`). F5 is sized and waits for room: C: free space, memory and the GPU were taken by programs outside this project, and it starts by itself once they free up (decision 41, Needs you). The full test suite and browser tests wait for the same room; CI runs the suite meanwhile. Going public waits for one decision from you (see Needs you).
+**Phase:** 10 (find and fix) round 3 done; 11 (docs) drafted; 12 started. Round 3's fresh code review found four high, nine medium and nine low findings (`docs/AUDIT.md`, 3.3 to 3.25), plus two from my own checks (3.1, 3.2); all are fixed or recorded with a reason, so round 3 does not count toward the exit rule. The GPU hand-over was redesigned after the same problem came back three times (decision 40). Forge: F4 is finished (five sizes, fitted power law, `docs/FORGE.md`). F5 is training (m2, about 9.5 GPU hours, started 17:58), after waiting for programs outside this project to free the GPU and memory (decisions 41 and 42). The full test suite and browser tests pass on this laptop. Going public waits for one decision from you (see Needs you).
 
 ### Done
 - Phase 0: machine confirmed (see `docs/BUDGET.md`), versions and licences checked, model options listed; `PLAN.md`, `ARCHITECTURE.md`, `DECISIONS.md`, `BUDGET.md`, `LICENSES.md` and `SECURITY_REVIEW.md` written.
@@ -64,14 +64,16 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 - Phase 12, first step: a clean clone of `main` (2320e07) in `.verify\PersonalGPT`. `scripts\setup.ps1` finished with exit 0 in 2.5 minutes. Python and npm packages came fresh from PyPI, the PyTorch index and npm. The `models` folder is a junction to the verified models, so the 10.5 GB were not downloaded again; setup found them recorded and skipped them. Starting the app and the full checks there wait for a gap between training runs (decision 37).
 
 ### Running
-- F4 scaling (`runs/f4.log`, five sizes at 20 tokens per parameter on TinyStories, F3's layout): s1 to s4 finished, s5 is training. Then `python -m forge.scaling fit`.
-- Round 3 of the find-and-fix loop: a fresh reviewer is reading the whole code base.
+- F5 base training on FineWeb-Edu (`runs/f5-fineweb-edu`), started at 17:58 on 2026-12-25: candidate m2, 42,408,320 non-embedding parameters, 848,166,400 tokens (20 per parameter), 12,942 steps, 24,704 tokens/s and 4.18 GB of VRAM measured (`runs/f5-throughput.json`), about 9.5 GPU hours planned. It pauses when the app needs the GPU and resumes from its checkpoint.
+- Round 4 of the find-and-fix loop: a fresh reviewer is reading the whole code base.
 
 ### Next
-1. When F4 ends, in the gap before F5 (decision 37): the full checks in the clean clone (`.verify\PersonalGPT` at `79ff82a`: `scripts\start.ps1`, then `scripts\check.ps1`), the full offline check with every step, and the final screenshots (`SCREENS=final`).
-2. F5: `python -m forge.f5 measure`, `plan`, `run` (FineWeb-Edu, sized from measured throughput at 20 tokens per parameter, at most 15 GPU hours). Then HellaSwag, F6 and the Forge export.
-3. Fix round 3's findings; round 4. The loop ends after two clean rounds in a row.
+1. While F5 trains, with training paused for each (decision 37): the full offline check, the evaluation reproduction in one command, the clean-clone setup and checks, the final screenshots (`SCREENS=final`) and the round 4 persona pass.
+2. Fix round 4's findings; round 5. The loop ends after two clean rounds in a row.
+3. After F5: HellaSwag on all 10,042 items, F6 chat tuning, the Forge export to llama.cpp, the F5 curves and the compute table.
 4. README, LEARN, INTERVIEW and BRAG with the final numbers; the section 15 proof rows below; Phase 12.
+
+**Local checks at 17:50 on 2026-12-25** (main at eccc69d plus the decision 42 guard change): 492 Python tests passed; web check (`tsc -b`, ESLint) clean; 19 web unit tests passed; the web build succeeded; 29 browser tests passed (the 10 skipped are the README GIF and design-screenshot recorders, which run only when asked).
 
 #### Earlier notes
 - The shortlist finished (table in decision 31). The 18 F3 ablation runs finished (`runs/f3-table.json`).
@@ -98,8 +100,8 @@ After a restart: read this file, `git log`, and the newest logs under `runs/`, t
 - Nothing.
 
 ### Needs you
-- **F5 is waiting for room on this laptop.** At 14:56 on 2026-12-25, C: had 8.8 GB free, commit was at 39.2 of 39.9 GB and another program held 4.3 GB of the GPU, with nothing of this project running. F5 starts by itself once C: has 20 GB free, commit has 8 GB of headroom and the GPU is free (`runs/f5-when-ready.log`). To let it start: close programs that use the GPU when you are not using them, and free space on C: (Settings → System → Storage shows what grew). If another program uses the GPU while F5 trains, training pauses until it lets go (decision 41).
-- **C: is below the 20 GB floor because something outside this project is writing there.** At 14:47 on 2026-12-25 C: had 15.7 GiB free and was still falling (1.2 GiB in two minutes) while nothing of this project ran, and the page file stayed at 13.2 GB. It was 22.6 GiB at 14:35. I did not look at what grew (the rules forbid reading your files outside this folder). Settings → System → Storage shows it; freeing space there lets training keep its margin. The guard now stops a training job only if the page file grows by more than 3 GB, which is how training takes space on C:, or if C: falls below 12 GB for any reason (decision 41).
+- **Programs that use the GPU while F5 trains.** Another program held 4.3 GB of the GPU on 2026-12-25 and kept F5 from starting. If one loads a model while F5 trains, training pauses until the GPU is free (decision 41). Close such programs when you are not using them until F5 ends.
+- **C: is below 20 GB free because of programs outside this project.** It had 19.3 GB free at 17:55 on 2026-12-25 with nothing of this project running (8.8 GB at 14:56). I did not look at what grew: the rules forbid reading your files outside this folder. Settings → System → Storage shows it. Meanwhile the training guard stops any job whose page file growth would take C: lower (decision 42).
 - *Earlier tonight:* C: dropped to 17.0 GB free, was back to 28.8 GB at 08:20 and at 19.3 GB at 10:36; the page file had grown to 14.5 GB under this project's memory use (decision 21). I changed no system setting.
 - *Earlier note:* This project writes its caches and temporary files to `D:\PersonalGpt\.cache`, and I did not look elsewhere on C: (the rules forbid reading your files outside this folder). If it drops again, Settings → System → Storage shows what grew. The training guard stops GPU jobs below 12 GB.
 - Run `scripts\check-offline.ps1` once with Wi-Fi off (written in Phase 9).

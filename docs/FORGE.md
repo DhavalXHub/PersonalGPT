@@ -158,6 +158,46 @@ there. Tim felt sad. He thought, "Maybe Sally is with me." So, he went to his mo
 come with him to eat the original cereal with her.
 ```
 
+
+### F3: what each modern change buys (ablations)
+
+One change at a time, starting from a GPT-2 layout (learned positions, LayerNorm, GELU), each row
+keeping the ones before (decision 17). Every row has the baseline's 10.6 M non-embedding
+parameters (the MLP width absorbs the difference), the same data (TinyStories, own 4,096-token BPE),
+the same 3,600 steps of 16,384 tokens (59.0 M tokens) and three seeds. `python -m forge.ablations
+table` writes `runs/f3-table.json`.
+
+| Step | MLP width | Val bits per byte, mean of 3 seeds | Each seed | Spread (max − min) | Tokens/s |
+|---|---|---|---|---|---|
+| GPT-2 baseline | 1,536 | 0.5717 | 0.5711, 0.5719, 0.5720 | 0.0009 | 127,382 |
+| + RoPE | 1,536 | 0.5504 | 0.5490, 0.5508, 0.5513 | 0.0023 | 101,872 |
+| + RMSNorm | 1,536 | 0.5499 | 0.5496, 0.5509, 0.5492 | 0.0017 | 101,013 |
+| + SwiGLU | 1,024 | 0.5467 | 0.5490, 0.5472, 0.5439 | 0.0051 | 94,054 |
+| + GQA (2 k/v heads of 6) | 1,192 | 0.5476 | 0.5478, 0.5469, 0.5483 | 0.0014 | 100,172 |
+| + QK-norm | 1,192 | 0.5392 | 0.5399, 0.5393, 0.5384 | 0.0015 | 87,217 |
+
+Reading it with one rule: a change counts only if its gain is larger than the spread between seeds
+of both rows.
+
+- **RoPE: −0.0213, about nine times the spread. Clear.** It also cost 20% of the throughput at
+  this size: the rotation is not fused.
+- **RMSNorm: −0.0005, inside the noise.** No measurable effect on quality or speed.
+- **SwiGLU: −0.0032, inside its own spread of 0.0051.** One seed gained a lot and one hardly at
+  all. It was 7% slower.
+- **GQA: +0.0009, inside the noise.** Sharing each key/value head among three query heads cost
+  nothing measurable, and the KV cache is three times smaller.
+- **QK-norm: −0.0084, more than five times the spread. Clear.** It was 13% slower here.
+
+Chosen layout (decision 39, `forge/configs/layout.json`): RoPE, RMSNorm, SwiGLU, GQA (one
+key/value head per three query heads) and QK-norm. RoPE and QK-norm earn their place by the
+numbers. RMSNorm and SwiGLU did not, at this size and budget, but the llama.cpp export needs both
+(`llama` and `qwen3` architectures), and RMSNorm costs nothing. GQA is kept for memory at
+inference. QK-norm's gain is per token. At a fixed time budget, the 13% lower throughput means 13%
+fewer tokens, so F4 and F5 size their token budgets from throughput measured with this layout.
+
+The 18 runs took 2.90 GPU hours in all. Four of them were stopped by the system-drive guard and
+resumed from their checkpoints (failure 6).
+
 ## Data
 
 | Token file | Tokenizer | Tokens | Bytes per token | Script |

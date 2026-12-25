@@ -1,0 +1,5 @@
+{
+ "layout": {"pos": "rope", "norm": "rms", "mlp": "swiglu", "n_kv_head_ratio": 3, "qk_norm": true},
+ "chosen_from": "runs/f3-table.json",
+ "reason": "Decision 39: RoPE and QK-norm improve validation bits per byte by more than the seed spread; RMSNorm, SwiGLU and GQA are within noise and are kept for the llama.cpp export (RMSNorm, SwiGLU) and a KV cache three times smaller (GQA)."
+}

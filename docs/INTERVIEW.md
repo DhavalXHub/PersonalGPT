@@ -55,7 +55,7 @@ A GPT from scratch:
 - training that resumes bit for bit;
 - export to Hugging Face and GGUF.
 
-F1 reached a validation loss of 1.4735 on Tiny Shakespeare against nanoGPT's 1.4697. F2 trained 25.7 M parameters on 295 M TinyStories tokens in 1.47 GPU hours, reaching 0.441 bits per byte.
+F1 reached a validation loss of 1.4735 on Tiny Shakespeare against nanoGPT's 1.4697. F2 trained 25.7 M parameters on 295 M TinyStories tokens in 1.47 GPU hours, reaching 0.440 bits per byte on the whole validation file.
 
 **13. How did you check the export to llama.cpp?**
 The same prompt went to PyTorch and to llama.cpp running the GGUF export. The greedy tokens matched, and log-probabilities agreed within 3.5e-5 (`runs/f2-tinystories/llamacpp_check.json`).
@@ -66,7 +66,7 @@ F3 adds one change at a time (decision 17):
 - every run uses the same token budget;
 - every change runs with three seeds.
 
-The table shows the mean and the spread, so an improvement smaller than the gap between seeds is reported as no improvement.
+The table shows the mean and the spread, so an improvement smaller than the gap between seeds is reported as no improvement. That happened: RoPE (−0.021 bits per byte) and QK-norm (−0.008) were clear, while RMSNorm, SwiGLU and GQA were within noise. RMSNorm and SwiGLU stayed only because the llama.cpp export needs them (decision 39).
 
 **15. What went wrong?**
 Plenty; `docs/AUDIT.md` and the "Failures" section of `docs/FORGE.md` keep the record. Examples:

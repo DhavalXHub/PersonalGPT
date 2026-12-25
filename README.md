@@ -77,9 +77,9 @@ The model was chosen by measurement from five candidates (decision 31). Qwen3.5 
 | Run | Data | Result | Source |
 |---|---|---|---|
 | F1 | Tiny Shakespeare, characters | best validation loss 1.4735 (nanoGPT's reference: 1.4697) | `docs/FORGE.md` |
-| F2 | TinyStories, own 4,096-token BPE | 25.7 M parameters, 295 M tokens, 1.47 GPU hours, 0.441 bits per byte | `runs/f2-tinystories/summary.json` |
+| F2 | TinyStories, own 4,096-token BPE | 25.7 M parameters, 295 M tokens, 1.47 GPU hours, 0.440 bits per byte on the whole validation file | `runs/f2-tinystories/bpb_full.json` |
 | F2 in llama.cpp | the GGUF export | the same greedy tokens as PyTorch, log-probabilities within 3.5e-5 | `runs/f2-tinystories/llamacpp_check.json` |
-| F3 | ablations, three seeds each | running | `docs/FORGE.md` |
+| F3 | five modern changes added one at a time to a GPT-2 layout, same parameters and tokens, three seeds each | RoPE −0.021 and QK-norm −0.008 bits per byte, both well past the seed spread; RMSNorm, SwiGLU and GQA within noise | `runs/f3-table.json` |
 
 The full story of the runs, including what went wrong, is in [`docs/FORGE.md`](docs/FORGE.md).
 

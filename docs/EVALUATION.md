@@ -165,12 +165,12 @@ Ablations (F3):
 
 | Step | MLP width | Non-embedding params | Val bits per byte (mean of seeds) | Spread (max - min) | Tokens/s | Seeds |
 |---|---|---|---|---|---|---|
-| GPT-2 baseline | 1536 | 10,621,824 | 0.5715 | 0.0008 | 125,912 | 2 |
-| + RoPE | 1536 | 10,621,824 | not run | |  | 0 |
-| + RMSNorm | 1536 | 10,621,824 | not run | |  | 0 |
-| + SwiGLU | 1024 | 10,621,824 | not run | |  | 0 |
-| + GQA (2 k/v heads) | 1192 | 10,603,392 | not run | |  | 0 |
-| + QK-norm | 1192 | 10,604,160 | not run | |  | 0 |
+| GPT-2 baseline | 1536 | 10,621,824 | 0.5717 | 0.0009 | 127,382 | 3 |
+| + RoPE | 1536 | 10,621,824 | 0.5504 | 0.0023 | 101,872 | 3 |
+| + RMSNorm | 1536 | 10,621,824 | 0.5499 | 0.0017 | 101,013 | 3 |
+| + SwiGLU | 1024 | 10,621,824 | 0.5467 | 0.0051 | 94,054 | 3 |
+| + GQA (2 k/v heads) | 1192 | 10,603,392 | 0.5476 | 0.0014 | 100,172 | 3 |
+| + QK-norm | 1192 | 10,604,160 | 0.5392 | 0.0015 | 87,217 | 3 |
 
 Source: `runs/f3-table.json`.
 

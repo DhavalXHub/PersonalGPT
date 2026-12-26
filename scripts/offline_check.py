@@ -321,6 +321,28 @@ def adapters_up() -> list[str]:
     ]
 
 
+def physical_adapters_up() -> list[str] | None:
+    """The physical network adapters (Wi-Fi, Ethernet) that are up, as Windows reports them, or None
+    where it cannot say. Virtual adapters (VirtualBox host-only, WSL, Hyper-V) stay up with Wi-Fi off and
+    reach only this computer, so they do not count against "Wi-Fi off"."""
+    if sys.platform != "win32":
+        return None
+    command = "Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object Name"
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", command],
+            capture_output=True, text=True, timeout=60, check=True,
+        ).stdout  # fmt: skip
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return [line.strip() for line in out.splitlines() if line.strip()]
+
+
+def offline(up: list[str], physical: list[str] | None) -> bool:
+    """Wi-Fi and cable off: no physical adapter up, or, where Windows cannot list them, no adapter at all."""
+    return not physical if physical is not None else not up
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -335,7 +357,7 @@ def main() -> None:
     url = f"http://127.0.0.1:{args.port}"
     server = subprocess.Popen([sys.executable, "-m", "assistant"], cwd=ROOT, env=env)
     started = time.time()
-    up = adapters_up()
+    up, physical = adapters_up(), physical_adapters_up()
     try:
         client = httpx.Client(base_url=url, timeout=60, trust_env=False)  # never through a proxy
         with Watcher(server.pid) as watcher, client:
@@ -362,7 +384,8 @@ def main() -> None:
     result = {
         "time": started,
         "adapters_up": up,
-        "wifi_off": not up,
+        "physical_adapters_up": physical,
+        "wifi_off": offline(up, physical),
         "checks": checks.results,
         "outside_connections": watcher.seen,
         "processes_watched": sorted(watcher.processes),

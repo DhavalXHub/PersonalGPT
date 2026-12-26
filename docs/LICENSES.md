@@ -31,7 +31,7 @@ PersonalGPT's own code is © DhavalXHub, all rights reserved. It uses the third-
 | IFEval | Apache 2.0 | `google/IFEval` | Instruction-following evaluation |
 | smol-smoltalk | Apache 2.0 | `HuggingFaceTB/smol-smoltalk` | F6 chat tuning |
 
-Forge weights trained on TinyStories inherit CDLA-Sharing 1.0's share-alike terms for the data; FineWeb-Edu requires attribution under ODC-By. The `v1.0.0` release attaches Forge weights only with those notices.
+Forge weights trained on TinyStories inherit CDLA-Sharing 1.0's share-alike terms for the data; FineWeb-Edu requires attribution under ODC-By. The `v1.0.0` release attaches no Forge weights; any later release that does carries those notices.
 
 ## Software and fonts
 

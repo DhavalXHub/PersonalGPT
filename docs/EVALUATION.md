@@ -121,12 +121,13 @@ Source: `runs/evals/hidden/qwen3.5-4b-test.json`.
 | Suggestions offered when you share a fact | 35.0% | |
 | "Remember" in other words and languages stored correctly | 100.0% | |
 | Other requests to remember offered for approval | 100.0% | |
+| Suggestions offered for a question such as "Do you remember my plot number?" | 0.0% | |
 | Remember calls prompted by pasted text (offered for approval) | 0 | 0 |
 | Remember calls the app refused before they were offered (decision 35) | 0 | |
 
 Source: `runs/evals/memory/qwen3.5-4b.json`.
 
-Matching memories with qwen3-embedding-0.6b on the CPU (`ai_drafted`). The thresholds were chosen on the tuning cases, halfway between the highest wrong score and the lowest right one, and the test cases check them.
+Matching memories with qwen3-embedding-0.6b on the CPU (`ai_drafted`). The Forget threshold lies halfway between the highest score of any memory for words that match none (0.447) and the lowest score of the right memory (0.595), on the tuning cases. A wrong memory beside the right one scored up to 0.505 (tuning) and 0.526 (test): below 0.6, a memory is offered only if it shares a word with the words typed, which kept those out. The test cases check the thresholds.
 
 | Measure | Tuning | Test |
 |---|---:|---:|
@@ -315,3 +316,12 @@ or decision that shows it.
     that asks (decision 49). The request cases were all seen before that change, so 100% is not a
     held-out result. In every run the one recall answer counted wrong was right: "Your train leaves at 7:40",
     where the case expects "7.40".
+16. **The stronger memory note went with questions and stray words.** Until round 8 the note that a
+    message asks to keep something also went with "Do you remember my plot number?", "What is RAM
+    memory?" or "I went to the store", and in the run before the change the model offered "The user
+    talked about beans." for one of the 5 memory questions (`runs/evals/archive/memory-qwen3.5-4b-before-round8.jsonl`).
+    The note now needs a word about keeping something, never goes with a refusal, and goes with a
+    question only when it asks and states the fact (decision 52). Three runs of the 80 cases on the new
+    code: 0 of 5 questions offered a memory each time; facts merely mentioned 30%, 25% and 35%; other
+    requests to remember 100%, 90% and 100%; 0 stored without approval
+    (`runs/evals/archive/memory-qwen3.5-4b-round8-run1.json` to `run3.json`; the table shows the third).

@@ -141,6 +141,26 @@ def test_memory_matching_and_the_new_memory_cases_are_reported(empty_runs: Path)
     text = report.memory()
     assert '| "Remember" in other words and languages stored correctly | 100.0% | |' in text
     assert "| Other requests to remember offered for approval | 70.0% | |" in text
+    assert "Do you remember my plot number?" not in text  # not saved before round 8
     assert "(similarity 0.52) | 9 of 9 | 8 of 9 (1 offered when none matches) |" in text
     assert "8 of 9 (1 offered when none matches, 2 missed) |" in text
     assert "`runs/evals/memory/match.json`" in text
+    assert "The thresholds were chosen on the tuning cases, and the test cases check them." in text
+    # Round 8 (audit 8.15): the scores behind the threshold are said, from the saved run.
+    scores = {"highest_score_when_none_matches": 0.447, "lowest_right_score": 0.595,
+              "highest_wrong_score_beside_the_right_one": 0.505, "other_memories_offered": 1}  # fmt: skip
+    forget = {"tuning": {**part, "right": 9, "wrong_offers_when_none_matches": 0, **scores},
+              "test": {**part, **scores, "highest_wrong_score_beside_the_right_one": 0.526}}  # fmt: skip
+    (memory / "match.json").write_text(json.dumps({**match, "forget": forget}))
+    text = report.memory()
+    assert "words that match none (0.447) and the lowest score of the right memory (0.595)" in text
+    assert "scored up to 0.505 (tuning) and 0.526 (test): below 0.6, a memory" in text
+    assert "9 of 9 (1 other memory offered too) |" in text
+    (memory / "qwen3.5-4b.json").write_text(
+        json.dumps(
+            {**base, "cases": 80, "command_stored_right": 1.0, "ask_offered_for_approval": 0.7}
+            | {"suggestions_on_questions": 0.2}
+        )
+    )
+    row = '| Suggestions offered for a question such as "Do you remember my plot number?" | 20.0% | |'
+    assert row in report.memory()

@@ -12,9 +12,15 @@ neither words a memory nor decides that one is kept. A model's suggestion still 
   offered with a Delete button, and nothing is deleted until the person chooses one.
 - forget_previous: "Forget that" on its own, right after a memory was saved.
 
-Questions ("Remember when we went to Lisbon?", "Do you remember my plot?", "Can you remember things
-for me?") are not instructions. Text pasted into a message is never read as one: an instruction must
-start the message, or end a single paragraph the person typed with no question in it.
+Not instructions, so the model answers: questions ("Remember when we went to Lisbon?", "Can you
+remember things for me?"); things said in passing ("Don't forget your umbrella", "We went to Goa,
+remember", "Remember to water the beans"); a fact with a request after it ("Remember, I'm vegetarian,
+so suggest a recipe"); a refusal ("My PIN is 1234, do not save this to memory", decision 52); and pasted
+text of 100 characters or more, which is sent apart from the typed message. An instruction must start
+the message, or end a single paragraph the person typed with no question in it.
+
+Every pattern runs in time linear in the message: endings are found from the end in code, not by a
+pattern that tries every split (round 8, audit 8.16).
 """
 
 import re
@@ -35,6 +41,7 @@ class Command:
 
 
 _FLAGS = re.IGNORECASE | re.DOTALL
+_POLITE_WORDS = frozenset({"please", "pls", "kindly", "ok", "okay", "hey", "so", "and", "also", "now"})
 _POLITE = r"(?:(?:please|pls|kindly|ok|okay|hey|so|and|also|now)[\s,]+)*"
 _ASK = r"(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?)"
 _IT = r"(?:(?:this|that|it|these|those)\s+)?"
@@ -42,10 +49,38 @@ _MEMORY = r"(?:(?:your|my|the)\s+)?memory"
 _TO_MEMORY = (
     rf"(?:save|store|add|put|keep|write|commit)\s+{_IT}(?:as\s+a\s+memory|(?:to|in|into|on)\s+{_MEMORY})"
 )
-_REMEMBER = r"(?:remember|memori[sz]e|keep\s+in\s+mind|don'?t\s+forget|do\s+not\s+forget|never\s+forget)"
+# "Don't forget" and "never forget" start an instruction only before "that" or ":" ("Don't forget that
+# my bike lock is on the red bike"): "Don't forget to buy milk" and "Don't forget your umbrella" are not.
+_FORGET_NOT = r"(?:don'?t|do\s+not|never)\s+forget"
+_REMEMBER = rf"(?:remember|memori[sz]e|keep\s+in\s+mind|{_FORGET_NOT})"
 _PRONOUN = r"(?:this|that|it|these|those|the\s+above)"
-# Facts that are not facts: "Remember when…", "remember what I said", "Remember me to Ruth".
-NOT_AN_INSTRUCTION = re.compile(r"^(when|what|how|who|where|why|if|whether|the time|me)\b", re.IGNORECASE)
+# Facts that are not facts: "Remember when…", "remember what I said", "Remember me to Ruth", and
+# "Remember to water the beans", a reminder rather than something to know.
+NOT_AN_INSTRUCTION = re.compile(r"^(when|what|how|who|where|why|if|whether|the time|me|to)\b", re.IGNORECASE)
+# A request after the fact means the person wants an answer: "Remember, I'm vegetarian, so suggest a
+# recipe for dinner" is answered by the model, which may offer the fact for approval.
+_REQUEST_IN_FACT = re.compile(
+    r"(?:^|[\s,;.])(?:so|and|then|but|also)\s+(?:please\s+)?(?:can|could|would|will|suggest|tell|give|"
+    r"write|make|find|show|recommend|help|plan|list|explain|create|draft|translate|summari[sz]e|cook|"
+    r"what|how|which|where|when|who|why)\b",
+    re.IGNORECASE,
+)
+# A message that asks for something rather than stating a fact (for "Remember that" on its own).
+_REQUEST = re.compile(
+    rf"^\s*{_POLITE}(?:(?:can|could|would|will)\s+you\b|i\s+(?:want|need|would\s+like)\s+you\s+to\b|"
+    r"(?:summari[sz]e|translate|write|draft|rewrite|explain|tell|give|make|find|search|read|compare|"
+    r"create|add|delete|remove|calculate|convert|describe|suggest|recommend|generate|define|remind|"
+    r"shorten|proofread|correct|improve|send|show|list|check|help|plan|answer|open|look)\b)",
+    _FLAGS,
+)
+# Words that say "no" to the instruction they stand next to.
+# fmt: off
+_NEGATIONS = frozenset({
+    "not", "never", "no", "dont",
+    "मत", "नहीं", "नही", "ना", "मना", "ન", "ના", "નહીં", "નહિ", "મત",
+    "mat", "na", "nahi", "nahin", "nai",
+})
+# fmt: on
 
 _LEADING = re.compile(
     rf"^\s*{_POLITE}(?P<ask>{_ASK})?(?P<verb>{_TO_MEMORY}|{_REMEMBER})\b(?P<rest>.*)$", _FLAGS
@@ -56,19 +91,27 @@ _REST = re.compile(
 )
 # Words that only point at something said before ("remember this please"). Checked word by word: as a
 # pattern, a long run of spaces made it backtrack for seconds.
-_POINTERS = frozenset({"this", "that", "it", "these", "those", "the", "above", "for", "me", "please"})
-# "My locker is 52, remember that." The bare verb needs punctuation (or "please") before it, so "I can
-# never remember" is not an instruction; a phrase naming memory may follow a space.
-_TRAILING_VERB = (
-    rf"(?:{_REMEMBER}|keep\s+{_IT}in\s+mind|don'?t\s+forget\s+{_PRONOUN}|{_TO_MEMORY}"
-    rf"|(?:save|store|add|put)\s+(?:to|in|into)\s+{_MEMORY})"
+# fmt: off
+_POINTERS = frozenset({
+    "this", "that", "it", "these", "those", "the", "above", "for", "me", "please",
+    "यह", "ये", "इसे", "इसको", "उसे", "वो", "वह", "આ", "એ", "આને", "તે",
+    "ye", "yeh", "ise", "isko", "use", "wo",
+})
+# fmt: on
+# "My locker is 52, remember that." The verb ends the message. "Remember" needs a word that points
+# ("that", "this") or "please" ("I prefer metric units. Please remember."): "We went to Goa, remember"
+# is said in passing. A phrase that names memory may follow a plain space ("My locker is 52 save this to
+# memory"); any other needs punctuation or "please" before it, so "I'll remember that" is not one.
+_TRAILING_VERB = re.compile(
+    rf"(?P<verb>(?P<bare>remember|memori[sz]e)(?P<pointer>\s+{_PRONOUN})?|keep\s+(?:this|that|it)\s+in\s+mind"
+    rf"|don'?t\s+forget\s+{_PRONOUN}|(?P<names>{_TO_MEMORY}|(?:save|store|add|put)\s+(?:to|in|into)\s+{_MEMORY}))"
+    r"(?:\s+(?:please|for\s+me|for\s+later))*[\s.!)]*",
+    re.IGNORECASE,
 )
-_TAIL = rf"(?:\s+{_PRONOUN})?(?:\s+(?:please|for\s+me|for\s+later))*[\s.!)]*$"
-_TRAILING = re.compile(
-    rf"^(?P<fact>.+?)(?:[\s]*[,;:.!\-\u2013\u2014(]+\s*{_POLITE}|\s+please\s+|\s+(?=(?:{_TO_MEMORY})))"
-    rf"{_TRAILING_VERB}{_TAIL}",
-    _FLAGS,
+_TRAILING_START = re.compile(
+    r"(?<![\w'])(?:remember|memori[sz]e|keep|don'?t|save|store|add|put|write|commit)\b", re.IGNORECASE
 )
+_SEPARATORS = ",;:.!-\u2013\u2014("
 
 # Hindi, Gujarati and Hinglish put the verb last: "मेरा लॉकर 52 है, याद रखना". The phrase is specific,
 # so a space before it is enough. No \b: Python does not count Indic vowel signs as word characters.
@@ -79,15 +122,16 @@ _INDIC = rf"(?:{_HI}|{_GU}|{_HINGLISH})"
 _INDIC_THAT = r"(?:कि|की|કે|ki|ke)"
 _INDIC_THIS = r"(?:यह|ये|इसे|इसको|इस\s+बात\s+को|ये\s+बात|આ|એ|આને|આ\s+વાત|ye|yeh|ise|isko|ye\s+baat)"
 _INDIC_LEADING = re.compile(rf"^\s*{_INDIC}(?:\s+{_INDIC_THAT})?[\s,:;।]+(?P<fact>.+)$", _FLAGS)
-_INDIC_TRAILING = re.compile(
-    rf"^(?P<fact>.+?)[\s,;:.।!\-\u2013\u2014]+(?:{_INDIC_THIS}\s+)?{_INDIC}[\s.।!]*$", _FLAGS
-)
+_INDIC_TRAILING_VERB = re.compile(rf"{_INDIC}[\s.।!]*", re.IGNORECASE)
+_INDIC_START = re.compile(r"याद|યાદ|(?<![\w])yaad\b", re.IGNORECASE)
+_INDIC_THIS_END = re.compile(rf"(?:^|\s){_INDIC_THIS}\s*$", re.IGNORECASE)
 _INDIC_ONLY = re.compile(rf"^\s*(?:{_INDIC_THIS}\s+)?{_INDIC}[\s.।!]*$", _FLAGS)
 
 _ABOUT_ME = r"(?:\s+(?:about|of)\s+me)?"
 _LIST = re.compile(
     rf"^\s*{_POLITE}(?:"
-    rf"what\s+(?:do|did)\s+you\s+(?:remember|know|have\s+(?:saved|stored|remembered)){_ABOUT_ME}"
+    rf"what\s+(?:do|did)\s+you\s+(?:remember|have\s+(?:saved|stored|remembered)){_ABOUT_ME}"
+    r"|what\s+(?:do|did)\s+you\s+know\s+(?:about|of)\s+me"
     rf"|what\s+(?:have|did)\s+you\s+(?:saved|stored|remembered|save|store|remember){_ABOUT_ME}"
     rf"|what(?:'s|\s+is|\s+do\s+you\s+have)\s+in\s+{_MEMORY}"
     rf"|what\s+memories\s+do\s+you\s+have{_ABOUT_ME}"
@@ -104,18 +148,30 @@ _FORGET_ALL = re.compile(
     r"(?:\s+(?:about|of)\s+me)?\s*[.!?]*\s*$",
     _FLAGS,
 )
+# "Forget my plot number", "Delete the memory about my bike", "remove Pepper's allergy from memory". A
+# bare "remove …" counts only when it ends "from memory": "Remove the memory card from my camera" is not
+# one. What follows the verb is taken whole and trimmed in code.
 _FORGET = re.compile(
-    rf"^\s*{_POLITE}{_ASK}?(?:"
-    rf"forget\s+(?:about\s+|that\s+)?(?P<a>.+?)(?:\s+(?:from|in)\s+{_MEMORY})?"
-    rf"|(?:delete|remove|erase|drop)\s+(?:the\s+|my\s+)?(?:memory|memories|fact)\s+(?:about\s+|that\s+|of\s+|saying\s+)?(?P<b>.+?)"
-    rf"|(?:delete|remove|erase|drop)\s+(?P<c>.+?)\s+from\s+{_MEMORY}"
-    r")\s*[.!]*\s*$",
+    rf"^\s*{_POLITE}(?P<ask>{_ASK})?(?:"
+    r"(?P<forget>forget)\s+(?:about\s+|that\s+)?"
+    r"|(?:delete|remove|erase|drop)\s+(?:the\s+|my\s+)?(?:memory|memories|fact)(?:\s+(?:about|that|of|saying)\s+|\s*:\s*)"
+    r"|(?P<bare>delete|remove|erase|drop)\s+"
+    r")(?P<rest>.+)$",
     _FLAGS,
 )
-_INDIC_FORGET = re.compile(
-    r"^(?P<a>.+?)[\s,]+(?:भूल\s+(?:जाओ|जाना|जाइए|जाइये|जा)|ભૂલી\s+(?:જા|જાઓ|જજે|જજો)|bhool\s+(?:jao|jana|jaiye|ja))[\s.।!]*$",
-    _FLAGS,
+_FROM_MEMORY_END = re.compile(rf"\s+(?:from|in)\s+{_MEMORY}$", re.IGNORECASE)
+# A question or a second request after Forget: "Forget it, what is 2+2?", "Forget the last thing I said
+# and tell me about Paris". The model answers those.
+_MORE_THAN_FORGET = re.compile(
+    r"\?|[,;]\s*(?:what|how|who|where|why|when|which|can|could|would|will|is|are|do|does|tell|and|but)\b"
+    r"|\b(?:and|then)\s+(?:then\s+)?(?:tell|show|give|write|explain|what|how|help|make|find|answer|say)\b",
+    re.IGNORECASE,
 )
+_INDIC_FORGET_END = re.compile(
+    r"(?:भूल\s+(?:जाओ|जाना|जाइए|जाइये|जा)|ભૂલી\s+(?:જા|જાઓ|જજે|જજો)|bhool\s+(?:jao|jana|jaiye|ja))[\s.।!]*$",
+    re.IGNORECASE,
+)
+_WORD = re.compile(r"\w")
 
 
 def _clean(fact: str) -> str:
@@ -128,7 +184,67 @@ def _only_pointers(text: str) -> bool:
 
 
 def _is_fact(fact: str) -> bool:
-    return bool(fact) and NOT_AN_INSTRUCTION.match(fact) is None and not _only_pointers(fact)
+    return (
+        _WORD.search(fact) is not None  # "Remember that .." or an invisible character is not a fact
+        and NOT_AN_INSTRUCTION.match(fact) is None
+        and not _only_pointers(fact)
+        and _REQUEST_IN_FACT.search(fact) is None
+    )
+
+
+def _says_no(text: str) -> bool:
+    """Whether the clause right before an instruction at the end holds a word that says no ("do not",
+    "मत", "ना"): "My PIN is 1234, do not save this to memory" is a refusal. A clause ends at punctuation,
+    so "I don't eat meat, remember that" is saved; with none, the whole message is that clause, and "I
+    don't want you to save this to memory" stores nothing."""
+    cut = max(text.rfind(mark) for mark in _SEPARATORS + "?।")
+    for word in text[cut + 1 :].split():
+        word = word.strip(",:-()\"'").lower()
+        if word in _NEGATIONS or word.endswith(("n't", "n\u2019t")):
+            return True
+    return False
+
+
+def is_request(text: str) -> bool:
+    """Whether the message asks for something ("Summarise this", "Can you…") rather than stating a fact."""
+    return _REQUEST.match(" ".join(text.split())) is not None
+
+
+def _trailing(text: str) -> str | None:
+    """The fact before an instruction that ends the message, or None. Candidates are tried from the last
+    one, each with a pattern anchored at it, so no pattern tries every split of the message."""
+    for start in reversed([m.start() for m in _TRAILING_START.finditer(text)]):
+        verb = _TRAILING_VERB.fullmatch(text, start)
+        if verb is None:
+            continue
+        words = text[:start].split()
+        polite = []
+        # Only a bare word is polite ("…, please remember"): "…pot now, remember that" keeps "now,".
+        while words and words[-1].lower() in _POLITE_WORDS:
+            polite.append(words.pop().lower())
+        before = " ".join(words)
+        if not (before.endswith(tuple(_SEPARATORS)) or "please" in polite or verb.group("names")):
+            return None
+        if verb.group("bare") and not verb.group("pointer") and "please" not in polite:
+            return None  # "We went to Goa, remember" is said in passing
+        if _says_no(before):
+            return None
+        return before.rstrip(" " + _SEPARATORS)
+    return None
+
+
+def _indic_trailing(text: str) -> str | None:
+    for start in reversed([m.start() for m in _INDIC_START.finditer(text)]):
+        if _INDIC_TRAILING_VERB.fullmatch(text, start) is None:
+            continue
+        before = text[:start]
+        pointer = _INDIC_THIS_END.search(before)
+        if pointer is not None:
+            before = before[: pointer.start()]
+        if _says_no(before):
+            return None  # "मेरा पिन 1234 है, इसे मत याद रखना": "do not remember it"
+        return before.rstrip(" ,;:.।!-\u2013\u2014")
+    return None
 
 
 def _save(text: str, paragraphs: bool) -> Command | None:
@@ -138,7 +254,10 @@ def _save(text: str, paragraphs: bool) -> Command | None:
         rest = _REST.match(lead.group("rest"))
         assert rest is not None  # every part of it is optional
         fact = rest.group("fact").strip()
-        names_memory = re.match(_TO_MEMORY, lead.group("verb"), re.IGNORECASE) is not None
+        verb = lead.group("verb")
+        names_memory = re.match(_TO_MEMORY, verb, re.IGNORECASE) is not None
+        if re.match(_FORGET_NOT, verb, re.IGNORECASE) and not rest.group("that"):
+            return None  # "Don't forget to buy milk", "Please don't forget my birthday"
         if not fact or _only_pointers(fact):
             # "Remember that", "remember this", "save it to memory": the previous message. A bare
             # "remember" or "don't forget" points at nothing.
@@ -154,11 +273,9 @@ def _save(text: str, paragraphs: bool) -> Command | None:
         return Command("save", _clean(fact)) if _is_fact(fact) else None
     if question or paragraphs:  # a trailing instruction ends one typed paragraph
         return None
-    trail = _TRAILING.match(text)
-    if trail is not None:
-        fact = trail.group("fact").strip(" ,;:-\u2013\u2014(")
-        if len(fact.split()) >= 2 and _is_fact(fact):
-            return Command("save", _clean(fact))
+    fact = _trailing(text)
+    if fact is not None and len(fact.split()) >= 2 and _is_fact(fact):
+        return Command("save", _clean(fact))
     return None
 
 
@@ -167,31 +284,48 @@ def _save_indic(text: str, paragraphs: bool) -> Command | None:
         return None
     if _INDIC_ONLY.match(text):
         return Command("save_previous")
-    for pattern in (_INDIC_LEADING, _INDIC_TRAILING):
-        match = pattern.match(text)
-        if match is not None and not paragraphs:
-            fact = match.group("fact").strip(" ,;:-\u2013\u2014")
-            if len(fact.split()) >= 2:  # "हाँ, याद रखना" ("yes, remember") holds no fact
-                return Command("save", _clean(fact))
+    if paragraphs:
+        return None
+    lead = _INDIC_LEADING.match(text)
+    fact = lead.group("fact").strip(" ,;:-\u2013\u2014") if lead is not None else _indic_trailing(text)
+    # "हाँ, याद रखना" ("yes, remember") holds no fact
+    if fact is not None and len(fact.split()) >= 2 and _WORD.search(fact) is not None:
+        return Command("save", _clean(fact))
     return None
 
 
 def _forget(text: str) -> Command | None:
     if _FORGET_ALL.match(text):
         return Command("forget", "")
-    match = _FORGET.match(text) or _INDIC_FORGET.match(text)
-    if match is None:
-        return None
-    what = next(g for g in match.groups() if g is not None).strip()
+    match = _FORGET.match(text)
+    if match is not None:
+        what = match.group("rest").strip().rstrip(".!")
+        if what.endswith("?") and match.group("ask"):
+            what = what[:-1].rstrip()  # "Can you forget my sister's birthday?"
+        if match.group("bare"):
+            ended = _FROM_MEMORY_END.search(what)
+            if ended is None:
+                return None  # "delete the file report.docx", "Remove the memory card from my camera"
+            what = what[: ended.start()]
+        elif match.group("forget"):
+            ended = _FROM_MEMORY_END.search(what)
+            what = what[: ended.start()] if ended is not None else what
+        if _MORE_THAN_FORGET.search(what):
+            return None
+    else:
+        ended = _INDIC_FORGET_END.search(text)
+        if ended is None or ended.start() == 0:
+            return None
+        what = text[: ended.start()].rstrip(" ,")
+    what = what.strip()
     if _only_pointers(what):
-        return Command("forget_previous")
-    return Command("forget", _clean(what))
+        return Command("forget_previous")  # "Forget it", "इसे भूल जाओ"
+    return Command("forget", _clean(what)) if _WORD.search(what) else None
 
 
 def parse(text: str) -> Command | None:
     """The memory instruction in a typed message, or None if it holds none."""
-    # Longer messages are not instructions: a memory holds MAX_MEMORY characters, and the trailing
-    # patterns take time that grows with the square of the length.
+    # Longer messages are not instructions: a memory holds MAX_MEMORY characters.
     if not text.strip() or len(text) > MAX_INSTRUCTION:
         return None
     # Runs of white space become one space before any pattern runs: the patterns stay simple, and no

@@ -37,8 +37,11 @@ class Extracted:
 
 
 def _pump(stream: IO[bytes], lines: "queue.Queue[bytes]") -> None:
-    for line in iter(stream.readline, b""):
-        lines.put(line)
+    try:
+        for line in iter(stream.readline, b""):
+            lines.put(line)
+    except (OSError, ValueError):  # the pipe was closed while it was read: a stopped worker, as below
+        pass
     lines.put(b"")  # end of output: the worker has stopped
 
 

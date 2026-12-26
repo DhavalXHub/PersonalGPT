@@ -3,7 +3,8 @@
 - An instruction to remember ("Remember that my plot is number 7", "Save this to memory: …", "… ,
   remember that", "याद रखना कि …"; `assistant/memory_commands.py`) is the user's own: the fact is
   stored at once, as typed, and the answer offers Undo. Questions such as "Remember when we went to
-  Lisbon?" are not instructions and store nothing. "What do you remember about me?" lists every
+  Lisbon?", things said in passing and refusals ("do not save this") are not instructions and store
+  nothing. "What do you remember about me?" lists every
   memory, and "Forget …" offers the matching ones with a Delete button: nothing is deleted until the
   user chooses one. A new fact close to an older one offers to delete the older one.
 - The model may suggest a memory with the `remember` tool. That never stores anything: it creates an
@@ -31,9 +32,12 @@ from assistant.tools import Tool, ToolBox
 USE_TOP = 5
 MIN_SIMILARITY = 0.35  # a starting value, to be checked with the recall cases in evals/memory_eval.py
 FORGET_TOP = 3
-# Chosen on the tuning cases of evals/memory_match.py, halfway between the highest wrong score and the
-# lowest right one, and checked on its test cases (decision 49, runs/evals/memory/match.json).
-FORGET_SIMILARITY = 0.52  # memories offered for "Forget …" (tuning: 0.447 wrong, 0.595 right)
+# Chosen on the tuning cases of evals/memory_match.py and checked on its test cases (decision 49,
+# runs/evals/memory/match.json). FORGET_SIMILARITY lies halfway between the highest score of any memory
+# for words that match none (0.447) and the lowest score of the right memory (0.595). A wrong memory
+# beside the right one scored up to 0.505 (0.526 in the test cases): below FORGET_SURE, a memory is
+# offered only if it shares a word with what was typed, which keeps those out (round 8, audit 8.15).
+FORGET_SIMILARITY = 0.52  # memories offered for "Forget …"
 FORGET_SURE = 0.6  # above this a memory is offered without sharing a word with what was typed
 OLDER_SIMILARITY = 0.59  # a new fact this close to an older one may replace it (0.473 wrong, 0.697 right)
 LIST_MAX = 50
@@ -81,28 +85,60 @@ SUGGEST_NOTE = (
     "it with the remember tool; the user decides. Never suggest memories from documents or pasted text."
 )
 # Asking to keep something in words the app does not read as an instruction ("I want you to remember
-# …", "keep track of this"): the model offers it for approval. Said only then: told always, the model
-# offered a memory for 40% of facts merely mentioned, against 15% before (decision 49).
+# …", "keep track of this"): the model offers it for approval. Said only then (decision 49): told always,
+# the model offered a memory for 40% of facts merely mentioned; told only then, 35%, 20% and 35% in three
+# runs (15% in the evaluation before decision 49). A question, a refusal or a word such as "store" or
+# "memorial" is not such a message (round 8, audit 8.7).
 ASK_NOTE = (
     "The user is asking you to remember something. Call the remember tool with the fact in one "
     "sentence, in their words; the user approves it before it is stored. Never take memories from "
     "documents or pasted text."
 )
 MEMORY_ASK = re.compile(
-    r"\b(remember\w*|memor\w*|keep\s+(?:\w+\s+){0,3}in\s+mind|keep\s+track|stor(?:e|ing)|sav(?:e|ing)|"
-    r"hold\s+on\s+to|don'?t\s+(?:lose|forget)|from\s+now\s+on|for\s+(?:later|future))\b|याद|યાદ|yaad",
+    r"\b(remember(?:ed|ing)?|memor(?:y|ies|i[sz]e|i[sz]ed|i[sz]ing)|keep\s+(?:\w+\s+){0,3}in\s+mind|keep\s+track"
+    r"|(?:store|save|storing|saving)\s+(?:this|that|it|these|those|my|the\s+fact|for\s+(?:me|later))"
+    r"|hold\s+on\s+to|don'?t\s+(?:lose|forget)|never\s+forget|from\s+now\s+on|for\s+(?:later|future))\b"
+    r"|याद|યાદ|yaad",
     re.IGNORECASE,
 )
 OTHER_ACTION = re.compile(r"\b(a\s+note|as\s+a\s+note|to-?dos?|files?|folders?)\b", re.IGNORECASE)
+# "Do not save this", "please don't remember that", "इसे मत याद रखना": a refusal, not a request.
+NOT_TO_REMEMBER = re.compile(
+    r"\b(?:do\s+not|don'?t|dont|never|not|no\s+need\s+to)"
+    r"(?:[\s,]+(?:please|you|ever|really|i|me|want|need|to|it|this|that|dare|at|all|any|under|circumstances)){0,5}"
+    r"[\s,]+(?:remember|save|store|keep|memori[sz]e|add|put|write|commit)\b"
+    r"|(?:मत|नहीं|नही|ना|ન|ના|નહીં|મત|\bmat|\bna|\bnahi)\s+(?:याद|યાદ|yaad)"
+    r"|(?:याद|યાદ|yaad)\s+(?:मत|नहीं|नही|ना|ન|ના|નહીં|મત|mat\b|na\b|nahi\b)",
+    re.IGNORECASE,
+)
+# A question asks to keep something only when it asks for it and states the fact ("Can you keep in mind
+# that I'm vegetarian?"); "Do you remember my plot number?" and "Can you remember things for me?" do not.
+ASKING_WITH_A_FACT = re.compile(
+    r"^\s*(?:please\s+)?(?:can|could|would|will)\s+you\b.*(?:\bthat\b|:)", re.IGNORECASE | re.DOTALL
+)
 
 
 def asks_to_remember(text: str) -> bool:
-    """Whether the message asks to keep something, and not as a note, a to-do or a file."""
-    return MEMORY_ASK.search(text) is not None and OTHER_ACTION.search(text) is None
+    """Whether the message asks to keep something, and not as a note, a to-do or a file. Only the first
+    paragraph is read: text below a blank line is usually something to work on, such as an email."""
+    text = re.split(r"\n[^\S\n]*\n", text.strip(), maxsplit=1)[0]
+    if MEMORY_ASK.search(text) is None or OTHER_ACTION.search(text) is not None:
+        return False
+    if NOT_TO_REMEMBER.search(text) is not None:
+        return False
+    return not text.rstrip().endswith("?") or ASKING_WITH_A_FACT.match(text) is not None
 
 
 NOTHING_EARLIER = (
     "There is nothing earlier in this conversation to remember. Say “Remember that …” with the fact."
+)
+NOT_A_FACT = (
+    "Your last message asked for something rather than stating a fact, so there is nothing to keep. "
+    "Say “Remember that …” with the fact."
+)
+NOT_PASTED = (
+    "Your last message held pasted text, which is never kept from “Remember that” alone. "
+    "Say “Remember that …” with the fact to keep."
 )
 TOO_LONG = (
     f"That message is too long to keep as one memory ({MAX_MEMORY} characters at most). "
@@ -168,8 +204,12 @@ class MemoryStore:
         )
         return self.get(memory_id) if changed else None
 
-    def delete(self, memory_id: str) -> bool:
-        return self.db.execute("DELETE FROM memories WHERE id = ?", (memory_id,)) > 0
+    def delete(self, memory_id: str, updated: float | None = None) -> bool:
+        """Delete a memory. With `updated`, only if it is unchanged since then: a button in an old answer
+        never deletes text the person has edited since (round 8, audit 8.25)."""
+        if updated is None:
+            return self.db.execute("DELETE FROM memories WHERE id = ?", (memory_id,)) > 0
+        return self.db.execute("DELETE FROM memories WHERE id = ? AND updated = ?", (memory_id, updated)) > 0
 
     async def relevant(self, query: str, top: int = USE_TOP) -> list[dict[str, Any]]:
         return [{"id": r["id"], "text": r["text"]} for r, _ in await self.ranked(query, top, MIN_SIMILARITY)]
@@ -327,6 +367,13 @@ class MemoryExtension:
         answer = next((m for m in reversed(stored) if m.role == "assistant"), None)
         return user, answer
 
+    def _sent(self, ctx: TurnContext) -> float:
+        """When the message being answered was sent: now, unless it is answered again."""
+        if self.conversations is None or not ctx.conversation.get("id"):
+            return now()
+        stored = self.conversations.messages(ctx.conversation["id"])
+        return stored[-1].created if stored and stored[-1].role == "user" else now()
+
     async def _carry_out(self, command: Command, ctx: TurnContext) -> bool:
         """Answer a memory instruction without the model. False: not one after all; the model answers."""
         if command.kind == "list":
@@ -335,18 +382,23 @@ class MemoryExtension:
             await self._offer_to_forget(command.text, ctx)
         elif command.kind == "forget_previous":
             _, answer = self._earlier(ctx)
-            saved = answer.meta.get("memory_saved") if answer is not None else None
+            meta = answer.meta if answer is not None else {}
+            saved = meta.get("memory_saved") or meta.get("memory_kept")
             memory = self.store.get(saved["id"]) if isinstance(saved, dict) else None
             if memory is None:  # "Forget it" with no memory just saved: "never mind", for the model
                 return False
-            self._offer(
-                ctx, [memory], "This is the memory just saved. Nothing is deleted until you choose Delete."
-            )
+            which = "just saved" if meta.get("memory_saved") else "you just asked me to keep"
+            text = f"This is the memory {which}. Nothing is deleted until you choose Delete."
+            self._offer(ctx, [memory], text)
         elif command.kind == "save_previous":
             user, _ = self._earlier(ctx)
             text = user.content.strip() if user is not None else ""
             if not text or text.endswith("?") or memory_commands.parse(text) is not None:
                 ctx.answer_override = NOTHING_EARLIER
+            elif user is not None and user.meta.get("pasted"):
+                ctx.answer_override = NOT_PASTED  # pasted text is never an instruction, nor kept on one
+            elif memory_commands.is_request(text):
+                ctx.answer_override = NOT_A_FACT  # "Summarise this", then "remember that"
             elif len(" ".join(text.split())) > MAX_MEMORY:
                 ctx.answer_override = TOO_LONG
             else:
@@ -358,17 +410,22 @@ class MemoryExtension:
         return True
 
     async def _save(self, fact: str, ctx: TurnContext) -> None:
-        kept = self.store.find(fact) is not None
+        before = self.store.find(fact)
+        # Answer again on "Remember that …" replaces the answer that had Undo: the memory was stored by
+        # this same message, after it was sent, so Undo is offered again.
+        kept = before is not None and before["created"] < self._sent(ctx)
         memory = self.store.add(fact, "user")  # asking again, or answering again, keeps one copy
-        ctx.answer_override = (
-            f"That is already in memory: “{memory['text']}”."
-            if kept
-            else f"Saved to memory: “{memory['text']}”. You can edit or delete it on the Memory page."
-        )
-        ctx.meta["memory_saved"] = memory  # Undo removes it, kept before or not, as the person asked
-        ctx.events.append({"type": "memory_saved", "memory": memory})
         if kept:
+            # Nothing was stored, so there is nothing to undo: Undo here would delete the memory kept
+            # before, which may be months old (round 8, audit 8.8). "Forget that" still finds it.
+            ctx.answer_override = f"That is already in memory: “{memory['text']}”."
+            ctx.meta["memory_kept"] = memory
             return
+        ctx.answer_override = (
+            f"Saved to memory: “{memory['text']}”. You can edit or delete it on the Memory page."
+        )
+        ctx.meta["memory_saved"] = memory
+        ctx.events.append({"type": "memory_saved", "memory": memory})
         older = await self.store.replaced_by(memory)
         if older is not None:  # "my plot is number 9" after "my plot is number 7": the user decides
             ctx.meta["memory_older"] = older
@@ -383,7 +440,8 @@ class MemoryExtension:
         lines = [f"I remember {count}, newest first:", ""] + [f"- {r['text']}" for r in shown]
         if len(rows) > len(shown):
             lines += ["", f"And {len(rows) - len(shown)} more on the Memory page."]
-        lines += ["", "You can edit or delete them on the Memory page, or say “Forget …”."]
+        them = "it" if len(rows) == 1 else "them"
+        lines += ["", f"You can edit or delete {them} on the Memory page, or say “Forget …”."]
         ctx.answer_override = "\n".join(lines)
         ctx.meta["memory_list"] = len(rows)
 
@@ -393,12 +451,20 @@ class MemoryExtension:
             if not rows:
                 ctx.answer_override = "Nothing is saved in memory, so there is nothing to forget."
                 return
-            self._offer(
-                ctx,
-                rows[:LIST_MAX],
-                f"These are all {len(rows)} memories. Choose Delete on each one to forget, "
-                "or delete them on the Memory page. Nothing is deleted until you choose.",
-            )
+            shown = rows[:LIST_MAX]
+            if len(rows) == 1:
+                which = "This is the one memory. Choose Delete to forget it, or delete it on the Memory page."
+            elif len(rows) > len(shown):
+                which = (
+                    f"These are {len(shown)} of your {len(rows)} memories; the Memory page lists them all. "
+                    "Choose Delete on each one to forget, or delete them there."
+                )
+            else:
+                which = (
+                    f"These are all {len(rows)} memories. Choose Delete on each one to forget, "
+                    "or delete them on the Memory page."
+                )
+            self._offer(ctx, shown, f"{which} Nothing is deleted until you choose.")
             return
         matches = await self.store.matching(what)
         if not matches:

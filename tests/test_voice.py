@@ -146,10 +146,31 @@ def test_speakable_drops_marks_citations_links_and_code() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("answer", "said"),
+    [
+        ("> quoted line one\n>\n> quoted line two", "quoted line one. quoted line two."),
+        ("#\nHeading on next line", "Heading on next line."),
+        ("-\nitem", "item."),
+        ("-\u00a0item with a no-break space", "item with a no-break space."),
+        ('Read [the guide](https://example.com/guide "Guide title") now.', "Read the guide now."),
+        ("See [Foo](https://en.wikipedia.org/wiki/Foo_(bar)) for more.", "See Foo for more."),
+        ("See [Foo](./my file.pdf) for more.", "See Foo for more."),
+        ("[link text\nacross lines](https://x.y)", "link text. across lines."),
+        ("A claim\n[1] at line start.", "A claim at line start."),
+    ],
+)
+def test_speakable_reads_these_shapes_as_before_decision_50(answer: str, said: str) -> None:
+    """Round 8 (audit 8.21): the linear patterns of decision 50 read these differently from the forms
+    they replaced ("quoted line one. >. quoted line two", "[the guide](a link "Guide title")")."""
+    assert voice.speakable(answer) == said
+
+
 def test_no_answer_shape_makes_speakable_slow() -> None:
     """CodeQL found four patterns slow on long runs of tabs, spaces, underscores or brackets, and a run
-    of blank lines took 5 seconds (decision 50). Each shape, at the longest text read aloud, must stay
-    well under a second."""
+    of blank lines took 5 seconds (decision 50). The limit sits well above what each shape takes now, at
+    the longest text read aloud, and below what the slow forms took: each slow form, put back alone,
+    fails this test (round 8, audit 8.13)."""
     import time
 
     n = voice.MAX_TEXT_CHARS
@@ -161,11 +182,19 @@ def test_no_answer_shape_makes_speakable_slow() -> None:
         "[" + "[\\" * (n // 2 - 1),
         "[](" + "[(](" * (n // 4 - 1),
         "a" + " " * (n - 10) + "[1]",
+        # The link, block and citation forms of round 8 (audit 8.21).
+        "[a](" + "(b)" * (n // 3 - 2),
+        "[a](" + "x " * (n // 2 - 3),
+        "[" + "a\n" * (n // 2 - 1),
+        "[a]((b)" * (n // 7),
+        "\n>" * (n // 2),
+        "\n[1]" * (n // 4),
+        ("\t" * 50 + "x\n") * (n // 52),
     ]
     for text in shapes:
         started = time.perf_counter()
         voice.speakable(text)
-        assert time.perf_counter() - started < 1.0, repr(text[:12])
+        assert time.perf_counter() - started < 0.15, repr(text[:12])
 
 
 def test_chunks_start_with_one_sentence_and_respect_the_limit() -> None:

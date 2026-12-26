@@ -1,9 +1,10 @@
 # Merge the current branch's pull request into main, once CI is green.
 #
-# main's ruleset takes changes only through a pull request with green CI, so the merge is a squash
-# merge made by GitHub. GitHub writes a merge under the account's commit email unless told otherwise:
-# that is how one early commit carried a personal address, removed before the repository went public
-# (decision 50). The merge therefore names the no-reply address itself, and the result is checked.
+# main's ruleset takes changes only through a pull request with green CI, so GitHub makes the merge.
+# A squash merge writes a new commit under the account's profile name (and, unless told otherwise, its
+# commit email): that is how commit 2b4d78f carried a personal address, and how the merge of #4 carried
+# the profile name (decision 50, docs/AUDIT.md 8.3). A rebase merge keeps each commit's own author, so
+# the script rebases, then checks the name and address of every commit it added to main.
 # -Branch names the pull request's branch when it differs from the local one (see push.ps1).
 param([string]$Remote = 'origin', [string]$Branch = '')
 
@@ -11,6 +12,7 @@ param([string]$Remote = 'origin', [string]$Branch = '')
 Set-Location $script:Root
 $py = Join-Path $script:Root '.venv\Scripts\python.exe'
 $noReply = '207077026+DhavalXHub@users.noreply.github.com'
+$name = 'DhavalXHub'
 
 $branch = if ($Branch) { $Branch } else { (git rev-parse --abbrev-ref HEAD).Trim() }
 if ($branch -eq 'main') { throw 'Run this from the pull request branch, not main.' }
@@ -32,11 +34,14 @@ if ($LASTEXITCODE -ne 0) { throw 'main has moved on: rebase this branch on it, p
 Invoke-Checked gitleaks @('git', '--redact', '--no-banner', '.')
 Invoke-Checked $py @('scripts\repo_check.py')
 Invoke-Checked $py @('scripts\privacy_scan.py', '--unpushed')
-Invoke-Checked gh @('pr', 'merge', "$($pr.number)", '--squash', '--author-email', $noReply, '--match-head-commit', $head)
+$before = (git rev-parse "$Remote/main").Trim()
+Invoke-Checked gh @('pr', 'merge', "$($pr.number)", '--rebase', '--match-head-commit', $head)
 Invoke-Checked git @('fetch', $Remote, 'main:main')
-$author = (git log -1 --format='%ae' main).Trim()
-if ($author -ne $noReply) {
-    throw "main's new commit names $author as its author, not the no-reply address. Write it under Needs you."
+$authors = @(git log --format='%an <%ae>' "$before..main" | Sort-Object -Unique)
+$expected = "$name <$noReply>"
+$others = @($authors | Where-Object { $_ -ne $expected })
+if ($authors.Count -eq 0 -or $others.Count -gt 0) {
+    throw "main's new commits are not all by $expected. Write it under Needs you; main cannot be rewritten."
 }
 $merged = (git rev-parse --short main).Trim()
 Write-Host "Merged pull request #$($pr.number) into main at $merged. Start the next branch from main."

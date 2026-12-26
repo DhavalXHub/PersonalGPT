@@ -103,13 +103,13 @@ The ledger keeps one total per job name, and a job that is run again (an evaluat
 26 December rerun of every evaluation is mostly not in them. HellaSwag (322 s on the GPU,
 `runs/f5-fineweb-edu/hellaswag.json`) and the whole-file bits-per-byte runs do not write to the ledger.
 
-## Disk now (measured 26 December 2026, 10:52, `python scripts\disk_report.py`)
+## Disk now (measured 26 December 2026, 12:16, `python scripts\disk_report.py`)
 
 | | Value |
 |---|---|
-| Project folder | 44.1 GB of the 70 GB limit (models 11.32, caches 10.29, datasets 9.75, runs 8.57, Python environment 3.87, web 0.34) |
-| D: free | 85.3 GB (floor: 25 GB) |
-| C: free | 33.1 GB (floor: 20 GB) |
+| Project folder | 44.7 GB of the 70 GB limit (models 11.32, caches 10.89, datasets 9.75, runs 8.57, Python environment 3.87, web 0.34) |
+| D: free | 84.7 GB (floor: 25 GB) |
+| C: free | 33.6 GB (floor: 20 GB) |
 
 The four shortlist losers (gpt-oss 20B, Gemma 4 E4B, Granite 4.2 3B, Ministral 3 3B; 20.4 GB) were deleted after the table went into decision 31. `scripts\setup.ps1 -Shortlist` downloads them again to rerun the comparison.
 

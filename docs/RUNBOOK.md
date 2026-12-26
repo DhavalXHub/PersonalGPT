@@ -112,7 +112,8 @@ It starts the app on a throwaway data folder, uses chat, a tool, My files, "not 
 memory with approval, speech in and out, an image question and export, and records every connection
 the app and its child processes open that leaves this computer. The result goes to
 `runs\offline-check\<time>.json`; the script exits with an error if a check fails or a connection
-was recorded.
+was recorded. The file says `wifi_off: true` when no physical adapter (Wi-Fi, Ethernet) is up;
+virtual adapters such as VirtualBox's or WSL's stay up and reach only this computer.
 
 ## Tune the assistant to your writing style
 

@@ -96,6 +96,8 @@ def script(messages: Sequence[Message], tools: Sequence[ToolSpec]) -> MockReply:
         first = re.split(r"(?<=[.!?])\s", " ".join(passage.group(1).split()), maxsplit=1)[0]
         cite = "" if "uncited" in last_user.lower() else " [1]"  # a model that forgets to cite
         return MockReply(f"Your files say: {first}{cite}")
+    if "say nothing" in last_user.lower():  # a model that finishes without writing (round 7, 7.2)
+        return MockReply("")
     if "long answer" in last_user.lower():  # streams for about six seconds, to stop or leave midway
         steps = " ".join(f"Step {i}: water the beans at the roots." for i in range(1, 31))
         return MockReply(steps, delay_s=0.05)

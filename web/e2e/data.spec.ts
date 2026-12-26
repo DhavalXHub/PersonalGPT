@@ -48,7 +48,7 @@ test("the Privacy page shows where data lives, what is kept and the measured net
   await page.goto("/");
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Privacy" }).click();
   await expect(page.getByRole("heading", { name: "Privacy", level: 1 })).toBeVisible();
-  await expect(page.getByText(/Connection guard on: it refuses every connection to another computer\. \d+ connections? (was|were) refused/)).toBeVisible();
+  await expect(page.getByText(/Connection guard on: the app and its file reader refuse every connection their own code opens to another computer\. \d+ connections? (was|were) refused/)).toBeVisible();
   await expect(page.getByText("No offline check has run on this computer yet")).toBeVisible();
   await expect(page.getByText(/Remembered: \d+ memor/)).toBeVisible();
   const where = page.getByRole("region", { name: "Where it lives" });

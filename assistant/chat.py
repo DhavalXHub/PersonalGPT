@@ -363,12 +363,12 @@ class ChatService:
                     break
             if not (
                 state.answer.strip()
-                or state.thinking
                 or state.stopped
                 or state.failed
                 or ctx.meta.get("tools")
+                or state.stats.get("finish") == "length"  # the answer says "cut off at the length limit"
             ):
-                # Nothing to show and no reason given: say so rather than leave the question unanswered.
+                # No answer and no reason given (thinking alone is not an answer): say so (round 7, 7.2).
                 yield {"type": "error", "message": NO_ANSWER.format(label=engine.info.label)}
         except (ContextTooLongError, SummaryFailedError) as exc:
             yield {"type": "error", "message": str(exc)}
@@ -391,7 +391,7 @@ class ChatService:
             meta |= {"stats": state.stats, "stopped": state.stopped}
             if opts.mode == "files" and state.answer.strip().lower().startswith("not in your files"):
                 meta["not_in_files"] = True
-            if state.answer or state.thinking or state.stopped:
+            if state.answer.strip() or state.thinking or state.stopped:  # never a blank reply (7.1)
                 message_id = self.conversations.add_message(
                     cid, "assistant", state.answer, thinking=state.thinking, meta=meta
                 ).id

@@ -99,6 +99,11 @@ def test_the_f6_judge_result_shows_its_counts_and_says_a_model_judged(empty_runs
     assert "F6 won 41, F5 won 7, 52 ties or split verdicts (3 replies unclear)" in line
     assert "not checked by a person" in line and "`runs/f6-chat/judge.json`" in line
     assert "shown first" not in line  # no items saved: nothing to count
+    assert "failed" not in line  # older files have no count of judge errors
+    (empty_runs / "f6-chat" / "judge.json").write_text(
+        json.dumps(result | {"unclear_verdicts": 0, "judge_errors": 2})
+    )
+    assert "(0 replies unclear, 2 judge calls failed)" in report.f6_judged()
 
 
 def test_the_f6_judge_result_counts_how_often_the_first_answer_was_picked(empty_runs: Path) -> None:

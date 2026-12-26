@@ -60,9 +60,10 @@ export function PrivacyScreen() {
                 {page.locations.map((row) => (
                   <div key={row.what}>
                     <dt>{row.what}</dt>
-                    <dd className="font-mono text-caption break-all text-muted">
-                      {row.path}
-                      {!row.exists && <span className="font-sans"> (not created yet)</span>}
+                    <dd className="text-caption text-muted">
+                      {/* Only the path may break anywhere; the note wraps between words (round 7, 7.4). */}
+                      <span className="font-mono break-all">{row.path}</span>
+                      {!row.exists && <span className="whitespace-nowrap"> (not created yet)</span>}
                     </dd>
                   </div>
                 ))}
@@ -89,7 +90,7 @@ function Network({ network }: { network: PrivacyPage["network"] }) {
       <div className="mt-3 flex flex-col gap-3 text-ui">
         <p>
           {network.guard
-            ? `Connection guard on: it refuses every connection to another computer. ${count(network.refused, "connection was", "connections were")} refused since the app started.`
+            ? `Connection guard on: the app and its file reader refuse every connection their own code opens to another computer. ${count(network.refused, "connection was", "connections were")} refused since the app started. The model servers are separate programs, which the offline check watches.`
             : "Connection guard off in this process. It is on whenever the app is started with scripts\\start.ps1."}
         </p>
         {check ? (
@@ -97,6 +98,7 @@ function Network({ network }: { network: PrivacyPage["network"] }) {
             Last offline check, {when(check.time)}: {check.passed} of {check.total} checks passed and {count(check.outside_connections, "connection", "connections")} to
             other computers were seen
             {check.looks !== null && `, in ${check.looks.toLocaleString()} looks at every connection of the app and its model servers`}
+            {check.failed_looks ? ` (${count(check.failed_looks, "look", "looks")} could not be made)` : ""}
             {check.wifi_off ? ", with Wi-Fi off" : ""}. Result file: <span className="font-mono text-caption">{check.file}</span>
           </p>
         ) : (

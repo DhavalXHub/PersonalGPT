@@ -61,7 +61,7 @@ All numbers were measured on the laptop below, with the scripts in `evals/` (`sc
 | Memories stored without approval | 0 of 60 conversations | `runs/evals/memory/` |
 | First word, warm (Qwen3.5 4B, through the app) | 0.11 s p50 | `runs/evals/runtime/app.json` |
 | Generation speed | 53.5 tokens/s | `runs/evals/runtime/app.json` |
-| GPU memory, retrieval mode (chat + reranker on the GPU) | 4,494 MiB of 6,141 | `runs/evals/vram.json` |
+| GPU memory, retrieval mode (chat + reranker on the GPU) | 4,493 MiB of 6,141 | `runs/evals/vram.json` |
 | Speech to text, English (Whisper large-v3 turbo) | 3.2% word error rate | `runs/evals/speech/` |
 | End of speech to first spoken word | 2.00 s p50 | `runs/evals/speech/` |
 | Picture questions answered (26 synthetic) | 24 (25 in an earlier run; answers are sampled) | `runs/evals/images/` |
@@ -139,7 +139,7 @@ This runs ruff, pyright (strict), pytest, vitest, Playwright with axe in both th
 - Speech input and spoken answers are English only. Whisper's word error rates for Hindi (30.9%) and Gujarati (66.5%) are above the 25% rule (decision 34).
 - Browser tests run in Chromium (Edge) only. Firefox and WebKit are untested, and the OWASP ZAP baseline has not run.
 - Style tuning brought answers closer to the invented writer but made them worse at maths, instruction following and other languages, so the adapter turned itself off (`runs/style/invented/result.json`, decision 30).
-- Indexing files during a chat puts the chat model, embedder and reranker on the GPU together: 5,709 MiB, over the 5.2 GB plan while the scan runs (`runs/evals/vram.json`).
+- Indexing files during a chat puts the chat model, embedder and reranker on the GPU together: 5,179 to 5,709 MiB in three runs, over the 5.2 GB plan while the scan runs (`runs/evals/vram.json`). Moving the scan to the CPU made it about 35 times slower, so it stays on the GPU (decision 48).
 - In a fresh clone, the offline check's picture question came back with no answer in 2 of 8 tries there, and in none here. The cause is not found. The app now shows a reason when an answer comes back empty, and the two clone runs since then passed (`docs/PROGRESS.md`).
 - There is no shell or code-execution tool (decision 9).
 - Files that live only in OneDrive's cloud are listed as "online only" and not read, because opening one would download it. To include one, right-click it in File Explorer and choose "Always keep on this device".
@@ -151,7 +151,7 @@ The current state and anything still open are in [`docs/PROGRESS.md`](docs/PROGR
 
 - Raise the share of answers that cite a passage (75.0% now, `runs/evals/files/answers-qwen3.5-4b-test.json`) by training the small model on cited answers, and measure it with the same test split.
 - A larger tuning split for the "not in your files" threshold: on 56 tuning questions the choice moved from 0.97 to 0.9 between two runs (decision 47).
-- Keep the embedder off the GPU while files are indexed during a chat, so that case stays inside the 5.2 GB plan (5,709 MiB now, `runs/evals/vram.json`).
+- Keep indexing during a chat inside the 5.2 GB plan without slowing scans. A smaller batch buffer for the embedder would do it only with shorter passages: they are sized to fit its 2,048 tokens even in Gujarati (decision 48 has the measurements).
 - Speech input in Hindi and Gujarati, once a local model measures under the 25% word error rate (decision 34).
 - Run the browser tests in Firefox and WebKit, and the OWASP ZAP baseline, which need sources and installs this build did not use.
 - A shell or code tool, only inside a sandbox and with approval for every run. There is none now because no sandbox on Windows 11 Home contains a process without admin rights (decision 9).

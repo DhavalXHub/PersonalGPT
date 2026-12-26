@@ -215,6 +215,15 @@ test("when the server has stopped, the error page says so and how to start it", 
   await expect(alert).toContainText("scripts\\start.ps1");
 });
 
+test("an answer that comes back empty says so, instead of leaving the question unanswered", async ({ page }) => {
+  await page.goto("/");
+  const composer = page.getByLabel("Message", { exact: true });
+  await composer.fill("Please say nothing at all");
+  await composer.press("Enter");
+  await expect(page.getByText("finished without writing an answer. Ask again.")).toBeVisible();
+  await expectAccessible(page);
+});
+
 test("the impatient user: Enter twice sends once, Stop keeps what came, leaving midway loses nothing", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/");

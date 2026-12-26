@@ -77,13 +77,7 @@ class IsolatedReader:
                 self._stop()
                 return Extracted(error=CRASHED)
             self._served += 1
-        data: dict[str, Any] = json.loads(line)
-        if data.get("error"):
-            return Extracted(error=str(data["error"]))
-        return Extracted(
-            sections=[Section(s["text"], s.get("page"), s.get("heading")) for s in data["sections"]],
-            warnings=list(data.get("warnings", [])),
-        )
+        return _extracted(json.loads(line))
 
     def close(self) -> None:
         with self._lock:
@@ -137,6 +131,18 @@ def extract_isolated(path: Path, timeout_s: float = TIMEOUT_S, max_chars: int = 
         return reader.read(path)
 
 
+def _extracted(data: dict[str, Any]) -> Extracted:
+    refused = data.get("refused", 0)
+    if isinstance(refused, int):  # the reader's own guard refused these while reading (round 7, row 7.9)
+        netguard.add_refused(refused)
+    if data.get("error"):
+        return Extracted(error=str(data["error"]))
+    return Extracted(
+        sections=[Section(s["text"], s.get("page"), s.get("heading")) for s in data["sections"]],
+        warnings=list(data.get("warnings", [])),
+    )
+
+
 def _read(request: dict[str, Any]) -> dict[str, Any]:
     try:
         sections, warnings = extract(Path(request["path"]), int(request.get("max_chars", MAX_CHARS)))
@@ -149,9 +155,14 @@ def _read(request: dict[str, Any]) -> dict[str, Any]:
 
 def main() -> None:
     netguard.install()  # a parser reading an untrusted file must not reach the network either
+    reported = 0
     for raw in sys.stdin.buffer:
         if raw.strip():
-            sys.stdout.write(json.dumps(_read(json.loads(raw))) + "\n")
+            reply = _read(json.loads(raw))
+            # What the guard refused while reading this file, for the Privacy page's count (row 7.9).
+            now = netguard.refused()
+            reply["refused"], reported = now - reported, now
+            sys.stdout.write(json.dumps(reply) + "\n")
             sys.stdout.flush()
 
 

@@ -131,6 +131,28 @@ def test_a_waiting_job_never_overwrites_another_jobs_request(tmp_path: Path) -> 
     assert json.loads(lock.request_path.read_text()) == evaluation
 
 
+def test_a_job_asking_for_the_gpu_never_overwrites_another_jobs_request(tmp_path: Path) -> None:
+    """Round 7, row 7.11: style tuning or a shortlist run, started during an evaluation, asked for the GPU
+    by overwriting the request the evaluation keeps for its whole run, and its later models went to the
+    CPU. It now waits without asking, and asks once that request is gone."""
+    import os
+    import time
+
+    lock = GpuLock(tmp_path)
+    now = time.time()
+    evaluation = {"pid": os.getppid(), "job": "files-retrieval", "since": now}  # another live process
+    lock.lock_path.write_text(json.dumps(evaluation))
+    lock.request_path.write_text(json.dumps(evaluation))
+    with pytest.raises(GpuBusyError), lock.acquire("style tuning", timeout=0.05, ask_pause=True, poll=0.01):
+        pass
+    assert json.loads(lock.request_path.read_text()) == evaluation
+    lock.request_path.unlink()
+    # Nobody else is asking now: it asks, and withdraws the request when it gives up.
+    with pytest.raises(GpuBusyError), lock.acquire("style tuning", timeout=0.05, ask_pause=True, poll=0.01):
+        pass
+    assert not lock.request_path.exists()
+
+
 def test_release_with_a_job_name_leaves_another_jobs_lock_alone(tmp_path: Path) -> None:
     lock = GpuLock(tmp_path)
     assert lock.try_acquire("vram")

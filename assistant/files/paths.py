@@ -50,8 +50,10 @@ def on_local_drive(path: Path) -> bool:
 
 def through_link(path: Path) -> bool:
     """Whether the path, or a folder above it, is a link or junction, looked at without following any.
-    A folder is stored by its real path, so a link there later means it was replaced (round 6, row 6.5)."""
-    return any(p.is_symlink() or p.is_junction() for p in (path, *path.parents))
+    A folder is stored by its real path, so a link there later means it was replaced (round 6, row 6.5).
+    Looked at from the drive down: looking at a folder follows any link above it, so each step is looked
+    at only once the steps above it were found not to be links (round 7, row 7.7)."""
+    return any(p.is_symlink() or p.is_junction() for p in reversed((path, *path.parents)))
 
 
 THROUGH_LINK = "That path goes through a link. Type the folder's real path: links are not followed."

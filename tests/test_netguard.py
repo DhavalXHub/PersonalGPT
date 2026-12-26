@@ -1,3 +1,4 @@
+import json
 import socket
 import subprocess
 import sys
@@ -113,3 +114,34 @@ def test_the_guard_counts_what_it_refused() -> None:
         "print(netguard.refused())\n"
     )
     assert result.stdout.strip() == "2", result.stderr
+
+
+def test_the_file_reader_reports_what_its_guard_refused() -> None:
+    """Round 7, row 7.9: the file reader runs in its own process with its own guard, and its refusals
+    were never counted, so the Privacy page said 0 after a parser had tried to connect. Each reply now
+    carries what was refused while reading that file, and the app adds it to its own count."""
+    code = (
+        "import io, json, socket, sys\n"
+        "from assistant.files import worker\n"
+        "def reach(path, max_chars):\n"
+        "    try:\n"
+        "        socket.socket().connect(('10.255.255.1', 80))\n"
+        "    except OSError:\n"
+        "        pass\n"
+        "    return [], []\n"
+        "worker.extract = reach\n"
+        'sys.stdin = io.TextIOWrapper(io.BytesIO(b\'{"path": "a.txt"}\\n{"path": "b.txt"}\\n\'))\n'
+        "worker.main()\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, cwd=ROOT, timeout=60
+    )
+    replies = [json.loads(line) for line in result.stdout.splitlines()]
+    assert [r["refused"] for r in replies] == [1, 1], result.stderr  # each file's own, not a running total
+
+    from assistant import netguard
+    from assistant.files.worker import _extracted  # pyright: ignore[reportPrivateUsage]
+
+    before = netguard.refused()
+    _extracted({"sections": [], "warnings": [], "refused": 2})
+    assert netguard.refused() == before + 2

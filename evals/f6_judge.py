@@ -21,7 +21,7 @@ from typing import Any, TypedDict
 import pyarrow.parquet as pq
 
 from assistant.engines.base import Message
-from evals.session import ask, serve
+from evals.session import Reply, ask, serve
 from forge.paths import ROOT, RUNS
 from forge.prepare.chat import RAW, is_val, turns_of
 
@@ -104,6 +104,14 @@ def verdict(text: str) -> str:
     return words[0] if words and words[0] in ("1", "2", "tie") else "unclear"
 
 
+def judged(reply: Reply) -> dict[str, Any]:
+    """The judge's reply and its verdict. A call that failed is an 'error', counted apart from replies it
+    could not read (round 7, 7.3); either way the pair counts as a tie."""
+    if reply.error is not None or reply.finish == "error":
+        return {"reply": reply.text, "verdict": "error", "error": reply.error or "the judge model failed"}
+    return {"reply": reply.text, "verdict": verdict(reply.text)}
+
+
 def outcome(f6_as_first: str, f6_as_second: str) -> str:
     """'f6' or 'f5' only when the same model wins in both orders; otherwise 'tie'."""
     if (f6_as_first, f6_as_second) == ("1", "2"):
@@ -123,7 +131,7 @@ async def judge(items: list[dict[str, Any]]) -> None:
                 prompt = TEMPLATE.format(question=item["question"], first=first, second=second)
                 messages = [Message(role="system", content=SYSTEM), Message(role="user", content=prompt)]
                 reply = await ask(session.engine, messages, max_tokens=8)
-                item[key] = {"reply": reply.text, "verdict": verdict(reply.text)}
+                item[key] = judged(reply)
             item["outcome"] = outcome(item["f6_as_1"]["verdict"], item["f6_as_2"]["verdict"])
 
 
@@ -137,6 +145,7 @@ def run(n: int, device: str) -> dict[str, Any]:
     asyncio.run(judge(items))
     counts = Counter(i["outcome"] for i in items)
     unclear = sum(i[k]["verdict"] == "unclear" for i in items for k in ("f6_as_1", "f6_as_2"))
+    errors = sum(i[k]["verdict"] == "error" for i in items for k in ("f6_as_1", "f6_as_2"))
     result = {
         "command": f"python -m evals.gpu_job f6-judge -- evals.f6_judge --n {n}",
         "judge": JUDGE,
@@ -148,6 +157,7 @@ def run(n: int, device: str) -> dict[str, Any]:
         "f5_wins": counts["f5"],
         "ties": counts["tie"],
         "unclear_verdicts": unclear,
+        "judge_errors": errors,
         "items": items,
     }
     OUT.parent.mkdir(parents=True, exist_ok=True)

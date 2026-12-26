@@ -30,8 +30,8 @@ Measured on this laptop (`runs/evals/vram.json`, `python -m evals.gpu_job vram -
 | Mode | On the GPU | Measured |
 |---|---|---|
 | Chat | Qwen3.5 4B, 8k context, KV cache q8_0 | 3,263 MiB |
-| Retrieval (decision 36) | Chat model + reranker; questions embedded on the CPU (0.27 s p50) | 4,494 MiB |
-| Indexing during a chat | Chat model + embedder + reranker, while a scan runs | 5,189 to 5,276 MiB |
+| Retrieval (decision 36) | Chat model + reranker; questions embedded on the CPU (0.27 to 0.41 s p50 in two runs) | 4,493 MiB |
+| Indexing during a chat | Chat model + embedder + reranker, while a scan runs | 5,179 to 5,709 MiB in three runs (decision 48) |
 | Embedder or reranker alone | 0.6B model + 2,048-token batch buffer | 1,231 MiB each |
 
 The plan as first written:

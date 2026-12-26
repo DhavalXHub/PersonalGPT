@@ -97,5 +97,12 @@ def installed() -> bool:
 
 
 def refused() -> int:
-    """How many connections and look-ups the guard refused in this process."""
+    """How many connections and look-ups the guard refused in this process, and in the file reader's
+    processes it started, which report theirs with each file (round 7, row 7.9)."""
     return _refused
+
+
+def add_refused(count: int) -> None:
+    """Count refusals another process of the app reported: the file reader, which has its own guard."""
+    global _refused
+    _refused += max(0, count)

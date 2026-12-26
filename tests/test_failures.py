@@ -481,15 +481,27 @@ def test_a_model_that_writes_nothing_gets_a_reason_shown_once(settings: Settings
             return MockEngine(lambda messages, tools: MockReply("Shape colour"))
         return ServerErrorEngine(lambda messages, tools: MockReply(""))
 
-    for factory, expected in (
-        (empty, "finished without writing an answer"),
-        (failing, "llama-server: failed to process image"),
+    async def blank(model_id: str, device: str) -> Engine:  # only a line break (round 7, 7.1)
+        return MockEngine(lambda messages, tools: MockReply("\n"))
+
+    async def thought_only(model_id: str, device: str) -> Engine:  # thinking, then no answer (7.2)
+        return MockEngine(lambda messages, tools: MockReply("", thinking="Red, I think."))
+
+    for factory, expected, saved in (
+        (empty, "finished without writing an answer", None),
+        (failing, "llama-server: failed to process image", None),
+        (blank, "finished without writing an answer", None),
+        (thought_only, "finished without writing an answer", "Red, I think."),
     ):
         s = services_with(settings, factory)
         cid = s.conversations.create()["id"]
-        events = asyncio.run(collect(s.chat.send(cid, "What colour is the shape?", TurnOptions())))
+        events = asyncio.run(
+            collect(s.chat.send(cid, "What colour is the shape?", TurnOptions(thinking=True)))
+        )
         errors = [e["message"] for e in events if e["type"] == "error"]
         assert len(errors) == 1 and expected in errors[0], errors
+        replies = [m for m in s.conversations.messages(cid) if m.role == "assistant"]
+        assert [m.thinking for m in replies] == ([saved] if saved else [])  # no blank reply is saved
     assert NO_ANSWER.endswith("Ask again.")
 
 

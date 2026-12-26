@@ -302,7 +302,13 @@ def test_a_missing_folder_is_still_checked_against_the_system_and_app_folders(
 
     refused = [settings.root / "personal" / "style" / "not-yet"]
     if sys.platform == "win32":
-        refused.append(Path(os.environ.get("PROGRAMDATA", "C:\\ProgramData")) / "SomeApp" / "logs-not-yet")
+        import ctypes
+
+        program_data = os.environ.get("PROGRAMDATA", "C:\\ProgramData")
+        refused.append(Path(program_data) / "SomeApp" / "logs-not-yet")
+        short = ctypes.create_unicode_buffer(260)  # C:\PROGRA~3 where the drive keeps short names (row 7.8)
+        if ctypes.windll.kernel32.GetShortPathNameW(program_data, short, 260) and short.value != program_data:
+            refused.append(Path(short.value) / "SomeApp" / "short-name-not-yet")
     for folder in refused:
         response = restore(folder)
         assert response.status_code == 400 and "cannot be added" in response.json()["detail"], folder

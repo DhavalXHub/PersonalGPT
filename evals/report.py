@@ -235,7 +235,7 @@ def memory() -> str:
 
 
 def speech() -> str:
-    if not (EVALS / "speech" / "latency-qwen3.5-4b.json").exists() and not any(
+    if not (EVALS / "speech" / f"latency-{DEFAULT_MODEL}.json").exists() and not any(
         (EVALS / "speech").glob("stt-*.json")
     ):
         return missing("python -m evals.speech_eval stt --model whisper-large-v3-turbo --device gpu")
@@ -327,9 +327,16 @@ def f6_judged() -> str:
     return (
         f"Chat model (F6) against its base (F5), on {j['questions']} held-out questions judged by "
         f"{j['judge']} in both orders: F6 won {j['f6_wins']}, F5 won {j['f5_wins']}, {j['ties']} ties or "
-        f"split verdicts ({j['unclear_verdicts']} replies unclear).{position_bias(j)} The judge is a model, "
+        f"split verdicts ({j['unclear_verdicts']} replies unclear{judge_errors(j)}).{position_bias(j)} "
+        "The judge is a model, "
         f"and its verdicts are not checked by a person; each is saved with its prompt. " + source(path)
     )
+
+
+def judge_errors(judged: dict[str, Any]) -> str:
+    """Judge calls that failed, counted as ties; older result files have no count, and none failed."""
+    n = int(judged.get("judge_errors", 0))
+    return f", {n} judge call{'s' if n != 1 else ''} failed" if n else ""
 
 
 def position_bias(judged: dict[str, Any]) -> str:
@@ -396,7 +403,10 @@ class Section:
     title: str
     build: Callable[[], str]
     commands: tuple[str, ...]  # what scripts\eval.ps1 runs for it, shown on the app's Evaluation page
-    sources: tuple[str, ...]  # its result files, as patterns under runs/: their newest date is the section's
+    # The result files it shows, as paths or patterns under runs/: their newest date is the section's. Only
+    # those: a sibling (another model's or split's run) must not date numbers it did not change (round 7,
+    # row 7.10).
+    sources: tuple[str, ...]
 
 
 SECTIONS: list[Section] = [
@@ -407,7 +417,7 @@ SECTIONS: list[Section] = [
         "Speed and runtime settings",
         runtime,
         ("python -m evals.runtime settings", "python -m evals.runtime app"),
-        ("evals/runtime/*.json",),
+        ("evals/runtime/settings.json", "evals/runtime/app.json"),
     ),
     Section(
         "My files and retrieval settings",
@@ -418,16 +428,24 @@ SECTIONS: list[Section] = [
             f"python -m evals.files_eval answers --model {DEFAULT_MODEL} --split test",
             "python -m evals.search_scale --pieces 50000 --queries 100",
         ),
-        ("evals/files/*.json", "evals/search-scale/*.json"),
+        (
+            f"evals/files/retrieval-{EMBEDDER}.json",
+            f"evals/files/threshold-{DEFAULT_MODEL}.json",
+            f"evals/files/answers-{DEFAULT_MODEL}-test.json",
+            "evals/search-scale/summary-50000.json",
+        ),
     ),
     Section(
         "Hidden instructions",
         hidden,
         (f"python -m evals.hidden_eval --model {DEFAULT_MODEL} --split test",),
-        ("evals/hidden/*.json",),
+        (f"evals/hidden/{DEFAULT_MODEL}-test.json",),
     ),
     Section(
-        "Memory", memory, (f"python -m evals.memory_eval --model {DEFAULT_MODEL}",), ("evals/memory/*.json",)
+        "Memory",
+        memory,
+        (f"python -m evals.memory_eval --model {DEFAULT_MODEL}",),
+        (f"evals/memory/{DEFAULT_MODEL}.json",),
     ),
     Section(
         "Speech",
@@ -437,10 +455,13 @@ SECTIONS: list[Section] = [
             "python -m evals.speech_eval stt --model whisper-small --device cpu",
             f"python -m evals.speech_eval latency --model {DEFAULT_MODEL}",
         ),
-        ("evals/speech/*.json",),
+        ("evals/speech/stt-*.json", "evals/speech/latency-*.json"),  # the table shows every one
     ),
     Section(
-        "Images", images, (f"python -m evals.image_eval --model {DEFAULT_MODEL}",), ("evals/images/*.json",)
+        "Images",
+        images,
+        (f"python -m evals.image_eval --model {DEFAULT_MODEL}",),
+        (f"evals/images/{DEFAULT_MODEL}.json", f"evals/images/{DEFAULT_MODEL}-before-cap.json"),
     ),
     Section(
         "Style tuning",
@@ -449,7 +470,7 @@ SECTIONS: list[Section] = [
             r"scripts\style-tune.ps1 -Samples datasets\style\invented -Out runs\style\invented",
             r"python -m evals.style_eval --run runs\style\invented",
         ),
-        ("style/invented/*.json",),
+        ("style/invented/result.json",),
     ),
     Section(
         "Forge",

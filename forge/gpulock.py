@@ -121,15 +121,21 @@ class GpuLock:
         self, job: str, timeout: float = 3600.0, ask_pause: bool = False, poll: float = 1.0
     ) -> Generator[None]:
         deadline = time.monotonic() + timeout
-        if ask_pause:
-            self.request_pause(job)
+        asked = False
         try:
-            while not self.try_acquire(job):
+            while True:
+                # Ask for the GPU only when no other job is asking: an evaluation keeps its request for its
+                # whole run, and overwriting it sent its models to the CPU (round 7, row 7.11; as 6.4).
+                if ask_pause and not asked and not self.pause_requested():
+                    self.request_pause(job)
+                    asked = True
+                if self.try_acquire(job):
+                    break
                 if time.monotonic() > deadline:
                     raise GpuBusyError(f"GPU is busy with {self.holder()}")
                 time.sleep(poll)
         finally:
-            if ask_pause:
+            if asked:
                 self.withdraw_request()
         try:
             yield

@@ -62,7 +62,11 @@ async def load(manager: ModelManager, which: str) -> dict[str, Any]:
         embedder = await manager.embedder()
         await embedder.embed([text(1500)], "document")
         await embedder.embed(["when do the troughs close"], "query")
-        return {"model": EMBED_MODEL, "device": getattr(embedder, "device", "?")}
+        started = time.perf_counter()  # how fast a scan embeds on this device
+        await embedder.embed([text(200) for _ in range(32)], "document")
+        rate = 32 / (time.perf_counter() - started)
+        return {"model": EMBED_MODEL, "device": getattr(embedder, "device", "?"),
+                "passages_per_s": round(rate, 1)}  # fmt: skip
     reranker = await manager.reranker()
     assert reranker is not None
     await reranker.rerank("when do the troughs close", [text(200) for _ in range(30)])
@@ -93,7 +97,7 @@ async def run() -> dict[str, Any]:
             ["embed"],
             ["rerank"],
             ["chat", "query", "rerank"],  # retrieval mode: questions embedded on the CPU
-            ["chat", "embed", "rerank"],  # while files are indexed during a chat
+            ["chat", "embed", "rerank"],  # files indexed during a chat: all three on the GPU (decision 48)
         )
     ]
     result = {

@@ -6,7 +6,8 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from evals.f6_judge import held_out, outcome, verdict
+from evals.f6_judge import held_out, judged, outcome, verdict
+from evals.session import Reply
 from forge.f6 import config_for, steps_for
 from forge.prepare.chat import is_val
 
@@ -32,6 +33,14 @@ def test_f6_starts_from_f5_with_f5s_model_and_learns_only_the_assistants_words()
 def test_judge_replies_are_read_strictly() -> None:
     assert [verdict(t) for t in ("1", " 2.", "**Tie**", "tie, both are fine")] == ["1", "2", "tie", "tie"]
     assert [verdict(t) for t in ("", "Answer 1", "3", "Both")] == ["unclear"] * 4
+
+
+def test_a_failed_judge_call_is_an_error_not_an_unclear_reply() -> None:
+    """Round 7, 7.3: a failure the engine reported was read as an empty reply, so as 'unclear'."""
+    assert judged(Reply(text="1")) == {"reply": "1", "verdict": "1"}
+    failed = judged(Reply(finish="error", error="llama-server: out of memory"))
+    assert failed == {"reply": "", "verdict": "error", "error": "llama-server: out of memory"}
+    assert outcome("error", "2") == "tie"
 
 
 def test_a_model_wins_only_when_it_wins_in_both_orders() -> None:

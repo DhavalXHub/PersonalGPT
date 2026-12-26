@@ -127,6 +127,45 @@ def test_a_folder_replaced_by_a_link_is_not_followed(tmp_path: Path) -> None:
     assert row["indexed_files"] == 0
 
 
+def test_a_folder_replaced_during_a_scan_has_nothing_more_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 7, row 7.7: the link check ran once, when the scan began, so a folder swapped for a link
+    during a long scan had its remaining files read through the link."""
+    index = make_index(tmp_path)
+    folder = index.add_folder(str(garden(tmp_path)))
+    checks = {"n": 0}
+
+    def replaced_after_the_listing(path: Path) -> bool:
+        checks["n"] += 1
+        return checks["n"] > 1  # not a link when the scan begins; a link before the first file is read
+
+    monkeypatch.setattr("assistant.files.index.through_link", replaced_after_the_listing)
+    asyncio.run(index.scan(folder["id"]))
+    [row] = index.folders()
+    assert row["indexed_files"] == 0 and row["skipped_files"] > 0
+
+
+def test_links_are_looked_at_from_the_drive_down(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Round 7, row 7.7: looking at a folder follows any link above it, so the check went through a
+    replaced parent (to a share, perhaps) before reaching it. It now starts at the drive and stops at the
+    first link."""
+    from assistant.files import paths
+
+    seen: list[Path] = []
+    drive = Path(Path.cwd().anchor)  # D:\ here, / in CI
+    link = drive / "Data"
+
+    def is_symlink(self: Path) -> bool:
+        seen.append(self)
+        return self == link
+
+    monkeypatch.setattr(Path, "is_symlink", is_symlink)
+    monkeypatch.setattr(Path, "is_junction", lambda self: False)
+    assert paths.through_link(drive / "Data" / "Notes" / "2026")
+    assert seen == [drive, link]  # never Data/Notes, which only the link leads to
+
+
 def test_nothing_relevant_is_not_found(tmp_path: Path) -> None:
     index = make_index(tmp_path)
     folder = index.add_folder(str(garden(tmp_path)))

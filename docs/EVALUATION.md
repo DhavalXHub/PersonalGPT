@@ -196,11 +196,11 @@ GPU memory added, read with nvidia-smi; the card has 6141 MiB and the plan is 5.
 
 | Loaded | Added | Embedding a question |
 |---|---:|---:|
-| chat model | 3263 MiB |  |
-| embedder | 1231 MiB |  |
-| reranker | 1231 MiB |  |
-| chat model + embedder for questions (CPU) + reranker | 4494 MiB | 0.272 s p50 |
-| chat model + embedder + reranker | 5709 MiB |  |
+| chat model | 3262 MiB |  |
+| embedder | 1232 MiB |  |
+| reranker | 1230 MiB |  |
+| chat model + embedder for questions (CPU) + reranker | 4493 MiB | 0.408 s p50 |
+| chat model + embedder + reranker | 5179 MiB |  |
 
 Source: `runs/evals/vram.json`.
 
@@ -286,8 +286,12 @@ or decision that shows it.
     0.9 GB) were already over it (`runs/evals/files/answers-qwen3.5-4b-test.json`). Measured one by
     one, the embedder and the reranker take 1,231 MiB each, mostly their 2,048-token batch buffer.
     Questions are now embedded on the CPU (decision 36), and retrieval mode takes 4,494 MiB; indexing
-    during a chat still loads all three on the GPU, 5,709 MiB in the rerun of 26 December (5,212 MiB the
-    day before), over the plan for as long as the scan runs (`runs/evals/vram.json`). Not fixed.
+    during a chat still loads all three on the GPU: 5,212, 5,709 and 5,179 MiB in three runs of the same
+    measurement (25 and 26 December), over the plan for as long as the scan runs (`runs/evals/vram.json`).
+    Not fixed. Round 7 tried embedding scans on the CPU while a model is on the GPU: 4,495 MiB, but the
+    scan embedded 1.4 passages a second instead of 49.4, and the chat model stays loaded all session, so
+    every later scan would have been about 35 times slower; it was reverted (decision 48,
+    `runs/evals/archive/vram-20261226-cpu-scan-trial.json`).
 14. **The first Lighthouse run measured the wrong device.** Setting the desktop form factor alone kept
     Lighthouse's mobile throttling (1.6 Mbit/s, CPU slowed 4 times), so Settings scored 75. The script
     now passes Lighthouse's desktop preset (`web/scripts/lighthouse.mjs`).

@@ -211,8 +211,8 @@ function Problems({ folder, count }: { folder: Folder; count: number }) {
       {rows && (
         <ul className="mt-1 flex flex-col gap-1 pl-4">
           {rows.map((row) => (
-            <li key={row.path} className="break-all">
-              <span className="font-mono text-caption">{row.path.slice(folder.path.length + 1)}</span>
+            <li key={row.path} className="break-words">
+              <span className="font-mono text-caption break-all">{row.path.slice(folder.path.length + 1)}</span>
               <span className="text-muted">: {row.reason ?? (row.state === "skipped" ? "skipped" : "could not be read")}</span>
             </li>
           ))}

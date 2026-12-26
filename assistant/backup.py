@@ -157,7 +157,7 @@ def _check_folder(folder: str, kind: str, app_root: Path, own: tuple[Path, Path]
     if not on_local_drive(Path(folder)):  # before resolving it, which would already contact a share
         raise BackupError(f"This export lists a folder that cannot be added: {folder}.")
     demo, attachments = (p.resolve() for p in own)
-    path = Path(folder).resolve()
+    path = Path(os.path.abspath(folder))  # noqa: PTH100  (resolving would follow a link to a share, row 7.7)
     if path == demo if kind != "attachment" else path.is_relative_to(attachments):
         return
     try:
@@ -165,8 +165,11 @@ def _check_folder(folder: str, kind: str, app_root: Path, own: tuple[Path, Path]
     except FolderError as exc:
         if "does not exist" not in str(exc):  # a folder on another computer may be missing here
             raise BackupError(f"This export lists a folder that cannot be added: {folder}.") from None
-        try:  # missing, but the rules that need only its path still apply (round 6, row 6.6)
+        try:  # missing, but the rules that need only its path still apply (round 6, row 6.6), also with
+            # the short names in its existing part expanded: C:\PROGRA~3 is C:\ProgramData (round 7, 7.8).
+            # check_folder refused a path through a link above, so resolving it follows none.
             check_place(Path(os.path.abspath(folder)), app_root)  # noqa: PTH100  (reads nothing on disk)
+            check_place(Path(folder).resolve(), app_root)
         except FolderError:
             raise BackupError(f"This export lists a folder that cannot be added: {folder}.") from None
 

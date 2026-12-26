@@ -399,7 +399,9 @@ class FileIndex:
         stat: os.stat_result,
         extract: Extractor | None = None,
     ) -> bool:
-        if inside(root, path) is None:  # became a link, or left the folder, since the scan listed it
+        # The folder, or a file in it, became a link, or the file left the folder, since the scan listed
+        # it: checked before each file, as a long scan gives time to swap a folder (round 7, row 7.7).
+        if through_link(root) or inside(root, path) is None:
             self._record(folder_id, row, path, stat, "skipped", "a link, or outside the folder")
             return False
         result = await asyncio.to_thread(extract or self._extract, path)

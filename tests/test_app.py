@@ -1095,6 +1095,25 @@ def test_the_evaluation_page_shows_saved_results_and_the_command_for_the_rest(
     assert "runs/lighthouse/summary.json" in ui["markdown"]
 
 
+def test_a_sections_date_comes_only_from_the_files_it_shows(
+    client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 7, row 7.10: a section was dated by the newest file matching a broad pattern, so running the
+    hidden-instruction check on its tuning split dated the test split's weeks-old table today, and a
+    sibling alone put "Results from" over "Not run yet"."""
+    from evals import report
+
+    monkeypatch.setattr(report, "ROOT", settings.root)
+    monkeypatch.setattr(report, "RUNS", settings.runs)
+    monkeypatch.setattr(report, "EVALS", settings.runs / "evals")
+    hidden = settings.runs / "evals" / "hidden"
+    hidden.mkdir(parents=True)
+    (hidden / f"{report.DEFAULT_MODEL}-tuning.json").write_text("{}")  # another split: not what is shown
+    shown = {s["title"]: s for s in client.get("/api/evaluations").json()["sections"]}
+    assert shown["Hidden instructions"]["updated"] is None
+    assert "Not run yet" in shown["Hidden instructions"]["markdown"]
+
+
 def test_the_evaluation_page_loads_neither_pytorch_nor_pyarrow(tmp_path: Path) -> None:
     """Building every section, Forge's F3 table included, must stay light: the page runs inside the app."""
     (tmp_path / "runs").mkdir()

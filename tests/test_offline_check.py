@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from scripts.offline_check import Watcher, how_it_ended, outside
+from scripts.offline_check import Watcher, how_it_ended, offline, outside
 
 
 @pytest.mark.parametrize(
@@ -62,3 +62,13 @@ def test_a_failed_turn_reports_its_errors_finish_reason_and_token_count() -> Non
         "completion_tokens": 0,
     }
     assert how_it_ended([]) == {"errors": [], "finish": None, "completion_tokens": None}
+
+
+def test_wifi_off_is_judged_by_the_physical_adapters() -> None:
+    """VirtualBox's host-only adapter and WSL's stay up with Wi-Fi off, so a check that counted every
+    adapter could never record "Wi-Fi off" on this laptop."""
+    virtual = ["Ethernet 2", "vEthernet (WSL (Hyper-V firewall))"]
+    assert offline(virtual, [])
+    assert not offline([*virtual, "Wi-Fi"], ["Wi-Fi"])
+    assert not offline(virtual, None)  # Windows could not list them: every adapter counts
+    assert offline([], None)

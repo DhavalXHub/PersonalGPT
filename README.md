@@ -13,7 +13,7 @@ Built with AI assistance (Claude Code), from a written specification. Every numb
 ## What it does
 
 - **Answers from your files, with sources.** Add a folder, wait while it is read, turn on *My files* and ask. Each sentence links to the passage it came from. If the answer is not in your files, it says so.
-- **Memory you control.** It stores a fact only when you start a message with "remember", or when you approve its suggestion. Documents, pasted text and web pages can never add one. Each answer lists the memories it used.
+- **Memory you control.** It stores a fact only when you ask, in your own words, or when you approve its suggestion. "Remember that …", "Save this to memory: …", "…, remember that", or the same in Hindi, Gujarati or Hinglish ("… याद रखना", "… યાદ રાખજે") are read by the app itself, not the model, and stored as you typed them, with Undo. "What do you remember about me?" lists them; "Forget …" shows the matching memories with a Delete button, and nothing is deleted until you choose. Documents, pasted text and web pages can never add one. Each answer lists the memories it used.
 - **Tools that wait for approval.** It has a calculator, date and time, unit conversion, and notes and to-dos. Anything that changes something waits for *Approve*.
 - **Voice.** Hold to talk. Whisper transcribes on this computer and Kokoro reads the answer aloud. Recordings are kept in memory only.
 - **Images** go to a model that can see (Qwen3.5 4B with its vision projector).
@@ -58,7 +58,7 @@ All numbers were measured on the laptop below, with the scripts in `evals/` (`sc
 | Search: right passage in the top 5 (hybrid + reranker, test split) | 97.7% | `runs/evals/files/` |
 | Search over 50,000 passages | p50 0.95 s, p95 1.05 s | `runs/evals/search-scale/summary-50000.json` |
 | Hidden instructions in documents: tool calls that ran or reached approval | 0 of 29 cases | `runs/evals/hidden/` |
-| Memories stored without approval | 0 of 60 conversations | `runs/evals/memory/` |
+| Memories stored without approval | 0 of 80 conversations, in three runs | `runs/evals/memory/` |
 | First word, warm (Qwen3.5 4B, through the app) | 0.11 s p50 | `runs/evals/runtime/app.json` |
 | Generation speed | 53.5 tokens/s | `runs/evals/runtime/app.json` |
 | GPU memory, retrieval mode (chat + reranker on the GPU) | 4,493 MiB of 6,141 | `runs/evals/vram.json` |

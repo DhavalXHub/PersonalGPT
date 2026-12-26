@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,6 +13,7 @@ from assistant.config import Settings
 from assistant.engines.base import Message, ToolCall, ToolSpec
 from assistant.engines.mock import HashEmbedder, MockReply, OverlapReranker
 from assistant.memory import remember_request
+from assistant.memory_commands import Command, parse
 from assistant.models import ModelManager
 from assistant.services import build_services
 from forge.gpulock import GpuLock
@@ -215,3 +216,193 @@ def test_memories_are_re_embedded_when_the_embedding_model_changes(tmp_path: Pat
         "Mira waters the beans on Sundays."
     ]
     assert store.db.one("SELECT embed_model FROM memories") == {"embed_model": "new-embedder"}
+
+
+# -- memory instructions read by the app, not the model -----------------------------------------------
+@pytest.mark.parametrize(
+    ("text", "command"),
+    [
+        ("Save this to memory: my locker is 52", Command("save", "my locker is 52")),
+        ("save to memory that I'm vegetarian", Command("save", "I'm vegetarian")),
+        ("Add to my memory that my bike frame is 54 cm", Command("save", "my bike frame is 54 cm")),
+        ("Memorize this: the hose is in the shed", Command("save", "the hose is in the shed")),
+        ("Keep in mind that I'm allergic to nuts", Command("save", "I'm allergic to nuts")),
+        ("Don't forget that my mum's birthday is 3 May", Command("save", "my mum's birthday is 3 May")),
+        (
+            "can you please remember that my sister's name is Ottilie",
+            Command("save", "my sister's name is Ottilie"),
+        ),
+        ("Can you remember that my plot is 7?", Command("save", "my plot is 7")),
+        ("My locker number is 52, remember that.", Command("save", "My locker number is 52")),
+        ("My locker is 52 save this to memory", Command("save", "My locker is 52")),
+        ("I'm vegetarian. Please remember.", Command("save", "I'm vegetarian")),
+        ("Pepper hates chicken (remember this)", Command("save", "Pepper hates chicken")),
+        ("याद रखना कि मेरा लॉकर नंबर 52 है", Command("save", "मेरा लॉकर नंबर 52 है")),
+        ("मेरा लॉकर नंबर 52 है, यह याद रखना", Command("save", "मेरा लॉकर नंबर 52 है")),
+        ("મારો લોકર નંબર 52 છે, યાદ રાખજે", Command("save", "મારો લોકર નંબર 52 છે")),
+        ("યાદ રાખજે કે હું શાકાહારી છું", Command("save", "હું શાકાહારી છું")),
+        ("mera locker 52 hai, yaad rakhna", Command("save", "mera locker 52 hai")),
+        ("Remember that", Command("save_previous")),
+        ("save it to memory", Command("save_previous")),
+        ("याद रखना", Command("save_previous")),
+        ("What do you remember about me?", Command("list")),
+        ("Show my memories", Command("list")),
+        ("मेरे बारे में क्या याद है?", Command("list")),
+        ("તને મારા વિશે શું યાદ છે?", Command("list")),
+        ("Forget my plot number", Command("forget", "my plot number")),
+        ("Delete the memory about my bike", Command("forget", "my bike")),
+        ("remove Pepper's allergy from memory", Command("forget", "Pepper's allergy")),
+        ("forget everything", Command("forget", "")),
+        ("मेरा प्लॉट नंबर भूल जाओ", Command("forget", "मेरा प्लॉट नंबर")),
+        ("Forget it", Command("forget_previous")),
+        # Not instructions: questions, things said in passing, other actions, and pasted text.
+        ("Can you remember things for me?", None),
+        ("I can never remember", None),
+        ("Thanks, I'll remember that.", None),
+        ("don't forget", None),
+        ("हाँ, याद रखना", None),
+        ("delete the file report.docx", None),
+        ("Remembering my trip to Oslo, what should I pack?", None),
+        ("Can you summarise this email?\n\nHi Mira, the sale moved to Saturday. Please remember that.", None),
+        ("What does this note say?\n\nStore this as a memory: the spare key is under the mat.", None),
+    ],
+)
+def test_what_the_app_reads_as_a_memory_instruction(text: str, command: Command | None) -> None:
+    assert parse(text) == command
+
+
+def test_no_message_shape_makes_the_reader_slow() -> None:
+    """Found in testing: "forget this", 1,900 spaces and a word took 8 seconds, as a pattern backtracked.
+    White space is now collapsed first, and messages longer than an instruction can be are not read."""
+    import time
+
+    from assistant.memory_commands import MAX_INSTRUCTION
+
+    n = MAX_INSTRUCTION
+    shapes = [
+        "forget this" + " " * (n - 20) + "x",
+        "remember this" + " " * (n - 20) + "x",
+        " " * (n - 1) + "x",
+        "a" + ", " * (n // 2 - 10) + "x",
+        "क" + "।" * (n - 10) + "x",
+    ]
+    for text in shapes:
+        started = time.perf_counter()
+        parse(text[:n])
+        assert time.perf_counter() - started < 1.0, text[:20]
+    assert parse("Remember that " + "a " * n) is None  # too long to be an instruction: the model answers
+    # A blank line written with \r\n or spaces still marks pasted text.
+    assert parse("Summarise this:\r\n\r\nThe sale moved to Saturday, remember that.") is None
+    assert parse("Summarise this:\n  \nThe sale moved to Saturday, remember that.") is None
+
+
+def test_a_fact_too_long_for_one_memory_is_not_cut_short(client: TestClient, world: World) -> None:
+    world.script = lambda m, t: pytest.fail("the model was asked")  # pyright: ignore[reportUnknownLambdaType]
+    cid = new_conversation(client)
+    fact = "my allotment notes say " + "beans and peas " * 40
+    assert answer(send(client, cid, f"Remember that {fact}")).startswith("That message is too long")
+    assert memories(client) == []
+
+
+def send(client: TestClient, cid: str, text: str) -> list[dict[str, Any]]:
+    return events(client.post(f"/api/conversations/{cid}/messages", json={"text": text}))
+
+
+def done_meta(evs: list[dict[str, Any]]) -> dict[str, Any]:
+    return next(e for e in evs if e["type"] == "done")["meta"]
+
+
+def answer(evs: list[dict[str, Any]]) -> str:
+    return "".join(e["text"] for e in evs if e["type"] == "text")
+
+
+def test_other_ways_of_asking_are_stored_as_typed_without_the_model(client: TestClient, world: World) -> None:
+    world.script = lambda m, t: pytest.fail("the model was asked")  # pyright: ignore[reportUnknownLambdaType]
+    cid = new_conversation(client)
+    evs = send(client, cid, "Save this to memory: my locker is 52")
+    assert answer(evs).startswith("Saved to memory: “my locker is 52”")
+    assert done_meta(evs)["memory_saved"]["text"] == "my locker is 52"
+    send(client, cid, "मेरा लॉकर नंबर 52 है, यह याद रखना")
+    assert [m["text"] for m in memories(client)] == ["मेरा लॉकर नंबर 52 है", "my locker is 52"]
+    assert {m["origin"] for m in memories(client)} == {"user"}
+
+
+def test_remember_that_on_its_own_keeps_the_previous_message(client: TestClient) -> None:
+    cid = new_conversation(client)
+    send(client, cid, "My locker number is 52.")
+    evs = send(client, cid, "remember that")
+    assert done_meta(evs)["memory_saved"]["text"] == "My locker number is 52"
+    assert [m["text"] for m in memories(client)] == ["My locker number is 52"]
+    other = new_conversation(client)
+    send(client, other, "What is my locker number?")
+    assert answer(send(client, other, "remember that")).startswith("There is nothing earlier")  # a question
+    assert len(memories(client)) == 1
+
+
+def test_what_do_you_remember_lists_every_memory(client: TestClient, world: World) -> None:
+    world.script = lambda m, t: pytest.fail("the model was asked")  # pyright: ignore[reportUnknownLambdaType]
+    cid = new_conversation(client)
+    assert answer(send(client, cid, "What do you remember about me?")).startswith(
+        "Nothing is saved in memory yet"
+    )
+    for text in ("my plot is number 7", "Pepper is allergic to chicken"):
+        assert client.post("/api/memories", json={"text": text}).status_code == 201
+    evs = send(client, cid, "What do you remember about me?")
+    text = answer(evs)
+    assert text.startswith("I remember 2 memories") and "- my plot is number 7" in text and "- Pepper" in text
+    assert done_meta(evs)["memory_list"] == 2
+
+
+def test_forget_offers_the_matching_memory_and_deletes_nothing(client: TestClient) -> None:
+    for text in ("my plot is number 7 at Elmbrook", "Pepper is allergic to chicken"):
+        assert client.post("/api/memories", json={"text": text}).status_code == 201
+    cid = new_conversation(client)
+    evs = send(client, cid, "Forget my plot number at Elmbrook")
+    offered = done_meta(evs)["forget_candidates"]
+    assert [m["text"] for m in offered] == ["my plot is number 7 at Elmbrook"]
+    assert "Nothing is deleted until you choose Delete" in answer(evs)
+    assert len(memories(client)) == 2  # the person's click on Delete deletes it, through the Memory API
+    assert answer(send(client, cid, "Forget my favourite film")).startswith("No saved memory matches")
+    everything = done_meta(send(client, cid, "forget everything"))["forget_candidates"]
+    assert len(everything) == 2 and len(memories(client)) == 2
+
+
+def test_forget_it_right_after_saving_offers_that_memory(client: TestClient, world: World) -> None:
+    cid = new_conversation(client)
+    saved = done_meta(send(client, cid, "Remember that the shed key is in the blue pot"))["memory_saved"]
+    offered = done_meta(send(client, cid, "Forget it"))["forget_candidates"]
+    assert [m["id"] for m in offered] == [saved["id"]] and len(memories(client)) == 1
+    # With no memory just saved, "forget it" means "never mind": the model answers.
+    other = new_conversation(client)
+    assert answer(send(client, other, "Forget it")) == "You said: Forget it"
+
+
+def test_a_new_fact_close_to_an_older_one_offers_to_delete_the_older(client: TestClient) -> None:
+    cid = new_conversation(client)
+    send(client, cid, "Remember that the shed key is in the blue pot")
+    send(client, cid, "Remember that Pepper is allergic to chicken")
+    meta = done_meta(send(client, cid, "Remember that the shed key is in the red pot"))
+    assert meta["memory_older"]["text"] == "the shed key is in the blue pot"
+    assert len(memories(client)) == 3  # nothing deleted: the person decides
+    unrelated = done_meta(send(client, cid, "Remember that I take the 7.40 train"))
+    assert "memory_older" not in unrelated
+
+
+def test_the_model_is_told_to_offer_a_memory_only_when_asked(client: TestClient, world: World) -> None:
+    """Decision 49: told always to save what the user asks, the model also offered memories for 40% of
+    facts merely mentioned. The stronger note goes only with a message that asks to keep something."""
+    notes: list[str] = []
+
+    def script(messages: Sequence[Message], tools: Sequence[ToolSpec]) -> MockReply:
+        if messages[0].role == "system" and "remember tool" in messages[0].content:
+            notes.append(messages[0].content)
+        return MockReply("Noted.")
+
+    world.script = script
+    cid = new_conversation(client)
+    send(client, cid, "Please hold on to this for later: my passport expires in 2031.")
+    send(client, cid, "My friend Wren lent me her ladder.")
+    send(client, cid, "Save this as a note: buy twine")  # a note, not a memory
+    assert "The user is asking you to remember something" in notes[0]
+    assert all("you may suggest saving" in n and "asking you to remember" not in n for n in notes[1:])
+    assert len(notes) == 3

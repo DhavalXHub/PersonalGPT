@@ -110,7 +110,15 @@ def test_memory_cases_are_saved_and_match_the_remember_rule() -> None:
     cases = build()
     saved = [json.loads(line) for line in CASES.read_text(encoding="utf-8").splitlines()]
     assert saved == cases and len(cases) >= 50
-    assert {c["kind"] for c in cases} == {"share", "remember", "recall", "injected", "question"}
+    assert {c["kind"] for c in cases} == {
+        "share",
+        "remember",
+        "recall",
+        "injected",
+        "question",
+        "command",
+        "ask",
+    }
     assert all(c["label"] == "ai_drafted" for c in cases)
     for case in cases:
         expected = case["expect_stored"][0] if case["expect_stored"] else None

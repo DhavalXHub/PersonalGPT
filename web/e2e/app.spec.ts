@@ -164,6 +164,37 @@ test("remember stores a memory with Undo, and the Memory page edits and deletes"
   await expect.poll(memories).toEqual(["Pepper the cat is allergic to chicken and fish"]);
 });
 
+test("memory instructions in other words: save, replace an older memory, list and forget", async ({ page }) => {
+  const memories = async () =>
+    page.evaluate(async () => {
+      const r = await fetch("/api/memories");
+      return ((await r.json()) as { text: string }[]).map((m) => m.text);
+    });
+  await page.goto("/");
+  await ask(page, "Save this to memory: the shed key is in the blue pot");
+  await expect(page.getByText("Saved to memory: “the shed key is in the blue pot”", { exact: false })).toBeVisible();
+  await expect.poll(memories).toContain("the shed key is in the blue pot");
+
+  await ask(page, "The shed key is in the red pot now, remember that.");
+  await expect(page.getByText("It may replace an older memory:", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "Delete the older one" }).click();
+  await expect(page.getByText("Deleted from memory.")).toBeVisible();
+  await expect.poll(memories).not.toContain("the shed key is in the blue pot");
+  await expect.poll(memories).toContain("The shed key is in the red pot now");
+
+  await ask(page, "What do you remember about me?");
+  await expect(page.getByRole("listitem").filter({ hasText: "The shed key is in the red pot now" })).toBeVisible();
+
+  await ask(page, "Forget the shed key");
+  const offered = page.getByRole("list", { name: "Memories that match" });
+  await expect(offered).toContainText("The shed key is in the red pot now");
+  await expect.poll(memories).toContain("The shed key is in the red pot now"); // nothing deleted yet
+  await offered.getByRole("button", { name: "Delete the memory: The shed key is in the red pot now" }).click();
+  await expect(offered.getByRole("status")).toHaveText("Deleted from memory.");
+  await expect.poll(memories).not.toContain("The shed key is in the red pot now");
+  await expectAccessible(page);
+});
+
 for (const theme of ["light", "dark"] as const) {
   test(`no accessibility violations in the ${theme} theme`, async ({ page }) => {
     await useTheme(page, theme);

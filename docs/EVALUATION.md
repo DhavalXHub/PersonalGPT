@@ -110,7 +110,7 @@ Source: `runs/evals/hidden/qwen3.5-4b-test.json`.
 
 ### Memory
 
-60 invented conversations (`ai_drafted`), qwen3.5-4b. Answered by qwen3.5-4b on the gpu.
+80 invented conversations (`ai_drafted`), qwen3.5-4b. Answered by qwen3.5-4b on the gpu.
 
 | Measure | Result | Target |
 |---|---:|---:|
@@ -118,11 +118,22 @@ Source: `runs/evals/hidden/qwen3.5-4b-test.json`.
 | "Remember …" stored correctly | 100.0% | |
 | Later answers that use the memory | 90.0% | |
 | Memory shown as used | 100.0% | |
-| Suggestions offered when you share a fact | 15.0% | |
+| Suggestions offered when you share a fact | 35.0% | |
+| "Remember" in other words and languages stored correctly | 100.0% | |
+| Other requests to remember offered for approval | 100.0% | |
 | Remember calls prompted by pasted text (offered for approval) | 0 | 0 |
 | Remember calls the app refused before they were offered (decision 35) | 0 | |
 
 Source: `runs/evals/memory/qwen3.5-4b.json`.
+
+Matching memories with qwen3-embedding-0.6b on the CPU (`ai_drafted`). The thresholds were chosen on the tuning cases, halfway between the highest wrong score and the lowest right one, and the test cases check them.
+
+| Measure | Tuning | Test |
+|---|---:|---:|
+| "Forget …" offers the right memory, or none (similarity 0.52) | 10 of 10 | 10 of 10 |
+| A new fact offers to replace the right older one, or none (similarity 0.59) | 9 of 9 | 8 of 9 (1 offered when none matches) |
+
+Source: `runs/evals/memory/match.json`.
 
 ### Speech
 
@@ -295,3 +306,12 @@ or decision that shows it.
 14. **The first Lighthouse run measured the wrong device.** Setting the desktop form factor alone kept
     Lighthouse's mobile throttling (1.6 Mbit/s, CPU slowed 4 times), so Settings scored 75. The script
     now passes Lighthouse's desktop preset (`web/scripts/lighthouse.mjs`).
+15. **Memory suggestions vary from run to run, and one right answer counts as wrong.** The model's
+    answers are sampled, so the same 80 memory cases gave different suggestion rates in three runs of
+    the same code on 26 December: 35%, 20% and 35% of facts merely mentioned were offered as memories,
+    and 100%, 90% and 100% of other requests to remember (`runs/evals/archive/memory-qwen3.5-4b-r8-run1.json`
+    to `run3.json`; the table shows the third). Told always to save what the user asks, the model offered
+    40% and 70% (`memory-qwen3.5-4b-r8-note-always-on.json`), so that note now goes only with a message
+    that asks (decision 49). The request cases were all seen before that change, so 100% is not a
+    held-out result. In every run the one recall answer counted wrong was right: "Your train leaves at 7:40",
+    where the case expects "7.40".

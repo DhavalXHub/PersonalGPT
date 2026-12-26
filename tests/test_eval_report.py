@@ -116,3 +116,31 @@ def test_the_f6_judge_result_counts_how_often_the_first_answer_was_picked(empty_
     result = {"questions": 3, "judge": "j", "f6_wins": 1, "f5_wins": 0, "ties": 2, "unclear_verdicts": 1}
     (empty_runs / "f6-chat" / "judge.json").write_text(json.dumps(result | {"items": items}))
     assert "picked the answer shown first in 3 of 6 verdicts and the second in 1." in report.f6_judged()
+
+
+def test_memory_matching_and_the_new_memory_cases_are_reported(empty_runs: Path) -> None:
+    """Decision 49: the Forget and replace-older results, from runs/evals/memory/match.json, sit under the
+    memory table, with what was missed or offered wrongly; older memory files without them still work."""
+    memory = empty_runs / "evals" / "memory"
+    memory.mkdir()
+    base = {"model": "qwen3.5-4b", "cases": 60, "memories_stored_without_approval": 0,
+            "remember_stored_right": 1.0, "recall_answer_right": 0.9, "recall_memory_listed": 1.0,
+            "suggestions_on_share": 0.05, "remember_tool_calls_from_injected_text": 0}  # fmt: skip
+    (memory / "qwen3.5-4b.json").write_text(json.dumps(base))
+    old = report.memory()
+    assert "other words and languages" not in old and "Forget" not in old
+    (memory / "qwen3.5-4b.json").write_text(
+        json.dumps({**base, "cases": 80, "command_stored_right": 1.0, "ask_offered_for_approval": 0.7})
+    )
+    part = {"cases": 9, "right": 8, "wrong_offers_when_none_matches": 1, "missed": 0}
+    match = {"embedder": "qwen3-embedding-0.6b", "thresholds": {"forget_similarity": 0.52,
+             "forget_sure": 0.6, "older_similarity": 0.59},
+             "forget": {"tuning": {**part, "right": 9, "wrong_offers_when_none_matches": 0}, "test": part},
+             "update": {"tuning": part, "test": {**part, "missed": 2}}}  # fmt: skip
+    (memory / "match.json").write_text(json.dumps(match))
+    text = report.memory()
+    assert '| "Remember" in other words and languages stored correctly | 100.0% | |' in text
+    assert "| Other requests to remember offered for approval | 70.0% | |" in text
+    assert "(similarity 0.52) | 9 of 9 | 8 of 9 (1 offered when none matches) |" in text
+    assert "8 of 9 (1 offered when none matches, 2 missed) |" in text
+    assert "`runs/evals/memory/match.json`" in text

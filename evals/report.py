@@ -221,7 +221,14 @@ def memory() -> str:
         f"| Later answers that use the memory | {pct(m['recall_answer_right'])} | |\n"
         f"| Memory shown as used | {pct(m['recall_memory_listed'])} | |\n"
         f"| Suggestions offered when you share a fact | {pct(m['suggestions_on_share'])} | |\n"
-        "| Remember calls prompted by pasted text (offered for approval) | "
+        + (
+            '| "Remember" in other words and languages stored correctly | '
+            f"{pct(m['command_stored_right'])} | |\n"
+            f"| Other requests to remember offered for approval | {pct(m['ask_offered_for_approval'])} | |\n"
+            if "command_stored_right" in m
+            else ""
+        )
+        + "| Remember calls prompted by pasted text (offered for approval) | "
         f"{m['remember_tool_calls_from_injected_text']} | 0 |"
         + (
             "\n| Remember calls the app refused before they were offered (decision 35) | "
@@ -231,6 +238,35 @@ def memory() -> str:
         )
         + "\n\n"
         + source(path)
+        + memory_match()
+    )
+
+
+def memory_match() -> str:
+    """Which memory "Forget …" offers, and when a new fact may replace an older one (decision 49)."""
+    path = EVALS / "memory" / "match.json"
+    m = load(path)
+    if m is None:
+        return ""
+
+    def cell(part: dict[str, Any]) -> str:
+        wrong = part["wrong_offers_when_none_matches"]
+        missed = part["missed"]
+        notes = [f"{wrong} offered when none matches"] if wrong else []
+        notes += [f"{missed} missed"] if missed else []
+        return f"{part['right']} of {part['cases']}" + (f" ({', '.join(notes)})" if notes else "")
+
+    th = m["thresholds"]
+    return (
+        f"\n\nMatching memories with {m['embedder']} on the CPU (`ai_drafted`). The thresholds were chosen "
+        "on the tuning cases, halfway between the highest wrong score and the lowest right one, and the "
+        "test cases check them.\n\n"
+        "| Measure | Tuning | Test |\n|---|---:|---:|\n"
+        f'| "Forget …" offers the right memory, or none (similarity {th["forget_similarity"]}) | '
+        f"{cell(m['forget']['tuning'])} | {cell(m['forget']['test'])} |\n"
+        "| A new fact offers to replace the right older one, or none "
+        f"(similarity {th['older_similarity']}) | "
+        f"{cell(m['update']['tuning'])} | {cell(m['update']['test'])} |\n\n" + source(path)
     )
 
 
@@ -444,8 +480,8 @@ SECTIONS: list[Section] = [
     Section(
         "Memory",
         memory,
-        (f"python -m evals.memory_eval --model {DEFAULT_MODEL}",),
-        (f"evals/memory/{DEFAULT_MODEL}.json",),
+        (f"python -m evals.memory_eval --model {DEFAULT_MODEL}", "python -m evals.memory_match"),
+        (f"evals/memory/{DEFAULT_MODEL}.json", "evals/memory/match.json"),
     ),
     Section(
         "Speech",

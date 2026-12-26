@@ -43,6 +43,12 @@ export interface MessageMeta {
   tools?: SavedToolRun[];
   not_in_files?: boolean;
   memory_saved?: Memory;
+  /** A memory kept before that the saved one may replace: the person decides whether to delete it. */
+  memory_older?: Memory;
+  /** Memories matching "Forget …": nothing is deleted until the person chooses Delete on one. */
+  forget_candidates?: Memory[];
+  /** "What do you remember about me?": how many memories the answer lists. */
+  memory_list?: number;
   /** Long pastes sent with the message: shown apart, and given to the model as data. */
   pasted?: string[];
 }

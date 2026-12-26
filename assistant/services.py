@@ -70,7 +70,7 @@ def build_services(
         embed_model=manager.embed_model_name,
     )
     memory = MemoryStore(db, manager.query_embedder)  # memories are short: the CPU embedder
-    extensions_ = [FilesExtension(files), MemoryExtension(memory, tools), tools]
+    extensions_ = [FilesExtension(files), MemoryExtension(memory, tools, conversations), tools]
     chat = ChatService(conversations, personas, manager, extensions_)
     uploads = Uploads(settings.personal / "uploads")
     services = Services(settings, db, conversations, personas, manager, tools, chat, uploads, files, memory)

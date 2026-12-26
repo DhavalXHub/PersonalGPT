@@ -69,7 +69,8 @@ test("the Evaluation page shows each result with its date, and the command for w
   const memory = page.getByRole("region", { name: "Memory", exact: true });
   await expect(memory.getByText(/^Not run yet\. Command:/)).toBeVisible();
   await expect(memory.getByText(/^Results from /)).toHaveCount(0);
-  await memory.getByText("The command that produces it").click();
+  await memory.getByText("The commands that produce it").click();
   await expect(memory.getByRole("listitem").filter({ hasText: "python -m evals.memory_eval --model qwen3.5-4b" })).toBeVisible();
+  await expect(memory.getByRole("listitem").filter({ hasText: "python -m evals.memory_match" })).toBeVisible();
   await expectAccessible(page);
 });

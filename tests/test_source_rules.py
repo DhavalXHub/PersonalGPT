@@ -85,7 +85,7 @@ def test_every_evaluation_and_training_entry_point_refuses_the_network() -> None
     entry_points = [
         "assistant/__main__.py", "evals/gpu_job.py", "evals/runtime.py", "evals/shortlist.py",
         "evals/speech_eval.py", "evals/style_eval.py", "forge/train.py", "forge/hellaswag.py",
-        "assistant/style_train.py",
+        "assistant/style_train.py", "evals/memory_match.py",
     ]  # fmt: skip
     for name in entry_points:
         assert "netguard.install()" in (ROOT / name).read_text(encoding="utf-8"), name

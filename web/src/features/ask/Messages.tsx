@@ -1,6 +1,6 @@
 import { Check, ChevronRight, ClipboardPaste, Copy, Pencil, RotateCcw, Square, Volume2, Wrench } from "lucide-react";
 import { use, useState } from "react";
-import { remove } from "../../api/client";
+import { ApiError, remove } from "../../api/client";
 import type { Memory, MessageMeta, Source, StoredMessage } from "../../api/types";
 import { Button, IconButton } from "../../components/Button";
 import { Notice } from "../../components/Notice";
@@ -96,7 +96,8 @@ export function AssistantMessage({ text, thinking, meta, streaming, onOpenSource
       {thinking && <Thinking text={thinking} streaming={streaming && !text} />}
       {meta.tools?.map((tool, i) => <ToolLine key={i} name={tool.name} status={tool.status} detail={tool.result ?? tool.error ?? tool.summary} />)}
       {text && <Answer text={text} sources={meta.sources ?? []} onOpenSource={onOpenSource} />}
-      {meta.memory_saved && !streaming && <SavedMemory memory={meta.memory_saved} />}
+      {meta.memory_saved && !streaming && <SavedMemory memory={meta.memory_saved} older={meta.memory_older} />}
+      {meta.forget_candidates && meta.forget_candidates.length > 0 && !streaming && <ForgetChoices memories={meta.forget_candidates} />}
       {meta.memories && meta.memories.length > 0 && (
         <details className="text-ui text-muted">
           <summary className="cursor-pointer">Used {meta.memories.length === 1 ? "1 memory" : `${meta.memories.length} memories`}</summary>
@@ -110,30 +111,102 @@ export function AssistantMessage({ text, thinking, meta, streaming, onOpenSource
   );
 }
 
-/** Undo for a fact stored because the message began with "remember". */
-function SavedMemory({ memory }: { memory: Memory }) {
+type Deletion = "kept" | "deleted" | "gone" | "failed";
+
+/** Delete one memory on the person's click. A memory deleted already (on the Memory page, or from this
+ * answer before a reload) says so instead of failing. */
+function useDeletion(memory: Memory): [Deletion, () => void] {
+  const [state, setState] = useState<Deletion>("kept");
+  const run = () => {
+    remove(`/api/memories/${memory.id}`).then(
+      () => {
+        setState("deleted");
+      },
+      (error: unknown) => {
+        setState(error instanceof ApiError && error.status === 404 ? "gone" : "failed");
+      },
+    );
+  };
+  return [state, run];
+}
+
+const DELETION_NOTE: Record<Exclude<Deletion, "kept">, string> = {
+  deleted: "Deleted from memory.",
+  gone: "Not in memory any more: it was deleted already.",
+  failed: "It could not be deleted here. Delete it on the Memory page.",
+};
+
+/** Undo for a fact stored because the person asked, and the older memory it may replace. */
+function SavedMemory({ memory, older }: { memory: Memory; older: Memory | undefined }) {
   const [state, setState] = useState<"saved" | "undone" | "failed">("saved");
   if (state === "undone") return <p className="text-ui text-muted">Removed from memory.</p>;
   return (
+    <div className="flex flex-col gap-1">
+      <p className="flex flex-wrap items-center gap-x-2 text-ui text-muted">
+        {state === "failed" ? "It could not be removed here. Delete it on the Memory page." : "Saved to memory."}
+        <button
+          type="button"
+          className="min-h-11 font-medium text-ink underline"
+          onClick={() => {
+            remove(`/api/memories/${memory.id}`).then(() => {
+              setState("undone");
+            }, () => {
+              setState("failed");
+            });
+          }}
+        >
+          Undo
+        </button>
+        <a href="#/memory" className="inline-flex min-h-11 items-center underline">
+          Open Memory
+        </a>
+      </p>
+      {older && <OlderMemory memory={older} />}
+    </div>
+  );
+}
+
+function OlderMemory({ memory }: { memory: Memory }) {
+  const [state, run] = useDeletion(memory);
+  if (state !== "kept") return <p className="text-ui text-muted">{DELETION_NOTE[state]}</p>;
+  return (
     <p className="flex flex-wrap items-center gap-x-2 text-ui text-muted">
-      {state === "failed" ? "It could not be removed here. Delete it on the Memory page." : "Saved to memory."}
-      <button
-        type="button"
-        className="min-h-11 font-medium text-ink underline"
-        onClick={() => {
-          remove(`/api/memories/${memory.id}`).then(() => {
-            setState("undone");
-          }, () => {
-            setState("failed");
-          });
-        }}
-      >
-        Undo
+      <span>
+        It may replace an older memory: <q className="text-ink">{memory.text}</q>
+      </span>
+      <button type="button" className="min-h-11 font-medium text-ink underline" onClick={run}>
+        Delete the older one
       </button>
-      <a href="#/memory" className="inline-flex min-h-11 items-center underline">
-        Open Memory
-      </a>
     </p>
+  );
+}
+
+/** The memories that match "Forget …". Nothing is deleted until the person chooses Delete on one. */
+function ForgetChoices({ memories }: { memories: Memory[] }) {
+  return (
+    <ul className="flex flex-col divide-y divide-line rounded-control border border-line" aria-label="Memories that match">
+      {memories.map((m) => (
+        <ForgetChoice key={m.id} memory={m} />
+      ))}
+    </ul>
+  );
+}
+
+function ForgetChoice({ memory }: { memory: Memory }) {
+  const [state, run] = useDeletion(memory);
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-x-3 px-3 py-1 text-ui">
+      <span className={state === "kept" ? "" : "text-muted line-through"}>{memory.text}</span>
+      {state === "kept" ? (
+        <button type="button" className="min-h-11 font-medium underline" onClick={run} aria-label={`Delete the memory: ${memory.text}`}>
+          Delete
+        </button>
+      ) : (
+        <span className="text-muted" role="status">
+          {DELETION_NOTE[state]}
+        </span>
+      )}
+    </li>
   );
 }
 

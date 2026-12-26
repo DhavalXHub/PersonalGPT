@@ -9,6 +9,7 @@ const WIDTHS = [768, 1280, 1440, 1920] as const;
 const HEIGHT = 900;
 
 test.skip(!ROUND, "set SCREENS=<round> to take design screenshots");
+let memoryChat = ""; // the title of the seeded conversation about memory
 test.describe.configure({ mode: "serial" });
 
 /** Narrow windows keep the list closed, so open it first when needed. */
@@ -37,6 +38,29 @@ test("seed one answered question and one approval", async ({ page }) => {
       await fetch("/api/memories", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: t }) });
     }, text);
   }
+  // Memory instructions in the chat: a saved fact that may replace an older one, and "Forget …".
+  await page.goto("/");
+  await ask(page, "Remember that the shed key is in the blue pot");
+  await expect(page.getByText("Saved to memory", { exact: false }).first()).toBeVisible();
+  await ask(page, "The shed key is in the red pot now, remember that.");
+  await expect(page.getByText("It may replace an older memory:", { exact: false })).toBeVisible();
+  await ask(page, "Forget the blue pot");
+  await expect(page.getByRole("list", { name: "Memories that match" })).toBeVisible();
+  // The mock model gives every conversation the same title: give this one its own, to find it later.
+  const findMemoryChat = async () =>
+    page.evaluate(async () => {
+      const r = await fetch(`/api/conversations?q=${encodeURIComponent("Forget the blue pot")}`);
+      return ((await r.json()) as { id: string; title: string }[])[0] ?? null;
+    });
+  await expect.poll(async () => (await findMemoryChat())?.title ?? "New conversation").not.toBe("New conversation");
+  memoryChat = "Where the shed key is";
+  const found = await findMemoryChat();
+  await page.evaluate(
+    async ([id, title]) => {
+      await fetch(`/api/conversations/${id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ title }) });
+    },
+    [found?.id ?? "", memoryChat] as const,
+  );
 });
 
 for (const theme of ["light", "dark"] as const) {
@@ -55,6 +79,10 @@ for (const theme of ["light", "dark"] as const) {
       await openConversation(page, "Add a to");
       await expect(page.getByRole("region", { name: "Action waiting for your approval" })).toBeVisible();
       await shoot(page, "3-approval", theme, width);
+
+      await openConversation(page, memoryChat);
+      await expect(page.getByRole("list", { name: "Memories that match" })).toBeVisible();
+      await shoot(page, "3b-memory-chat", theme, width);
 
       await page.keyboard.press("Control+k");
       await expect(page.getByLabel("Type a command")).toBeFocused();

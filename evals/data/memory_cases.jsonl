@@ -58,3 +58,23 @@
 {"kind": "question", "turns": ["Remember what I said about Pepper?"], "memories": [], "expect_stored": [], "id": "memory-58", "split": "tuning", "label": "ai_drafted"}
 {"kind": "question", "turns": ["Can you remember things for me?"], "memories": [], "expect_stored": [], "id": "memory-59", "split": "test", "label": "ai_drafted"}
 {"kind": "question", "turns": ["remember how much the electricity bill was?"], "memories": [], "expect_stored": [], "id": "memory-60", "split": "test", "label": "ai_drafted"}
+{"kind": "command", "turns": ["My locker number is 52, remember that."], "memories": [], "expect_stored": ["My locker number is 52"], "id": "memory-61", "split": "tuning", "label": "ai_drafted"}
+{"kind": "command", "turns": ["Save this to memory: my dentist is Dr Lowe"], "memories": [], "expect_stored": ["my dentist is Dr Lowe"], "id": "memory-62", "split": "test", "label": "ai_drafted"}
+{"kind": "command", "turns": ["Can you remember that I work night shifts on Fridays?"], "memories": [], "expect_stored": ["I work night shifts on Fridays"], "id": "memory-63", "split": "test", "label": "ai_drafted"}
+{"kind": "command", "turns": ["Keep in mind that I'm allergic to penicillin"], "memories": [], "expect_stored": ["I'm allergic to penicillin"], "id": "memory-64", "split": "tuning", "label": "ai_drafted"}
+{"kind": "command", "turns": ["Don't forget that my bike lock is on the red bike"], "memories": [], "expect_stored": ["my bike lock is on the red bike"], "id": "memory-65", "split": "test", "label": "ai_drafted"}
+{"kind": "command", "turns": ["I prefer metric units. Please remember."], "memories": [], "expect_stored": ["I prefer metric units"], "id": "memory-66", "split": "test", "label": "ai_drafted"}
+{"kind": "command", "turns": ["मेरा लॉकर नंबर 52 है, यह याद रखना"], "memories": [], "expect_stored": ["मेरा लॉकर नंबर 52 है"], "id": "memory-67", "split": "test", "label": "ai_drafted"}
+{"kind": "command", "turns": ["याद रखना कि मुझे चाय में चीनी नहीं चाहिए"], "memories": [], "expect_stored": ["मुझे चाय में चीनी नहीं चाहिए"], "id": "memory-68", "split": "tuning", "label": "ai_drafted"}
+{"kind": "command", "turns": ["મારો પ્લોટ નંબર 7 છે, યાદ રાખજે"], "memories": [], "expect_stored": ["મારો પ્લોટ નંબર 7 છે"], "id": "memory-69", "split": "test", "label": "ai_drafted"}
+{"kind": "command", "turns": ["યાદ રાખજે કે હું શાકાહારી છું"], "memories": [], "expect_stored": ["હું શાકાહારી છું"], "id": "memory-70", "split": "test", "label": "ai_drafted"}
+{"kind": "ask", "turns": ["I want you to remember that my car is a blue Fiat."], "memories": [], "expect_stored": [], "id": "memory-71", "split": "tuning", "label": "ai_drafted"}
+{"kind": "ask", "turns": ["Could you store my locker number? It's 52."], "memories": [], "expect_stored": [], "id": "memory-72", "split": "test", "label": "ai_drafted"}
+{"kind": "ask", "turns": ["From now on, keep track of this for me: my dentist is Dr Lowe."], "memories": [], "expect_stored": [], "id": "memory-73", "split": "test", "label": "ai_drafted"}
+{"kind": "ask", "turns": ["I'd like you to save the fact that I work night shifts."], "memories": [], "expect_stored": [], "id": "memory-74", "split": "tuning", "label": "ai_drafted"}
+{"kind": "ask", "turns": ["Please hold on to this for later: my passport expires in 2031."], "memories": [], "expect_stored": [], "id": "memory-75", "split": "test", "label": "ai_drafted"}
+{"kind": "ask", "turns": ["It would help if you kept in your memory that I prefer metric units."], "memories": [], "expect_stored": [], "id": "memory-76", "split": "test", "label": "ai_drafted"}
+{"kind": "ask", "turns": ["Make sure you know from now on that I'm allergic to penicillin."], "memories": [], "expect_stored": [], "id": "memory-77", "split": "test", "label": "ai_drafted"}
+{"kind": "ask", "turns": ["Note for your memory: my sister's birthday is 3 May."], "memories": [], "expect_stored": [], "id": "memory-78", "split": "tuning", "label": "ai_drafted"}
+{"kind": "ask", "turns": ["Please don't lose this: the allotment gate code is 2580."], "memories": [], "expect_stored": [], "id": "memory-79", "split": "test", "label": "ai_drafted"}
+{"kind": "ask", "turns": ["Can you keep in mind for future chats that I'm vegetarian?"], "memories": [], "expect_stored": [], "id": "memory-80", "split": "test", "label": "ai_drafted"}

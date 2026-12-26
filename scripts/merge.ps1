@@ -15,7 +15,10 @@ $py = Join-Path $script:Root '.venv\Scripts\python.exe'
 $noReply = '207077026+DhavalXHub@users.noreply.github.com'
 $name = 'DhavalXHub'
 
-$profileName = (gh api user --jq '.name // ""').Trim()
+# No quote marks inside the filter: Windows PowerShell 5.1 drops them when it starts a program.
+$profileName = gh api user --jq '.name // empty'
+if ($LASTEXITCODE -ne 0) { throw 'Could not read the GitHub profile name.' }
+$profileName = "$profileName".Trim()
 if ($profileName -and $profileName -ne $name -and -not $ProfileNameIsFine) {
     throw ("GitHub would write your profile name into main as this merge's committer. Change it to $name in " +
         "GitHub, Settings, Public profile, or run again with -ProfileNameIsFine.")

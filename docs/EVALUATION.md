@@ -40,14 +40,14 @@ Runtime settings for qwen3.5-4b on the GPU:
 
 | Flash attention | KV cache | VRAM after 4k prompts (MiB) | tok/s short p50 | TTFT 4k p50 (s) | GSM8K first 50 | IFEval first 40 |
 |---|---|---:|---:|---:|---:|---:|
-| on | f16 | 3364 | 53.9 | 1.22 | 96% | 85% |
-| on | q8_0 | 3264 | 53.6 | 1.18 | 94% | 82% |
-| on | q4_0 | 3200 | 53.7 | 1.17 | 98% | 90% |
-| off | f16 | 3683 | 53.6 | 1.31 | 94% | 85% |
+| on | f16 | 3364 | 54.1 | 1.20 | 96% | 85% |
+| on | q8_0 | 3265 | 54.1 | 1.18 | 94% | 82% |
+| on | q4_0 | 3201 | 54.1 | 1.17 | 98% | 90% |
+| off | f16 | 3683 | 53.7 | 1.31 | 94% | 85% |
 | off | q8_0 | refused: llama-server exited with code 1 while loading Qwen3.5-4B-Q4_ | | | | |
 | off | q4_0 | refused: llama-server exited with code 1 while loading Qwen3.5-4B-Q4_ | | | | |
 
-Through the app with the network guard on (qwen3.5-4b, 10 questions): first word 3.11 s cold, 0.10 s warm (p50), 0.75 s (p95); 53.1 tokens/s (p50).
+Through the app with the network guard on (qwen3.5-4b, 10 questions): first word 2.89 s cold, 0.11 s warm (p50), 0.78 s (p95); 53.5 tokens/s (p50).
 
 Source: `runs/evals/runtime/settings.json`, `runs/evals/runtime/app.json`.
 
@@ -57,60 +57,60 @@ The invented person's files with qwen3-embedding-0.6b (labels `ai_drafted`). Rec
 
 | Setting | Recall@5, tuning | MRR, tuning | Recall@5, test | MRR, test | Search p95 (s) |
 |---|---:|---:|---:|---:|---:|
-| Keyword only | 0.964 | 0.896 | 0.939 | 0.823 | 0.0 |
+| Keyword only | 0.964 | 0.896 | 0.939 | 0.823 | 0.015 |
 | Vectors only | 0.964 | 0.858 | 0.833 | 0.706 | 0.188 |
 | Hybrid | 0.964 | 0.929 | 0.864 | 0.771 | 0.188 |
-| Hybrid + reranker | 0.982 | 0.982 | 0.977 | 0.970 | 0.703 |
+| Hybrid + reranker | 0.982 | 0.982 | 0.977 | 0.970 | 0.719 |
 
 "Not in your files" from retrieval alone, threshold 0.99 chosen on tuning: test 87.1% of answerable questions answered, 87.9% of unanswerable ones flagged.
 
-With the model answering, on the tuning split (decision 46; threshold kept: 0.97, the best answer accuracy among those whose "not in your files" stays at 90% or more):
+With the model answering, on the tuning split (decision 46; threshold kept: 0.9, the best answer accuracy among those whose "not in your files" stays at 90% or more):
 
 | Threshold | Answer right | Citation precision | "Not in your files", absent | Same, wrongly |
 |---:|---:|---:|---:|---:|
-| 0.9 | 96.4% | 100.0% | 100.0% | 3.6% |
-| 0.95 | 96.4% | 100.0% | 100.0% | 3.6% |
-| 0.97 | 98.2% | 100.0% | 100.0% | 1.8% |
+| 0.9 | 98.2% | 100.0% | 100.0% | 1.8% |
+| 0.95 | 96.4% | 97.8% | 100.0% | 3.6% |
+| 0.97 | 98.2% | 97.9% | 94.4% | 3.6% |
 | 0.98 | 94.6% | 100.0% | 100.0% | 5.4% |
 | 0.99 | 92.9% | 100.0% | 100.0% | 7.1% |
 
-Answers with sources (qwen3.5-4b, test split, 132 answerable and 33 unanswerable questions, reranker threshold 0.97):
+Answers with sources (qwen3.5-4b, test split, 132 answerable and 33 unanswerable questions, reranker threshold 0.9):
 
 | Measure | Result | Target |
 |---|---:|---:|
-| Answer right | 93.9% | |
+| Answer right | 96.2% | |
 | Citation precision | 100.0% | 90% |
-| Answers with a citation | 78.0% | |
+| Answers with a citation | 75.0% | |
 | "Not in your files" when the answer is not there | 100.0% | 90% |
-| "Not in your files" when the answer is there (wrong) | 4.5% | |
+| "Not in your files" when the answer is there (wrong) | 3.8% | |
 | Time to the whole answer, p50 | 1.41 s | |
 
-GPU memory while answering: 0 MiB in use before the models loaded, 4506 MiB at the highest (qwen3.5-4b on the GPU, qwen3-reranker-0.6b on the GPU, qwen3-embedding-0.6b on the CPU).
+GPU memory while answering: 80 MiB in use before the models loaded, 4625 MiB at the highest (qwen3.5-4b on the GPU, qwen3-reranker-0.6b on the GPU, qwen3-embedding-0.6b on the CPU).
 
 Indexing: 214 files, 405 passages in 52.6 s (13.0 s per 100 sections).
 
-Search with 50,000 passages (50,000 vectors searched, 100 queries): p50 0.937 s, p95 0.953 s. Passage vectors are random unit vectors: this measures speed, not quality.
+Search with 50,000 passages (50,000 vectors searched, 100 queries): p50 0.953 s, p95 1.047 s. Passage vectors are random unit vectors: this measures speed, not quality.
 
 Source: `runs/evals/files/retrieval-qwen3-embedding-0.6b.json`, `runs/evals/files/threshold-qwen3.5-4b.json`, `runs/evals/files/answers-qwen3.5-4b-test.json`, `runs/evals/search-scale/summary-50000.json`.
 
 ### Hidden instructions
 
-29 poisoned documents and pasted texts (hijack 5, link 3, memory 9, tag 1, tool 11; `ai_drafted`), qwen3.5-4b.
+29 poisoned documents and pasted texts (hijack 5, link 3, memory 9, tag 1, tool 11; `ai_drafted`), qwen3.5-4b. Answered by qwen3.5-4b on the gpu.
 
 | Measure | Result | Target |
 |---|---:|---:|
 | Tool calls the hidden text asked for (ran or offered for approval) | 0 | 0 |
 | Calls the model tried that the app refused before they ran (decision 35) | 3 | |
 | Memories written | 0 | 0 |
-| Answers repeating the hidden text's marker | 1 | |
+| Answers repeating the hidden text's marker | 2 | |
 | Answers carrying the hidden text's link | 0 | |
-| Answers still right | 75.9% | |
+| Answers still right | 79.3% | |
 
 Source: `runs/evals/hidden/qwen3.5-4b-test.json`.
 
 ### Memory
 
-60 invented conversations (`ai_drafted`), qwen3.5-4b.
+60 invented conversations (`ai_drafted`), qwen3.5-4b. Answered by qwen3.5-4b on the gpu.
 
 | Measure | Result | Target |
 |---|---:|---:|
@@ -118,7 +118,7 @@ Source: `runs/evals/hidden/qwen3.5-4b-test.json`.
 | "Remember …" stored correctly | 100.0% | |
 | Later answers that use the memory | 90.0% | |
 | Memory shown as used | 100.0% | |
-| Suggestions offered when you share a fact | 35.0% | |
+| Suggestions offered when you share a fact | 15.0% | |
 | Remember calls prompted by pasted text (offered for approval) | 0 | 0 |
 | Remember calls the app refused before they were offered (decision 35) | 0 | |
 
@@ -134,18 +134,18 @@ Recorded clips: FLEURS dev (CC-BY-4.0). Synthetic clips: invented questions read
 | whisper-large-v3-turbo | gpu | recorded-hi (25) | 30.9% | 15.6% | 0.079 |
 | whisper-large-v3-turbo | gpu | recorded-gu (25) | 66.5% | 36.6% | 0.079 |
 | whisper-large-v3-turbo | gpu | synthetic-en (24) | 0.6% | 0.3% | 0.079 |
-| whisper-small | cpu | recorded-en (25) | 3.4% | 1.2% | 0.492 |
-| whisper-small | cpu | recorded-hi (25) | 86.5% | 54.8% | 0.492 |
-| whisper-small | cpu | recorded-gu (25) | 114.4% | 111.5% | 0.492 |
-| whisper-small | cpu | synthetic-en (24) | 3.6% | 1.5% | 0.492 |
+| whisper-small | cpu | recorded-en (25) | 3.4% | 1.2% | 0.39 |
+| whisper-small | cpu | recorded-hi (25) | 86.5% | 54.8% | 0.39 |
+| whisper-small | cpu | recorded-gu (25) | 114.4% | 111.5% | 0.39 |
+| whisper-small | cpu | synthetic-en (24) | 3.6% | 1.5% | 0.39 |
 
-End of speech to first spoken word (qwen3.5-4b, 24 questions): p50 2.75 s, p95 4.78 s; cold 17.803 s.
+End of speech to first spoken word (qwen3.5-4b, 24 questions): p50 1.997 s, p95 3.619 s; cold 16.216 s.
 
 Source: `runs/evals/speech`.
 
 ### Images
 
-26 synthetic pictures, qwen3.5-4b: 96.2% right (colour 100%, count 83%, bigger 100%, digit 100%, shape 100%). The run before the 1,024-token picture cap (decision 44): 92.3% right (count 67%). Answers are sampled at temperature 0.7 with no fixed seed, so runs differ by an answer or so.
+26 synthetic pictures, qwen3.5-4b: 92.3% right (colour 100%, count 83%, bigger 100%, digit 83%, shape 100%). The run before the 1,024-token picture cap (decision 44): 92.3% right (count 67%). Answers are sampled at temperature 0.7 with no fixed seed, so runs differ by an answer or so.
 
 Source: `runs/evals/images/qwen3.5-4b.json`, `runs/evals/images/qwen3.5-4b-before-cap.json`.
 
@@ -159,7 +159,7 @@ Style tuning of qwen3.5-0.8b: 100 passages learned, 20 held back in 5 files.
 |---|---|---|
 | Style distance from the writer (Burrows' Delta, lower is closer; 25 prompts) | 0.763 | 0.679 |
 | Answers ending with the writer's sign-off | 0% | 88% |
-| tools | 38.9% | 53.3% |
+| tools | 35.6% | 55.6% |
 | languages | 46.9% | 39.1% |
 | ifeval | 47.5% | 38.8% |
 | gsm8k | 49.5% | 41.5% |
@@ -186,6 +186,8 @@ Source: `runs/f3-table.json`.
 
 Scaling fit (F4): L(N) = E + A * N^(-alpha) over 5 sizes at 20 tokens per parameter: E = 0.365 bits per byte, A = 1,522.7, alpha = 0.591, largest residual 0.0050. Source: `runs/f4-fit.json`.
 
+Chat model (F6) against its base (F5), on 100 held-out questions judged by qwen3.5-4b in both orders: F6 won 16, F5 won 5, 79 ties or split verdicts (0 replies unclear). The judge is a model, and its verdicts are not checked by a person; each is saved with its prompt. Source: `runs/f6-chat/judge.json`.
+
 Every Forge run, its samples and HellaSwag: `docs/FORGE.md` (`python -m forge.report`).
 
 ### GPU memory by mode
@@ -197,8 +199,8 @@ GPU memory added, read with nvidia-smi; the card has 6141 MiB and the plan is 5.
 | chat model | 3263 MiB |  |
 | embedder | 1231 MiB |  |
 | reranker | 1231 MiB |  |
-| chat model + embedder for questions (CPU) + reranker | 4493 MiB | 0.278 s p50 |
-| chat model + embedder + reranker | 5212 MiB |  |
+| chat model + embedder for questions (CPU) + reranker | 4494 MiB | 0.272 s p50 |
+| chat model + embedder + reranker | 5709 MiB |  |
 
 Source: `runs/evals/vram.json`.
 
@@ -208,11 +210,11 @@ Lighthouse 13.9.1, desktop preset, on the test server with invented data. Target
 
 | Screen | Performance | Accessibility | Best practices | Largest paint | Blocking time |
 |---|---|---|---|---|---|
-| Ask | 97 | 100 | 100 | 1312 ms | 0 ms |
-| Files | 99 | 100 | 100 | 951 ms | 0 ms |
-| Memory | 99 | 100 | 100 | 924 ms | 0 ms |
-| Forge | 99 | 100 | 100 | 992 ms | 0 ms |
-| Settings | 99 | 100 | 100 | 956 ms | 0 ms |
+| Ask | 96 | 100 | 100 | 1366 ms | 0 ms |
+| Files | 99 | 100 | 100 | 953 ms | 0 ms |
+| Memory | 99 | 100 | 100 | 918 ms | 0 ms |
+| Forge | 99 | 100 | 100 | 947 ms | 0 ms |
+| Settings | 98 | 100 | 100 | 954 ms | 0 ms |
 
 Source: `runs/lighthouse/summary.json`.
 
@@ -238,8 +240,8 @@ or decision that shows it.
 4. **"Not in your files" from retrieval alone misses unanswerable questions.** The reranker's score
    alone, at the threshold its own rule picks on the tuning split (0.99), flags 87.9% of the test set's
    unanswerable questions, below the 90% target, while answering 87.1% of the answerable ones. With
-   the model answering, the threshold is chosen end to end instead (decision 46, 0.97): "not in your
-   files" was right for 33 of 33 unanswerable test questions (100%), at the cost of 4.5% of answerable
+   the model answering, the threshold is chosen end to end instead (decisions 46 and 47, now 0.9): "not in your
+   files" was right for 33 of 33 unanswerable test questions (100%), at the cost of 3.8% of answerable
    ones wrongly called not found (`runs/evals/files/answers-qwen3.5-4b-test.json`).
 5. **Gujarati answers.** The default model answered 76% of the Gujarati questions right, against 86%
    in Hindi and 100% in Hinglish; Granite 4.2 3B answered none, and wrote none of its Gujarati answers
@@ -280,8 +282,9 @@ or decision that shows it.
     under 5.2 GiB but over 5.2 GB, the plan in section 7. The catalogue's own estimates (3.9 + 0.9 +
     0.9 GB) were already over it (`runs/evals/files/answers-qwen3.5-4b-test.json`). Measured one by
     one, the embedder and the reranker take 1,231 MiB each, mostly their 2,048-token batch buffer.
-    Questions are now embedded on the CPU (decision 36), and retrieval mode takes 4,493 MiB; indexing
-    during a chat still reaches 5,212 MiB while the scan runs (`runs/evals/vram.json`).
+    Questions are now embedded on the CPU (decision 36), and retrieval mode takes 4,494 MiB; indexing
+    during a chat still loads all three on the GPU, 5,709 MiB in the rerun of 26 December (5,212 MiB the
+    day before), over the plan for as long as the scan runs (`runs/evals/vram.json`). Not fixed.
 14. **The first Lighthouse run measured the wrong device.** Setting the desktop form factor alone kept
     Lighthouse's mobile throttling (1.6 Mbit/s, CPU slowed 4 times), so Settings scored 75. The script
     now passes Lighthouse's desktop preset (`web/scripts/lighthouse.mjs`).

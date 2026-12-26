@@ -6,7 +6,7 @@ Every number here is measured; the file it comes from is in `README.md` ("Measur
 
 - Built PersonalGPT, an offline AI assistant for a 6 GB laptop GPU (AI-assisted, with Claude Code). It answers from personal files with per-sentence sources, at 100% citation precision on an invented test set. It detected missing answers in 33 of 33 test cases, using hybrid search with a reranker (97.7% top-five recall).
 - Designed prompt-injection and approval controls: data wrapping plus a tool-call guard. Planted instructions in documents caused 0 of 29 tool calls to run or reach approval, and 0 of 60 memory conversations stored anything without consent. Each control is backed by automated tests and a written security review against the OWASP top tens.
-- Implemented a GPT from scratch in PyTorch: BPE tokenizer, RoPE, SwiGLU, GQA, KV cache, exactly resumable training and GGUF export. It matched nanoGPT's reference loss (1.4735 against 1.4697), and the llama.cpp export reproduced PyTorch's tokens with log-probabilities within 3.5e-5.
+- Implemented a GPT from scratch in PyTorch: BPE tokenizer, RoPE, SwiGLU, GQA, KV cache, exactly resumable training and GGUF export. It matched nanoGPT's reference loss (1.4735 against 1.4697), trained a 63 M-parameter base model on 848 M tokens in 9.4 GPU hours on a 6 GB laptop GPU (HellaSwag 0.268 against 0.25 for chance), and its llama.cpp export reproduced PyTorch's tokens exactly.
 
 ## LinkedIn post
 
@@ -16,7 +16,7 @@ Every number here is measured; the file it comes from is in `README.md` ("Measur
 >
 > The part I learned most from was safety. Wrapping documents as "data" wasn't enough: the model still tried 3 of 29 tool calls that hidden text asked for. A guard that checks whether a tool call comes from my own words brought that to 0. Nothing changes, no note, no memory, without my approval.
 >
-> I also wrote a small GPT from scratch, matched nanoGPT's reference loss, and exported it to llama.cpp with identical outputs.
+> I also wrote a small GPT from scratch, matched nanoGPT's reference loss, trained a 63-million-parameter version on 848 million tokens overnight on the same laptop, and exported it to llama.cpp with identical outputs. It writes fluent English and gets facts wrong: that is what 63 million parameters buy.
 >
 > All of it fits in 6 GB of GPU memory, and every number comes from a script in the repo. Code, measurements and the list of what went wrong: [link]
 

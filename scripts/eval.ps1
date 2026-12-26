@@ -43,9 +43,10 @@ function GpuStep([string]$Name, [string[]]$Arguments) {
     Step $Name (@('-m', 'evals.gpu_job', $Name, '--') + $Arguments)
 }
 
-# Assistant models: instructions, maths, tool calls, languages and speed (holds the GPU itself).
+# Assistant models: instructions, maths, tool calls, languages and speed (holds the GPU itself). The four
+# quality tests run again even when a saved result exists; the first result is kept beside the new one.
 $models = if ($Shortlist) { 'qwen3.5-4b,gemma-4-e4b,granite-4.2-3b,ministral-3-3b,gpt-oss-20b' } else { $model }
-Step 'models' (@('-m', 'evals.shortlist', '--models', $models) + $lim)
+Step 'models' (@('-m', 'evals.shortlist', '--models', $models, '--rerun', 'tools,languages,ifeval,gsm8k') + $lim)
 Step 'runtime-settings' @('-m', 'evals.runtime', 'settings')
 Step 'runtime-app' @('-m', 'evals.runtime', 'app')
 

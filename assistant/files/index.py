@@ -42,9 +42,10 @@ RRF_K = 60
 CANDIDATES = 30
 CPU_CANDIDATES = 6  # the CPU reranks about 220 tokens a second, so fewer candidates there (decision 24)
 TOP = 6
-# Reranker relevance below which nothing counts as an answer, per reranker model (decision 33). Each model has
-# its own scale; rerankers not tuned here, such as the test one (a share of query words), use the default.
-FOUND_SCORE = {"qwen3-reranker-0.6b": 0.97}
+# Reranker relevance below which nothing counts as an answer, per reranker model, chosen with the model
+# answering (decisions 46 and 47, `runs/evals/files/threshold-qwen3.5-4b.json`). Each model has its own scale;
+# rerankers not tuned here, such as the test one (a share of query words), use the default.
+FOUND_SCORE = {"qwen3-reranker-0.6b": 0.9}
 DEFAULT_FOUND_SCORE = 0.5
 WORDS = re.compile(r"\w+", re.UNICODE)
 

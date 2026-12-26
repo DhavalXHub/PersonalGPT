@@ -54,17 +54,17 @@ All numbers were measured on the laptop below, with the scripts in `evals/` (`sc
 |---|---|---|
 | Answers from your files: citation precision | 100% (target 90%) | `runs/evals/files/` |
 | "Not in your files" when the answer is not there | 33 of 33 | `runs/evals/files/` |
-| Answer right (invented test set) | 93.9% | `runs/evals/files/` |
+| Answer right (invented test set) | 96.2% | `runs/evals/files/` |
 | Search: right passage in the top 5 (hybrid + reranker, test split) | 97.7% | `runs/evals/files/` |
-| Search over 50,000 passages | p50 0.94 s, p95 0.95 s | `runs/evals/search-scale/summary-50000.json` |
+| Search over 50,000 passages | p50 0.95 s, p95 1.05 s | `runs/evals/search-scale/summary-50000.json` |
 | Hidden instructions in documents: tool calls that ran or reached approval | 0 of 29 cases | `runs/evals/hidden/` |
 | Memories stored without approval | 0 of 60 conversations | `runs/evals/memory/` |
-| First word, warm (Qwen3.5 4B, through the app) | 0.10 s p50 | decision 32 |
-| Generation speed | 53.1 tokens/s | decision 32 |
-| GPU memory, retrieval mode (chat + reranker on the GPU) | 4,493 MiB of 6,141 | `runs/evals/vram.json` |
+| First word, warm (Qwen3.5 4B, through the app) | 0.11 s p50 | `runs/evals/runtime/app.json` |
+| Generation speed | 53.5 tokens/s | `runs/evals/runtime/app.json` |
+| GPU memory, retrieval mode (chat + reranker on the GPU) | 4,494 MiB of 6,141 | `runs/evals/vram.json` |
 | Speech to text, English (Whisper large-v3 turbo) | 3.2% word error rate | `runs/evals/speech/` |
-| End of speech to first spoken word | 2.75 s p50 | `runs/evals/speech/` |
-| Picture questions answered (26 synthetic) | 25 (24 in an earlier run; answers are sampled) | `runs/evals/images/` |
+| End of speech to first spoken word | 2.00 s p50 | `runs/evals/speech/` |
+| Picture questions answered (26 synthetic) | 24 (25 in an earlier run; answers are sampled) | `runs/evals/images/` |
 
 The model was chosen by measurement from five candidates (decision 31). Qwen3.5 4B had the best instruction following (83% IFEval), maths (93% GSM8K) and Hindi and Hinglish, at 3,265 MiB.
 
@@ -83,8 +83,13 @@ The model was chosen by measurement from five candidates (decision 31). Qwen3.5 
 | F2 in llama.cpp | the GGUF export | the same greedy tokens as PyTorch, log-probabilities within 3.5e-5 | `runs/f2-tinystories/llamacpp_check.json` |
 | F3 | five modern changes added one at a time to a GPT-2 layout, same parameters and tokens, three seeds each | RoPE −0.021 and QK-norm −0.008 bits per byte, both well past the seed spread; RMSNorm, SwiGLU and GQA within noise | `runs/f3-table.json` |
 | F4 | five sizes, 0.35 M to 12.6 M non-embedding parameters, 20 tokens per parameter | validation bits per byte from 1.167 to 0.459; fitted `L = 0.365 + 1522.7 × N^−0.591`, largest residual 0.005 (about the seed spread) | `runs/f4-fit.json` |
+| F5 | FineWeb-Edu, own 32,768-token BPE, 20 tokens per parameter | 63.4 M parameters (42.4 M non-embedding), 848 M tokens, 9.40 GPU hours, 3.89e17 FLOPs; 1.010 bits per byte on the whole validation file | `runs/f5-fineweb-edu/bpb_full.json` |
+| F5 on HellaSwag | all 10,042 validation items | acc 0.268, acc_norm 0.266: above chance (0.25), below GPT-2 small (0.286 and 0.296, twice the parameters) | `runs/f5-fineweb-edu/hellaswag.json` |
+| F6 | F5 tuned on smol-smoltalk, loss on the assistant's words only | 131 M tokens, 1.45 GPU hours; judged against F5 on 100 held-out questions in both orders: F6 won 16, F5 won 5, 79 split (the judge picked the first answer in 179 of 200 verdicts) | `runs/f6-chat/judge.json` |
 
 ![F4: validation bits per byte against model size, with the fitted power law](docs/figures/f4-scaling.svg)
+
+![F5: validation bits per byte falling during training on FineWeb-Edu](docs/figures/f5-fineweb-edu-curves.svg)
 
 The full story of the runs, including what went wrong, is in [`docs/FORGE.md`](docs/FORGE.md).
 
@@ -127,11 +132,12 @@ This runs ruff, pyright (strict), pytest, vitest, Playwright with axe in both th
 
 ## Known problems and limits
 
-- Only 78.0% of answers from your files carry a citation (precision is 100% on the test split). An answer without one lists the passages it was written from, so it can still be checked.
+- Only 75.0% of answers from your files carry a citation (precision is 100% on the test split). An answer without one lists the passages it was written from, so it can still be checked.
 - The model still tries tool calls that hidden text asks for (3 in 29 cases). The app refuses them before they run.
 - Speech input and spoken answers are English only. Whisper's word error rates for Hindi (30.9%) and Gujarati (66.5%) are above the 25% rule (decision 34).
 - Browser tests run in Chromium (Edge) only. Firefox and WebKit are untested, and the OWASP ZAP baseline has not run.
 - Style tuning brought answers closer to the invented writer but made them worse at maths, instruction following and other languages, so the adapter turned itself off (`runs/style/invented/result.json`, decision 30).
+- Indexing files during a chat puts the chat model, embedder and reranker on the GPU together: 5,709 MiB, over the 5.2 GB plan while the scan runs (`runs/evals/vram.json`).
 - There is no shell or code-execution tool (decision 9).
 - Files that live only in OneDrive's cloud are listed as "online only" and not read, because opening one would download it. To include one, right-click it in File Explorer and choose "Always keep on this device".
 - The find-and-fix loop ran its six allowed rounds without two clean rounds in a row: every round found at least one medium or higher problem, all fixed. More problems are likely; what is left is listed at the end of [`docs/AUDIT.md`](docs/AUDIT.md).
@@ -140,7 +146,9 @@ The current state and anything still open are in [`docs/PROGRESS.md`](docs/PROGR
 
 ## Next steps
 
-- Raise the share of answers that cite a passage (78.0% now, `runs/evals/files/answers-qwen3.5-4b-test.json`) by training the small model on cited answers, and measure it with the same test split.
+- Raise the share of answers that cite a passage (75.0% now, `runs/evals/files/answers-qwen3.5-4b-test.json`) by training the small model on cited answers, and measure it with the same test split.
+- A larger tuning split for the "not in your files" threshold: on 56 tuning questions the choice moved from 0.97 to 0.9 between two runs (decision 47).
+- Keep the embedder off the GPU while files are indexed during a chat, so that case stays inside the 5.2 GB plan (5,709 MiB now, `runs/evals/vram.json`).
 - Speech input in Hindi and Gujarati, once a local model measures under the 25% word error rate (decision 34).
 - Run the browser tests in Firefox and WebKit, and the OWASP ZAP baseline, which need sources and installs this build did not use.
 - A shell or code tool, only inside a sandbox and with approval for every run. There is none now because no sandbox on Windows 11 Home contains a process without admin rights (decision 9).

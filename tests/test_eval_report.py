@@ -98,3 +98,16 @@ def test_the_f6_judge_result_shows_its_counts_and_says_a_model_judged(empty_runs
     assert "on 100 held-out questions judged by qwen3.5-4b" in line
     assert "F6 won 41, F5 won 7, 52 ties or split verdicts (3 replies unclear)" in line
     assert "not checked by a person" in line and "`runs/f6-chat/judge.json`" in line
+    assert "shown first" not in line  # no items saved: nothing to count
+
+
+def test_the_f6_judge_result_counts_how_often_the_first_answer_was_picked(empty_runs: Path) -> None:
+    (empty_runs / "f6-chat").mkdir()
+    items = [
+        {"f6_as_1": {"verdict": "1"}, "f6_as_2": {"verdict": "1"}},  # first both times: a split verdict
+        {"f6_as_1": {"verdict": "1"}, "f6_as_2": {"verdict": "2"}},  # F6 both times
+        {"f6_as_1": {"verdict": "tie"}, "f6_as_2": {"verdict": "unclear"}},
+    ]
+    result = {"questions": 3, "judge": "j", "f6_wins": 1, "f5_wins": 0, "ties": 2, "unclear_verdicts": 1}
+    (empty_runs / "f6-chat" / "judge.json").write_text(json.dumps(result | {"items": items}))
+    assert "picked the answer shown first in 3 of 6 verdicts and the second in 1." in report.f6_judged()

@@ -56,6 +56,15 @@ The corrupted-weight column shows that the check catches a single wrong number. 
 greedy tokens were identical in all four cases. Finished runs are checked with
 `python -m forge.llamacpp --run runs/<run>` (result in `runs/<run>/llamacpp_check.json`).
 
+Since F5, the pass mark is on log-probability ratios: the difference between two of the top five at
+the same position, which cancels the softmax's normaliser (failure 11). The plain difference is still
+reported.
+
+| Run | Plain difference | Ratio difference (pass mark 1 × 10⁻⁴) | Greedy tokens, tokenization |
+|---|---|---|---|
+| f5-fineweb-edu (best) | 2.43 × 10⁻⁴ | 6.68 × 10⁻⁶ | identical |
+| f6-chat (best) | 2.00 × 10⁻⁴ | 9.06 × 10⁻⁶ | identical |
+
 ## Throughput measurement (before any long run)
 
 `runs/f1-throughput-test/train.jsonl`, 200 steps of the F1 model (10.7 M parameters, block 256,
@@ -77,6 +86,8 @@ clock × SM clock. Model FLOPs per token are 6·N + 12·L·d·T (training, atten
 |---|---|---|---|---|---|---|---|
 | f1-shakespeare-char | F1 | Tiny Shakespeare, characters | 81,920,000 | 1.4735 (step 2,250) | 2.126 at best, 2.479 at the end | 0.146 | 5.81 × 10¹⁵ |
 | f2-tinystories | F2 | TinyStories, own BPE (4,096) | 294,912,000 | 1.2375 (step 9,000, the last) | 0.4401 on the whole validation file | 1.468 | 5.29 × 10¹⁶ |
+| f5-fineweb-edu | F5 | FineWeb-Edu, own BPE (32,768) | 848,166,912 | 3.2798 (step 12,942, the last) | 1.0103 on the whole validation file | 9.400 | 3.89 × 10¹⁷ |
+| f6-chat | F6 | smol-smoltalk, assistant's words only | 131,465,216 | 1.6589 (step 2,000) | 0.568 on the assistant's words (50 batches) | 1.447 | 6.03 × 10¹⁶ |
 
 ### F1: Tiny Shakespeare, character level
 
@@ -225,6 +236,84 @@ parameters.
 
 The five runs took 1.48 GPU hours.
 
+### F5: a base model on FineWeb-Edu
+
+Candidate m2 from the throughput measurement (`forge/configs/f5.json`): 10 layers, 640 wide, 10 query
+heads sharing 2 k/v heads, SwiGLU of 1,696, RoPE, QK-norm and tied embeddings. That is 42,408,320
+non-embedding parameters, 63,379,840 with the 32,768-token embedding. It read 20 tokens per
+non-embedding parameter: 848,166,912 tokens of FineWeb-Edu in 12,942 steps of 65,536 tokens
+(micro-batches of 4 windows of 1,024, accumulating 16). AdamW at 6 × 10⁻⁴ falling to 6 × 10⁻⁵ on a
+cosine after 129 warmup steps, weight decay 0.1, bf16, seed 1337.
+
+| Measure | Value | File |
+|---|---|---|
+| Validation bits per byte, 50 batches, last step (also the best) | 0.9999 | `runs/f5-fineweb-edu/metrics.jsonl` |
+| Validation bits per byte, whole validation file | 1.0103 (5,112 windows, 5,234,688 tokens) | `runs/f5-fineweb-edu/bpb_full.json` |
+| HellaSwag acc, all 10,042 items | 0.2683 | `runs/f5-fineweb-edu/hellaswag.json` |
+| HellaSwag acc_norm | 0.2658 | same |
+| Chance; GPT-2 small (124 M parameters) | 0.25; acc 0.2859, acc_norm 0.2955 | karpathy/build-nanogpt `hellaswag.py` |
+| GPU hours | 9.40 | `runs/f5-fineweb-edu/status.json` |
+| Training FLOPs | 3.89 × 10¹⁷ | same |
+| Tokens per second, median of 259 logged steps | 24,801 | `runs/f5-fineweb-edu/train.jsonl` |
+| Model FLOPs utilisation, median | 0.41 | same |
+| VRAM, GPU temperature (median) | 4.19 GB, 72 °C | same |
+
+![F5 validation curve](figures/f5-fineweb-edu-curves.svg)
+
+On HellaSwag it is above chance and below GPT-2 small, which has about twice its parameters (124 M
+against 63 M). The whole validation file gives 1.0103 bits per byte, a little above the 0.9999 of
+the 50-batch sample that training logs, so the whole-file figure is the one to quote. Scoring took
+322 seconds on the GPU (`python -m forge.hellaswag --run runs/f5-fineweb-edu --best`).
+
+Its text reads as fluent English and is often wrong. At the last step, asked to continue "The
+French Revolution began", it wrote that it began in 1776 (`runs/f5-fineweb-edu/samples.jsonl`). A
+63-million-parameter model that has read 0.85 billion tokens has learned how sentences go, not
+which facts are true, which is why the assistant uses the downloaded Qwen models and Forge stays a
+learning project.
+
+### F6: teaching the base model to chat
+
+F6 starts from F5's best weights and reads smol-smoltalk once (`forge/configs/f6.json`,
+`python -m forge.f6 run`). Each conversation is written as `<|system|>…<|end|><|user|>…<|end|><|assistant|>…<|end|>`,
+and the loss counts only the assistant's words and the `<|end|>` that closes them
+(`forge/prepare/chat.py` writes the masks). Conversations longer than F5's 1,024-token window are
+skipped, not cut: 268,736 were kept and 191,347 skipped (`datasets/tokens/f6/summary.json`). Same model,
+batch and tokenizer as F5; AdamW at 3 × 10⁻⁴ (half of F5's peak, as the weights start trained) falling to
+3 × 10⁻⁵ after 40 warmup steps.
+
+| Measure | Value | File |
+|---|---|---|
+| Steps, tokens | 2,006 steps, 131,465,216 tokens (one pass over the 131.4 M training tokens) | `runs/f6-chat/status.json` |
+| Validation loss on the assistant's words, first evaluation (step 200) | 1.9573 nats per token | `runs/f6-chat/metrics.jsonl` |
+| Same, best (step 2,000) | 1.6589 nats per token, 0.568 bits per byte | same |
+| GPU hours, training FLOPs | 1.447, 6.03 × 10¹⁶ | `runs/f6-chat/status.json` |
+| Tokens per second (median), VRAM | 24,929, 4.18 GB | `runs/f6-chat/train.jsonl` |
+
+![F6 validation curve](figures/f6-chat-curves.svg)
+
+**Does it chat better than F5?** `evals/f6_judge.py` asks both models the first user message of 100
+validation conversations (F6 never trained on them). F5 sees "Question: …\nAnswer:", the plain form a base
+model can continue; F6 sees its chat template. Qwen3.5 4B judges each pair twice, in both orders, and a
+model wins a question only if it wins both times (`runs/f6-chat/judge.json`).
+
+| Outcome | Questions |
+|---|---|
+| F6 won both orders | 16 |
+| F5 won both orders | 5 |
+| Split verdicts (counted as ties) | 79 |
+
+The judge picked the answer shown first in 179 of its 200 verdicts, so the 79 ties are almost all that
+lean, not two equal answers (`docs/EVALUATION.md`). Only 21 questions got a verdict that survived the swap,
+and F6 took 16 of them. That points the way the samples do: asked about a snail climbing out of a well,
+F6 sets up the daily climb and slip the way a worked answer would, while F5 writes about the snail's
+size and weight. The evidence is thin, though: a judge this biased decides little, and nobody checked
+its verdicts. F6 is still a 63-million-parameter model, and it gets facts and arithmetic wrong; its
+answer on a function's domain and range is fluent and wrong.
+
+DPO was not run. The plan allows it only if it measurably helps, and with a judge that decides 21 of
+100 questions there is no measurement that could show a gain. Better judging (a person, or a judge
+without the lean) would come first.
+
 ## Data
 
 | Token file | Tokenizer | Tokens | Bytes per token | Script |
@@ -322,3 +411,23 @@ Honest record of what went wrong, newest last.
    again. m2b reserved 4.61 GB of VRAM at step 30, over the 4.2 GB limit. At 75.5 million parameters,
    m3's 1.51 billion tokens would need 28,000 tokens/s to fit in 15 hours, faster than the smaller m2b
    managed (22,133).
+10. **F5's own guard stopped it four times, each time because of my work beside it.** Step 873
+    (20:46 on 2026-12-25): a check that imported PyTorch. Step 2,104 (22:42): the secret scan that
+    runs before every push. Step 4,466 (00:31 on 2026-12-26): a scan of the sizes of every folder on
+    both drives, asked for during a cleanup ("C: has 11.0 GB free"). Step 5,149 (01:11): the CPU test
+    suite, which grew the page file by 4.4 GB while I watched only C:'s free space and forgot the
+    growth rule. A stop saves a checkpoint, so no step was trained twice; what was lost was the time
+    until each restart (`runs/gpu_ledger.jsonl` holds every stop). This is failure 6 again. The rule
+    is now strict: while a run trains, nothing that loads PyTorch or scans the drives runs beside it,
+    whatever C: shows (decision 42).
+11. **F5's llama.cpp check failed by a margin that was not the model's.** Tokens and tokenization were
+    identical, but log-probabilities differed by up to 2.43 × 10⁻⁴, past the 1 × 10⁻⁴ tolerance. At
+    every position, all five alternatives were off by nearly the same amount: the shifts ranged from
+    1.7 × 10⁻⁶ to 2.4 × 10⁻⁴ between positions but by at most 6.7 × 10⁻⁶ within one, and llama.cpp's
+    side was always the higher. A shift shared by every token is the normaliser, not the logits:
+    llama.cpp adds the probabilities of all 32,768 tokens in float32, and next to a running total near
+    1 the smallest ones round away, so its total comes out low. F2's 4,096-token vocabulary left less
+    to lose (3.5 × 10⁻⁵). Loosening the tolerance would have hidden a real error too, so the check now
+    compares log-probability ratios between alternatives at the same position, which cancel the
+    normaliser and still move when any logit does (`tests/test_export.py` shows both), at the same
+    1 × 10⁻⁴; the plain difference stays in the result file.

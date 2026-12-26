@@ -4,8 +4,9 @@
 
 Exports the run to GGUF (F32), starts llama-server on the CPU at 127.0.0.1 with a random API key,
 lets both sides continue the same prompts greedily, and compares the top-5 log-probabilities at
-every generated position (F32 KV cache, flash attention off, so only rounding differs).
-Writes runs/<run>/llamacpp_check.json.
+every generated position (F32 KV cache, flash attention off, so only rounding differs). The pass mark
+is on the differences between alternatives at the same position (log-probability ratios), which is
+what the model decides; the plain difference is reported too. Writes runs/<run>/llamacpp_check.json.
 """
 
 import argparse
@@ -29,8 +30,11 @@ from forge.model import GPT
 from forge.paths import MODELS
 from forge.tokenizer import Tokenizer
 
-# Absolute difference in log-probability. With F32 weights, an F32 KV cache and flash attention off,
-# llama.cpp matches us to about 2e-6 (docs/FORGE.md); flash attention's F16 path alone adds ~5e-4.
+# Difference in log-probability ratio between two of the top five at one position. With F32 weights, an
+# F32 KV cache and flash attention off, llama.cpp matches us to about 2e-6 (docs/FORGE.md); flash
+# attention's F16 path alone adds ~5e-4. The plain log-probabilities also carry llama.cpp's normaliser,
+# a float32 sum over the whole vocabulary in which the smallest probabilities are lost: the same shift for
+# every token at a position, up to 2.4e-4 at 32,768 tokens (docs/FORGE.md, failure 11).
 TOLERANCE = 1e-4
 TOP = 5
 
@@ -95,12 +99,21 @@ class Comparison:
     same_greedy_tokens: bool
     same_tokenization: bool
     max_abs_logprob_diff: float
+    max_logprob_ratio_diff: float
     tolerance: float
 
     @property
     def ok(self) -> bool:
-        close = self.max_abs_logprob_diff <= self.tolerance
+        close = self.max_logprob_ratio_diff <= self.tolerance
         return self.same_greedy_tokens and self.same_tokenization and close
+
+
+def ratio_diff(theirs: Sequence[float], ours: Sequence[float]) -> float:
+    """Largest disagreement on a log-probability ratio between two alternatives at one position:
+    max over i, j of |(theirs_i - theirs_j) - (ours_i - ours_j)|. A shift shared by every token (the
+    softmax normaliser) cancels; a change to the logits does not."""
+    diffs = [t - o for t, o in zip(theirs, ours, strict=True)]
+    return max(diffs) - min(diffs)
 
 
 @torch.no_grad()
@@ -119,7 +132,7 @@ def compare(model: GPT, tok: Tokenizer, gguf: Path, prompts: Sequence[str], n: i
     if binary is None:
         raise FileNotFoundError("llama-server not found under models/engines")
     model = model.float().cpu().eval()
-    worst, positions, same_tokens, same_tok = 0.0, 0, True, True
+    worst, worst_ratio, positions, same_tokens, same_tok = 0.0, 0.0, 0, True, True
     with cpu_server(binary, gguf, ctx=model.cfg.block_size) as server:
         for text in prompts:
             prompt = tok.encode(text)
@@ -141,11 +154,12 @@ def compare(model: GPT, tok: Tokenizer, gguf: Path, prompts: Sequence[str], n: i
             theirs_ids = [int(p["id"]) for p in probs]
             same_tokens &= theirs_ids == ours_ids
             for step, p in enumerate(probs):
-                for alt in p["top_logprobs"]:
-                    diff = abs(float(alt["logprob"]) - float(ours_lp[step][int(alt["id"])]))
-                    worst = max(worst, diff)
+                theirs_lp = [float(alt["logprob"]) for alt in p["top_logprobs"]]
+                ours_at = [float(ours_lp[step][int(alt["id"])]) for alt in p["top_logprobs"]]
+                worst = max([worst] + [abs(t - o) for t, o in zip(theirs_lp, ours_at, strict=True)])
+                worst_ratio = max(worst_ratio, ratio_diff(theirs_lp, ours_at))
                 positions += 1
-    return Comparison(len(prompts), positions, same_tokens, same_tok, worst, TOLERANCE)
+    return Comparison(len(prompts), positions, same_tokens, same_tok, worst, worst_ratio, TOLERANCE)
 
 
 def check_run(run_dir: Path, best: bool, prompts: Sequence[str]) -> Comparison:

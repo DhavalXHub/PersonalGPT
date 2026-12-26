@@ -327,8 +327,21 @@ def f6_judged() -> str:
     return (
         f"Chat model (F6) against its base (F5), on {j['questions']} held-out questions judged by "
         f"{j['judge']} in both orders: F6 won {j['f6_wins']}, F5 won {j['f5_wins']}, {j['ties']} ties or "
-        f"split verdicts ({j['unclear_verdicts']} replies unclear). The judge is a model, and its verdicts "
-        f"are not checked by a person; each is saved with its prompt. " + source(path)
+        f"split verdicts ({j['unclear_verdicts']} replies unclear).{position_bias(j)} The judge is a model, "
+        f"and its verdicts are not checked by a person; each is saved with its prompt. " + source(path)
+    )
+
+
+def position_bias(judged: dict[str, Any]) -> str:
+    """How often the judge picked the answer it was shown first: judges lean that way, which is why each pair
+    is judged in both orders, and a split verdict counts as a tie."""
+    items = judged.get("items", [])
+    verdicts = [item[order]["verdict"] for item in items for order in ("f6_as_1", "f6_as_2")]
+    if not verdicts:
+        return ""
+    return (
+        f" The judge picked the answer shown first in {verdicts.count('1')} of {len(verdicts)} verdicts "
+        f"and the second in {verdicts.count('2')}."
     )
 
 

@@ -44,5 +44,7 @@ def test_gguf_matches_in_llama_cpp(
     result = compare(model, tiny_tokenizer, gguf, ["Mira planted", "The kettle"], n=12)
     assert result.same_tokenization
     assert result.same_greedy_tokens
-    assert result.max_abs_logprob_diff <= TOLERANCE
+    assert result.max_abs_logprob_diff <= TOLERANCE  # a tiny vocabulary: no normaliser shift to speak of
+    assert result.max_logprob_ratio_diff <= TOLERANCE
+    assert result.ok
     assert result.positions == 24

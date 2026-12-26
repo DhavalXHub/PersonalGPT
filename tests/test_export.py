@@ -48,3 +48,13 @@ def test_only_the_modern_layout_exports(
     gpt2 = GPT(dataclasses.replace(tiny_config, norm="layer", mlp="gelu", pos="learned"))
     with pytest.raises(ValueError, match="modern layout"):
         export_hf(gpt2, tiny_tokenizer, tmp_path)
+
+
+def test_the_llama_cpp_pass_mark_ignores_a_shared_shift_but_not_a_changed_logit() -> None:
+    from forge.llamacpp import TOLERANCE, ratio_diff
+
+    ours = [-0.5, -1.25, -2.0, -3.5, -6.0]
+    shifted = [x + 2.4e-4 for x in ours]  # llama.cpp's float32 normaliser: the same for every token
+    assert ratio_diff(shifted, ours) < 1e-12
+    changed = [ours[0] + 2e-4, *ours[1:]]  # one logit moved: the model itself differs
+    assert ratio_diff(changed, ours) > TOLERANCE

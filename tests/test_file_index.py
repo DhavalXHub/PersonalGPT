@@ -287,8 +287,8 @@ class FixedReranker:
 @pytest.mark.parametrize(
     ("model_id", "score", "found"),
     [
-        ("qwen3-reranker-0.6b", 0.96, False),  # under the tuned 0.97 (decision 33)
-        ("qwen3-reranker-0.6b", 0.98, True),
+        ("qwen3-reranker-0.6b", 0.89, False),  # under the tuned 0.9 (decision 46)
+        ("qwen3-reranker-0.6b", 0.91, True),
         ("some-other-reranker", 0.6, True),  # not tuned here: the default 0.5
     ],
 )

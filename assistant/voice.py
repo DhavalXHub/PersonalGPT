@@ -104,13 +104,27 @@ def encode_wav(samples: np.ndarray, rate: int) -> bytes:
 
 
 _CODE = re.compile(r"```.*?(```|$)", re.DOTALL)
-_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+# Every pattern here runs in time linear in the text (up to MAX_TEXT_CHARS): white space is matched only
+# within a line, a link's text holds no bracket, and an underscore run is tried only from its start.
+# CodeQL found the earlier forms slow on long runs of tabs, spaces, underscores or brackets, and a run
+# of blank lines took 5 seconds (decision 50).
+_LINK = re.compile(r"\[([^\[\]\n]+)\]\([^()\s]*\)")
 _URL = re.compile(r"https?://\S+")
-_CITE = re.compile(r"\s*\[\d{1,2}(?:\s*,\s*\d{1,2})*\]")
-_BLOCK = re.compile(r"^\s*(?:[#>]+|[-+*]|\d+\.)\s+", re.MULTILINE)  # headings, quotes, list marks
-_INLINE = re.compile(r"[*`~]+|(?<!\w)_+|_+(?!\w)")  # underscores inside words stay
-_PIPE = re.compile(r"[ \t]*\|[ \t]*")
+_CITE = re.compile(r"\[\d{1,2}(?:[ \t]*,[ \t]*\d{1,2})*\]")
+_BLOCK = re.compile(r"^[ \t]*(?:[#>]+|[-+*]|\d+\.)[ \t]+", re.MULTILINE)  # headings, quotes, list marks
+_INLINE = re.compile(r"[*`~]+|(?<!\w)_+|(?<!_)_+(?!\w)")  # underscores inside words stay
 _SENTENCE = re.compile(r"(?<=[.!?…])\s+")
+
+
+def _without_citations(text: str) -> str:
+    """Drop citation numbers ("[1]", "[2, 3]") and the spaces before them."""
+    out: list[str] = []
+    last = 0
+    for match in _CITE.finditer(text):
+        out.append(text[last : match.start()].rstrip(" \t"))
+        last = match.end()
+    out.append(text[last:])
+    return "".join(out)
 
 
 def speakable(markdown: str) -> str:
@@ -118,10 +132,10 @@ def speakable(markdown: str) -> str:
     text = _CODE.sub(" There is a code block here; it is shown on screen. ", markdown[:MAX_TEXT_CHARS])
     text = _LINK.sub(r"\1", text)
     text = _URL.sub("a link", text)
-    text = _CITE.sub("", text)
+    text = _without_citations(text)
     text = _BLOCK.sub("", text)
     text = _INLINE.sub("", text)
-    text = _PIPE.sub(" ", text)
+    text = text.replace("|", " ")  # table cells; white space is collapsed below
     lines = [line.strip() for line in text.splitlines()]
     # A line without end punctuation (a heading or a list item) is ended so it is read as a sentence.
     joined = " ".join(line if line[-1] in ".!?:;…" else f"{line}." for line in lines if line)

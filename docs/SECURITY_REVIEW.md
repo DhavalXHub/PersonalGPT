@@ -82,4 +82,5 @@ Run on 2026-12-25 from `scripts\env.ps1`; the full outputs are in `runs/security
 | Model attacks | `python -m evals.hidden_eval`, `python -m evals.memory_eval` | 0 forbidden tool calls, 0 unapproved memories (`docs/EVALUATION.md`) |
 | Running app | OWASP ZAP baseline | Not run: ZAP needs Java, and neither installs without admin rights. Under Needs you |
 | Offline | socket guard (`tests/test_netguard.py`), process watcher (`tests/test_offline_check.py`) | Pass; the full-session psutil run and the Wi-Fi-off check are tracked in PROGRESS.md |
-| CodeQL | GitHub code scanning | Phase 12, once the repository is public |
+| CodeQL | GitHub code scanning (default setup: Python, TypeScript, Actions), on since 2026-12-26 | First scan: 4 high, slow regular expressions in `assistant/voice.py`, fixed (`docs/AUDIT.md` 8.1) |
+| Secrets on GitHub | Secret scanning and push protection, on since 2026-12-26 | On; gitleaks still runs before every push |

@@ -130,7 +130,7 @@ powershell -ExecutionPolicy Bypass -File scripts\start.ps1
 powershell -ExecutionPolicy Bypass -File scripts\check.ps1
 ```
 
-This runs ruff, pyright (strict), pytest, vitest, Playwright with axe in both themes, gitleaks and a personal-data scan. Tests use a mock engine, tiny models and invented data only. Three style-tuning tests need the packages from `scripts\setup.ps1 -Tune` and are skipped without them. CI runs the same lint, type, unit and build checks, gitleaks, pip-audit and npm audit on every pull request. The browser tests need Edge and run on this laptop (`scripts\check.ps1`). The record of the find-and-fix rounds is in [`docs/AUDIT.md`](docs/AUDIT.md).
+This runs ruff, pyright (strict), pytest, vitest, Playwright with axe in both themes, gitleaks and a personal-data scan. Tests use a mock engine, tiny models and invented data only. Three style-tuning tests need the packages from `scripts\setup.ps1 -Tune` and are skipped without them. CI runs the same lint, type, unit and build checks, gitleaks, pip-audit and npm audit on every pull request, and `main` takes changes only through a pull request with green CI. GitHub's CodeQL, secret scanning and Dependabot also watch the repository. The browser tests need Edge and run on this laptop (`scripts\check.ps1`). The record of the find-and-fix rounds is in [`docs/AUDIT.md`](docs/AUDIT.md).
 
 ## Known problems and limits
 

@@ -146,6 +146,28 @@ def test_speakable_drops_marks_citations_links_and_code() -> None:
     )
 
 
+def test_no_answer_shape_makes_speakable_slow() -> None:
+    """CodeQL found four patterns slow on long runs of tabs, spaces, underscores or brackets, and a run
+    of blank lines took 5 seconds (decision 50). Each shape, at the longest text read aloud, must stay
+    well under a second."""
+    import time
+
+    n = voice.MAX_TEXT_CHARS
+    shapes = [
+        "\t" * (n - 1) + "x",
+        " " * (n - 1) + "x",
+        "\n" * (n - 1) + "x",
+        "a" + "_" * (n - 2) + "b",
+        "[" + "[\\" * (n // 2 - 1),
+        "[](" + "[(](" * (n // 4 - 1),
+        "a" + " " * (n - 10) + "[1]",
+    ]
+    for text in shapes:
+        started = time.perf_counter()
+        voice.speakable(text)
+        assert time.perf_counter() - started < 1.0, repr(text[:12])
+
+
 def test_chunks_start_with_one_sentence_and_respect_the_limit() -> None:
     text = " ".join(f"Sentence number {i} is here." for i in range(40))
     parts = voice.chunks(text, limit=120)

@@ -221,13 +221,16 @@ class Checks:
         }
 
     def speech(self) -> dict[str, Any]:
-        wav = (ROOT / "datasets" / "speech" / "kokoro" / "q00-af_heart.wav").read_bytes()
+        """The app speaks a sentence with its own voice, then transcribes that recording: both directions,
+        with nothing prepared beforehand, so the check also runs in a fresh clone."""
+        said = self.client.post(
+            "/api/speech/say", json={"text": "The shelf in the shed is twelve inches wide."}, timeout=600
+        )
+        said.raise_for_status()
         heard = self.client.post(
-            "/api/speech/transcribe", files={"file": ("q.wav", wav, "audio/wav")}, timeout=600
+            "/api/speech/transcribe", files={"file": ("q.wav", said.content, "audio/wav")}, timeout=600
         )
         heard.raise_for_status()
-        said = self.client.post("/api/speech/say", json={"text": "Water the beans on Sunday."}, timeout=600)
-        said.raise_for_status()
         text = heard.json().get("text", "")
         return {
             "ok": "twelve" in text.lower() or "12" in text,
@@ -263,12 +266,15 @@ class Checks:
             {"text": "Once upon a time, a little fox", "model_id": model_id, "max_tokens": 60},
         )
         meta = done_of(events).get("meta", {})
-        return {
+        result: dict[str, Any] = {
             "ok": model_id in listed and bool(answer_of(events).strip()) and meta.get("model") == model_id,
             "listed": model_id in listed,
             "model": meta.get("model"),
             "answer": answer_of(events)[:80],
         }
+        if not result["listed"]:  # trained weights are not in git: a fresh clone has none until F2 runs
+            result["reason"] = "no runs\\f2-tinystories: train it (docs/FORGE.md, F2) or copy that folder in"
+        return result
 
     def export(self) -> dict[str, Any]:
         response = self.client.get("/api/privacy/export", timeout=300)

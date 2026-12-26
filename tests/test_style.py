@@ -1,6 +1,7 @@
 """Style tuning: samples, the held-back split, the style distance, the on/off rule, training on a tiny
 random Qwen3.5 on the CPU (exact resume) and the llama.cpp adapter export."""
 
+import importlib.util
 import itertools
 import json
 from pathlib import Path
@@ -14,6 +15,12 @@ import torch
 from assistant import style
 from assistant.style_train import TuneConfig, add_lora, encode, export_gguf, gguf_name, learning_rate, train
 from evals import style_writer
+
+# The style-tuning packages come with `scripts\setup.ps1 -Tune` (CI installs them, so these tests run there).
+needs_peft = pytest.mark.skipif(
+    importlib.util.find_spec("peft") is None,
+    reason="style-tuning packages not installed (scripts\\setup.ps1 -Tune)",
+)
 
 
 def write(folder: Path, name: str, text: str) -> None:
@@ -200,6 +207,7 @@ def adapter_weights(folder: Path) -> dict[str, torch.Tensor]:
     return load_file(str(folder / "adapter_model.safetensors"))
 
 
+@needs_peft
 def test_lora_training_learns_and_resumes_exactly(tmp_path: Path) -> None:
     cfg = TuneConfig(rank=4, alpha=8, lr=2e-2, epochs=4, batch=2, warmup_steps=1, max_tokens=64)
     model = add_lora(tiny_model(), cfg)
@@ -224,6 +232,7 @@ def test_lora_training_learns_and_resumes_exactly(tmp_path: Path) -> None:
         train(add_lora(tiny_model(), cfg), CharTokenizer(), DATA, tmp_path / "b", TuneConfig(rank=8))
 
 
+@needs_peft
 def test_lora_sits_only_on_the_mlp_projections() -> None:
     model = add_lora(tiny_model(), TuneConfig(rank=4))
     lora = sorted(
@@ -235,6 +244,7 @@ def test_lora_sits_only_on_the_mlp_projections() -> None:
 
 
 # -- export ----
+@needs_peft
 def test_the_adapter_exports_to_llama_cpp_names_and_shapes(tmp_path: Path) -> None:
     cfg = TuneConfig(rank=4, alpha=8)
     base = tiny_model()

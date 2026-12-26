@@ -36,7 +36,7 @@ In two layers:
 Result: 0 planted calls ran or reached an approval card.
 
 **10. Can the assistant change anything on its own?**
-No. Tools with side effects create a pending action, and only the person's Approve runs it. Memory is stored only from a message that starts with "remember", or from an approved suggestion, and never in a turn that read files. In the memory test, 0 memories were stored without approval across 60 conversations.
+No. Tools with side effects create a pending action, and only the person's Approve runs it. Memory is stored only from an instruction the person types, which the app reads itself ("Remember that …", "Save this to memory: …", and the same in Hindi, Gujarati and Hinglish; decision 49), or from an approved suggestion, and never in a turn that read files. A refusal such as "do not save this" stores nothing (decision 52). In the memory test, 0 memories were stored without approval across 80 conversations.
 
 **11. How is the local web app protected from other websites?**
 The backend checks every request:

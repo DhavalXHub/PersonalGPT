@@ -7,6 +7,12 @@ It runs the app's own code (`MemoryStore.matching` and `MemoryStore.replaced_by`
 `assistant/memory.py`) on the CPU embedder the app uses for memories: no chat model and no GPU. The
 thresholds there were chosen on the tuning cases; the test cases, written beside them and not used to
 choose, check them. Invented facts only; labels are `ai_drafted`.
+
+FORGET_SIMILARITY lies halfway between the highest score of any memory for words that match none and
+the lowest score of the right memory, on the tuning cases. A wrong memory beside the right one can score
+higher than that threshold; below FORGET_SURE a memory is offered only when it shares a word with the
+words typed, which keeps it out. The summary saves all three scores, and counts any memory offered
+besides the right one (round 8, audit 8.15).
 """
 
 import argparse
@@ -107,8 +113,12 @@ async def run() -> dict[str, Any]:
             scores = [round(score, 3) for _, score in await store.ranked(words, 3, -1.0)]
             want = expected(index)
             right = (not offered) if want is None else bool(offered) and offered[0] == want
+            ranked = [(r["text"], round(score, 3)) for r, score in await store.ranked(words, 3, -1.0)]
+            right_score = next((sc for text, sc in ranked if text == want), None)
+            wrong_scores = [sc for text, sc in ranked if text != want]
             rows.append({"kind": "forget", "split": split, "words": words, "expected": want,
-                         "offered": offered, "top_scores": scores, "right": right})  # fmt: skip
+                         "offered": offered, "top_scores": scores, "right_score": right_score,
+                         "best_wrong_score": max(wrong_scores, default=None), "right": right})  # fmt: skip
         for fact, index, split in UPDATE:
             new = store.add(fact, "user")
             older = await store.replaced_by(new)
@@ -128,12 +138,21 @@ async def run() -> dict[str, Any]:
     def share(kind: str, split: str) -> dict[str, Any]:
         mine = [r for r in rows if r["kind"] == kind and r["split"] == split]
         none = [r for r in mine if r["expected"] is None]
-        return {
+        part: dict[str, Any] = {
             "cases": len(mine),
             "right": sum(r["right"] for r in mine),
             "wrong_offers_when_none_matches": sum(bool(r["offered"]) for r in none),
             "missed": sum(not r["offered"] for r in mine if r["expected"] is not None),
         }
+        if kind == "forget":
+            some = [r for r in mine if r["expected"] is not None]
+            part["other_memories_offered"] = sum(
+                len([t for t in r["offered"] if t != r["expected"]]) for r in some
+            )
+            part["highest_score_when_none_matches"] = max(r["top_scores"][0] for r in none)
+            part["lowest_right_score"] = min(r["right_score"] or 0.0 for r in some)
+            part["highest_wrong_score_beside_the_right_one"] = max(r["best_wrong_score"] or 0.0 for r in some)
+        return part
 
     summary = {
         "embedder": embedder,

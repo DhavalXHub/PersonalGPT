@@ -5,7 +5,10 @@
 # (the merge of #4), a rebase merge as the committer (#5), and with the account's commit email unless
 # that is kept private (commit 2b4d78f; decision 50, docs/AUDIT.md 8.3). So the script refuses to merge
 # while the profile name differs from the login, unless -ProfileNameIsFine says that name may appear in
-# main. It rebases, which keeps each commit's own author, and checks every commit it added.
+# main. It rebases, which keeps each commit's own author. Before merging it checks the pull request's own
+# commits (authors, committers, and the privacy scan of that range); after, every commit it added. The
+# token cannot read the email settings (that needs the "user" scope), so a public commit email shows only
+# in the check after the merge. Dependabot's commits keep Dependabot as author (round 8, audit 8.12).
 # -Branch names the pull request's branch when it differs from the local one (see push.ps1).
 param([string]$Remote = 'origin', [string]$Branch = '', [switch]$ProfileNameIsFine)
 
@@ -41,18 +44,33 @@ Invoke-Checked git @('fetch', $Remote, 'main')
 git merge-base --is-ancestor "$Remote/main" HEAD
 if ($LASTEXITCODE -ne 0) { throw 'main has moved on: rebase this branch on it, push, and wait for CI again.' }
 
+$expected = "$name <$noReply>"
+$dependabot = 'dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>'
+$authorsAllowed = @($expected, $dependabot)
+$committersAllowed = @($expected, 'GitHub <noreply@github.com>')
+$range = "$Remote/main..HEAD"
+$ownAuthors = @(git log --format='%an <%ae>' $range | Sort-Object -Unique)
+$ownCommitters = @(git log --format='%cn <%ce>' $range | Sort-Object -Unique)
+$ownWrong = @($ownAuthors | Where-Object { $authorsAllowed -notcontains $_ }) +
+    @($ownCommitters | Where-Object { $committersAllowed -notcontains $_ })
+if ($ownAuthors.Count -eq 0 -or $ownWrong.Count -gt 0) {
+    throw "The pull request's commits name someone other than $expected or Dependabot: fix them before merging."
+}
+
 Invoke-Checked gitleaks @('git', '--redact', '--no-banner', '.')
 Invoke-Checked $py @('scripts\repo_check.py')
-Invoke-Checked $py @('scripts\privacy_scan.py', '--unpushed')
+Invoke-Checked $py @('scripts\privacy_scan.py', '--range', $range)
 $before = (git rev-parse "$Remote/main").Trim()
+# Checked again just before the merge: a change to main since the checks above stops it here.
+Invoke-Checked git @('fetch', $Remote, 'main')
+if ((git rev-parse "$Remote/main").Trim() -ne $before) { throw 'main moved on during the checks: run this again.' }
 Invoke-Checked gh @('pr', 'merge', "$($pr.number)", '--rebase', '--match-head-commit', $head)
 Invoke-Checked git @('fetch', $Remote, 'main:main')
-$expected = "$name <$noReply>"
 $authors = @(git log --format='%an <%ae>' "$before..main" | Sort-Object -Unique)
 $committers = @(git log --format='%cn <%ce>' "$before..main" | Sort-Object -Unique)
-$allowed = @($expected, 'GitHub <noreply@github.com>')
-if ($ProfileNameIsFine -and $profileName) { $allowed += "$profileName <$noReply>" }
-$wrong = @($authors | Where-Object { $_ -ne $expected }) + @($committers | Where-Object { $allowed -notcontains $_ })
+if ($ProfileNameIsFine -and $profileName) { $committersAllowed += "$profileName <$noReply>" }
+$wrong = @($authors | Where-Object { $authorsAllowed -notcontains $_ }) +
+    @($committers | Where-Object { $committersAllowed -notcontains $_ })
 if ($authors.Count -eq 0 -or $wrong.Count -gt 0) {
     throw "main's new commits name someone other than $expected. Write it under Needs you; main cannot be rewritten."
 }

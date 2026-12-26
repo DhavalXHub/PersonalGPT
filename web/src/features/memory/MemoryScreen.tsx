@@ -44,7 +44,7 @@ export function MemoryScreen() {
         <header>
           <h1 className="text-h1 font-semibold">Memory</h1>
           <p className="mt-2 max-w-[62ch] text-body text-muted">
-            Facts PersonalGPT keeps about you and uses when they are relevant. It stores one only when you start a message with “remember” or approve its suggestion. Documents and pasted text can never add one. Each answer lists the memories it used.
+            Facts PersonalGPT keeps about you and uses when they are relevant. It stores one only when a message you type asks it to (“Remember that …”, “Save this to memory: …”, also in Hindi, Gujarati and Hinglish) or when you approve its suggestion. Documents never add one, nor does text you paste of 100 characters or more, which is sent apart; a shorter paste counts as typed. Each answer lists the memories it used.
           </p>
         </header>
         <AddMemory

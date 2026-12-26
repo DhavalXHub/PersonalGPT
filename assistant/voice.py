@@ -105,24 +105,28 @@ def encode_wav(samples: np.ndarray, rate: int) -> bytes:
 
 _CODE = re.compile(r"```.*?(```|$)", re.DOTALL)
 # Every pattern here runs in time linear in the text (up to MAX_TEXT_CHARS): white space is matched only
-# within a line, a link's text holds no bracket, and underscore runs are judged in code, not by a pattern.
-# CodeQL found the earlier forms slow on long runs of tabs, spaces, underscores or brackets, and a run
-# of blank lines took 5 seconds (decision 50).
-_LINK = re.compile(r"\[([^\[\]\n]+)\]\([^()\s]*\)")
+# within a line, a link's text holds no bracket, its target ends at the line or at a bracket it does not
+# close, and underscore runs are judged in code, not by a pattern. CodeQL found the earlier forms slow on
+# long runs of tabs, spaces, underscores or brackets, and a run of blank lines took 5 seconds (decision
+# 50). Round 8 (audit 8.21) put back what those forms read well: a link with a title, a space or a
+# bracket in its target, or text across lines, a lone ">" or "-" line, and a citation starting a line.
+_LINK = re.compile(r"\[([^\[\]]+)\]\((?:[^()\n]|\([^()\n]*\))*\)")
 _URL = re.compile(r"https?://\S+")
 _CITE = re.compile(r"\[\d{1,2}(?:[ \t]*,[ \t]*\d{1,2})*\]")
-_BLOCK = re.compile(r"^[ \t]*(?:[#>]+|[-+*]|\d+\.)[ \t]+", re.MULTILINE)  # headings, quotes, list marks
+# Headings, quotes and list marks, followed by a space or alone on their line.
+_BLOCK = re.compile(r"^[ \t]*(?:[#>]+|[-+*]|\d+\.)(?:[ \t\u00a0]+|$)", re.MULTILINE)
 _INLINE = re.compile(r"[*`~]+|_+")  # marks, and underscore runs judged by _without_inline_marks
 _WORD = re.compile(r"\w")
 _SENTENCE = re.compile(r"(?<=[.!?…])\s+")
 
 
 def _without_citations(text: str) -> str:
-    """Drop citation numbers ("[1]", "[2, 3]") and the spaces before them."""
+    """Drop citation numbers ("[1]", "[2, 3]") and the white space before them, line breaks included,
+    so a citation that starts a line does not end the line before it."""
     out: list[str] = []
     last = 0
     for match in _CITE.finditer(text):
-        out.append(text[last : match.start()].rstrip(" \t"))
+        out.append(text[last : match.start()].rstrip())
         last = match.end()
     out.append(text[last:])
     return "".join(out)

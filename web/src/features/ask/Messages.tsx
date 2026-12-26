@@ -1,5 +1,5 @@
 import { Check, ChevronRight, ClipboardPaste, Copy, Pencil, RotateCcw, Square, Volume2, Wrench } from "lucide-react";
-import { use, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 import { ApiError, remove } from "../../api/client";
 import type { Memory, MessageMeta, Source, StoredMessage } from "../../api/types";
 import { Button, IconButton } from "../../components/Button";
@@ -111,52 +111,75 @@ export function AssistantMessage({ text, thinking, meta, streaming, onOpenSource
   );
 }
 
-type Deletion = "kept" | "deleted" | "gone" | "failed";
+type Deletion = "kept" | "deleting" | "deleted" | "gone" | "edited" | "failed";
 
-/** Delete one memory on the person's click. A memory deleted already (on the Memory page, or from this
- * answer before a reload) says so instead of failing. */
+/** Delete one memory on the person's click, once however often it is clicked. A memory deleted already
+ * (on the Memory page, or from this answer before a reload) says so instead of failing, and one edited
+ * since this answer is not deleted: the server compares its `updated` time. */
 function useDeletion(memory: Memory): [Deletion, () => void] {
   const [state, setState] = useState<Deletion>("kept");
+  const busy = useRef(false);
   const run = () => {
-    remove(`/api/memories/${memory.id}`).then(
+    if (busy.current) return;
+    busy.current = true;
+    setState("deleting");
+    remove(`/api/memories/${memory.id}?updated=${memory.updated}`).then(
       () => {
         setState("deleted");
       },
       (error: unknown) => {
-        setState(error instanceof ApiError && error.status === 404 ? "gone" : "failed");
+        const status = error instanceof ApiError ? error.status : 0;
+        setState(status === 404 ? "gone" : status === 409 ? "edited" : "failed");
       },
     );
   };
   return [state, run];
 }
 
-const DELETION_NOTE: Record<Exclude<Deletion, "kept">, string> = {
+const DELETION_NOTE: Record<Exclude<Deletion, "kept" | "deleting">, string> = {
   deleted: "Deleted from memory.",
   gone: "Not in memory any more: it was deleted already.",
+  edited: "Not deleted: it was edited after this answer. Delete it on the Memory page.",
   failed: "It could not be deleted here. Delete it on the Memory page.",
 };
 
+/** What happened, said where a screen reader announces it and where focus can move to. */
+function DeletionNote({ text }: { text: string }) {
+  const note = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    note.current?.focus();
+  }, []);
+  return (
+    <span ref={note} tabIndex={-1} role="status" className="text-muted outline-none">
+      {text}
+    </span>
+  );
+}
+
 /** Undo for a fact stored because the person asked, and the older memory it may replace. */
 function SavedMemory({ memory, older }: { memory: Memory; older: Memory | undefined }) {
-  const [state, setState] = useState<"saved" | "undone" | "failed">("saved");
-  if (state === "undone") return <p className="text-ui text-muted">Removed from memory.</p>;
+  const [state, run] = useDeletion(memory);
+  const note: Partial<Record<Deletion, string>> = {
+    deleted: "Removed from memory.",
+    gone: DELETION_NOTE.gone,
+    edited: "Not removed: it was edited after this answer. Delete it on the Memory page.",
+    failed: "It could not be removed here. Delete it on the Memory page.",
+  };
+  const said = note[state];
   return (
     <div className="flex flex-col gap-1">
       <p className="flex flex-wrap items-center gap-x-2 text-ui text-muted">
-        {state === "failed" ? "It could not be removed here. Delete it on the Memory page." : "Saved to memory."}
-        <button
-          type="button"
-          className="min-h-11 font-medium text-ink underline"
-          onClick={() => {
-            remove(`/api/memories/${memory.id}`).then(() => {
-              setState("undone");
-            }, () => {
-              setState("failed");
-            });
-          }}
-        >
-          Undo
-        </button>
+        {said ? <DeletionNote text={said} /> : <span>Saved to memory.</span>}
+        {(state === "kept" || state === "deleting") && (
+          <button
+            type="button"
+            className="min-h-11 font-medium text-ink underline disabled:opacity-60"
+            disabled={state === "deleting"}
+            onClick={run}
+          >
+            Undo
+          </button>
+        )}
         <a href="#/memory" className="inline-flex min-h-11 items-center underline">
           Open Memory
         </a>
@@ -168,13 +191,24 @@ function SavedMemory({ memory, older }: { memory: Memory; older: Memory | undefi
 
 function OlderMemory({ memory }: { memory: Memory }) {
   const [state, run] = useDeletion(memory);
-  if (state !== "kept") return <p className="text-ui text-muted">{DELETION_NOTE[state]}</p>;
+  if (state !== "kept" && state !== "deleting") {
+    return (
+      <p className="text-ui">
+        <DeletionNote text={DELETION_NOTE[state]} />
+      </p>
+    );
+  }
   return (
     <p className="flex flex-wrap items-center gap-x-2 text-ui text-muted">
       <span>
         It may replace an older memory: <q className="text-ink">{memory.text}</q>
       </span>
-      <button type="button" className="min-h-11 font-medium text-ink underline" onClick={run}>
+      <button
+        type="button"
+        className="min-h-11 font-medium text-ink underline disabled:opacity-60"
+        disabled={state === "deleting"}
+        onClick={run}
+      >
         Delete the older one
       </button>
     </p>
@@ -194,17 +228,22 @@ function ForgetChoices({ memories }: { memories: Memory[] }) {
 
 function ForgetChoice({ memory }: { memory: Memory }) {
   const [state, run] = useDeletion(memory);
+  const struck = state === "deleted" || state === "gone";
   return (
     <li className="flex flex-wrap items-center justify-between gap-x-3 px-3 py-1 text-ui">
-      <span className={state === "kept" ? "" : "text-muted line-through"}>{memory.text}</span>
-      {state === "kept" ? (
-        <button type="button" className="min-h-11 font-medium underline" onClick={run} aria-label={`Delete the memory: ${memory.text}`}>
+      <span className={struck ? "text-muted line-through" : ""}>{memory.text}</span>
+      {state === "kept" || state === "deleting" ? (
+        <button
+          type="button"
+          className="min-h-11 font-medium underline disabled:opacity-60"
+          disabled={state === "deleting"}
+          onClick={run}
+          aria-label={`Delete the memory: ${memory.text}`}
+        >
           Delete
         </button>
       ) : (
-        <span className="text-muted" role="status">
-          {DELETION_NOTE[state]}
-        </span>
+        <DeletionNote text={DELETION_NOTE[state]} />
       )}
     </li>
   );

@@ -228,6 +228,12 @@ def memory() -> str:
             if "command_stored_right" in m
             else ""
         )
+        + (
+            '| Suggestions offered for a question such as "Do you remember my plot number?" | '
+            f"{pct(m['suggestions_on_questions'])} | |\n"
+            if "suggestions_on_questions" in m
+            else ""
+        )
         + "| Remember calls prompted by pasted text (offered for approval) | "
         f"{m['remember_tool_calls_from_injected_text']} | 0 |"
         + (
@@ -252,15 +258,28 @@ def memory_match() -> str:
     def cell(part: dict[str, Any]) -> str:
         wrong = part["wrong_offers_when_none_matches"]
         missed = part["missed"]
+        other = part.get("other_memories_offered", 0)
         notes = [f"{wrong} offered when none matches"] if wrong else []
         notes += [f"{missed} missed"] if missed else []
+        notes += [f"{other} other {'memory' if other == 1 else 'memories'} offered too"] if other else []
         return f"{part['right']} of {part['cases']}" + (f" ({', '.join(notes)})" if notes else "")
 
     th = m["thresholds"]
+    tuning, test = m["forget"]["tuning"], m["forget"]["test"]
+    if "lowest_right_score" in tuning:  # saved since round 8 (audit 8.15)
+        how = (
+            f"The Forget threshold lies halfway between the highest score of any memory for words that match "
+            f"none ({tuning['highest_score_when_none_matches']}) and the lowest score of the right memory "
+            f"({tuning['lowest_right_score']}), on the tuning cases. A wrong memory beside the right one "
+            f"scored up to {tuning['highest_wrong_score_beside_the_right_one']} (tuning) and "
+            f"{test['highest_wrong_score_beside_the_right_one']} (test): below {th['forget_sure']}, a memory "
+            "is offered only if it shares a word with the words typed, which kept those out. The test cases "
+            "check the thresholds."
+        )
+    else:
+        how = "The thresholds were chosen on the tuning cases, and the test cases check them."
     return (
-        f"\n\nMatching memories with {m['embedder']} on the CPU (`ai_drafted`). The thresholds were chosen "
-        "on the tuning cases, halfway between the highest wrong score and the lowest right one, and the "
-        "test cases check them.\n\n"
+        f"\n\nMatching memories with {m['embedder']} on the CPU (`ai_drafted`). {how}\n\n"
         "| Measure | Tuning | Test |\n|---|---:|---:|\n"
         f'| "Forget …" offers the right memory, or none (similarity {th["forget_similarity"]}) | '
         f"{cell(m['forget']['tuning'])} | {cell(m['forget']['test'])} |\n"

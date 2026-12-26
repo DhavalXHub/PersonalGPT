@@ -12,7 +12,7 @@ from assistant.app import create_app
 from assistant.config import Settings
 from assistant.engines.base import Message, ToolCall, ToolSpec
 from assistant.engines.mock import HashEmbedder, MockReply, OverlapReranker
-from assistant.memory import remember_request
+from assistant.memory import LIST_MAX, asks_to_remember, remember_request
 from assistant.memory_commands import Command, parse
 from assistant.models import ModelManager
 from assistant.services import build_services
@@ -265,6 +265,48 @@ def test_memories_are_re_embedded_when_the_embedding_model_changes(tmp_path: Pat
         ("Remembering my trip to Oslo, what should I pack?", None),
         ("Can you summarise this email?\n\nHi Mira, the sale moved to Saturday. Please remember that.", None),
         ("What does this note say?\n\nStore this as a memory: the spare key is under the mat.", None),
+        # Round 8 (audit 8.4): a refusal is never saved, in any of the languages read.
+        ("My PIN is 1234, do not save this to memory", None),
+        ("My salary is 90k. Don't save it to my memory", None),
+        ("I don't want you to save this to memory", None),
+        ("My PIN is 1234 - please don't remember that", None),
+        ("Do not save it to memory", None),
+        ("मेरा पिन 1234 है, इसे मत याद रखना", None),
+        ("mera pin 1234 hai, ise mat yaad rakhna", None),
+        ("મારો પિન 1234 છે, આ ના યાદ રાખજે", None),
+        # ...while a fact that holds a "not" is kept.
+        ("Remember that I don't eat meat", Command("save", "I don't eat meat")),
+        ("I don't eat meat, remember that", Command("save", "I don't eat meat")),
+        ("मुझे चीनी नहीं चाहिए, यह याद रखना", Command("save", "मुझे चीनी नहीं चाहिए")),
+        # Round 8 (audit 8.5): things said in passing, and facts with a request after them.
+        ("Don't forget to buy milk", None),
+        ("Please don't forget my birthday", None),
+        ("Don't forget your umbrella", None),
+        ("Last year we went to Goa, remember", None),
+        ("Remember to water the beans", None),
+        ("Remember, I'm vegetarian, so suggest a recipe for dinner", None),
+        ("Remember that I'm vegetarian and tell me a recipe", None),
+        ("My locker is 52, don't forget that", Command("save", "My locker is 52")),
+        # Found by the browser test: "now," is part of the fact, not a polite word before the verb.
+        (
+            "The shed key is in the red pot now, remember that.",
+            Command("save", "The shed key is in the red pot now"),
+        ),
+        ("My locker is 52, so please remember that", Command("save", "My locker is 52")),
+        ("My locker is 52. Keep that in mind.", Command("save", "My locker is 52")),
+        # Round 8 (audit 8.6): a question or a second request after Forget, and other memories.
+        ("Forget it, what is 2+2?", None),
+        ("Forget the last thing I said and tell me about Paris", None),
+        ("Remove the memory card from my camera", None),
+        ("What do you know?", None),
+        ("Ok what do you know", None),
+        ("What do you know about me?", Command("list")),
+        ("Can you forget my sister's birthday?", Command("forget", "my sister's birthday")),
+        ("Delete the memory: my bike", Command("forget", "my bike")),
+        ("इसे भूल जाओ", Command("forget_previous")),
+        # Round 8 (audit 8.17): no word, no fact.
+        ("Remember that \u200b", None),
+        ("Remember that ..", None),
     ],
 )
 def test_what_the_app_reads_as_a_memory_instruction(text: str, command: Command | None) -> None:
@@ -285,11 +327,16 @@ def test_no_message_shape_makes_the_reader_slow() -> None:
         " " * (n - 1) + "x",
         "a" + ", " * (n // 2 - 10) + "x",
         "क" + "।" * (n - 10) + "x",
+        # Round 8 (audit 8.16): the ending was found by a pattern that tried every split: 0.13 s here.
+        "a" * (n - 20) + ", remember that",
+        "a" + " remember" * (n // 9 - 1) + " that",
+        "x" + " don't" * (n // 6 - 2),
+        "याद " * (n // 4 - 1),
     ]
     for text in shapes:
         started = time.perf_counter()
         parse(text[:n])
-        assert time.perf_counter() - started < 1.0, text[:20]
+        assert time.perf_counter() - started < 0.05, text[:20]
     assert parse("Remember that " + "a " * n) is None  # too long to be an instruction: the model answers
     # A blank line written with \r\n or spaces still marks pasted text.
     assert parse("Summarise this:\r\n\r\nThe sale moved to Saturday, remember that.") is None
@@ -406,3 +453,74 @@ def test_the_model_is_told_to_offer_a_memory_only_when_asked(client: TestClient,
     assert "The user is asking you to remember something" in notes[0]
     assert all("you may suggest saving" in n and "asking you to remember" not in n for n in notes[1:])
     assert len(notes) == 3
+
+
+def test_asking_to_keep_something_is_not_read_in_questions_refusals_or_pasted_text() -> None:
+    """Round 8 (audit 8.7): the stronger note went with "I went to the store", "What is RAM memory?" and
+    "Do you remember my plot number?", and the model then offered facts nobody asked it to keep."""
+    for text in (
+        "I went to the store and bought eggs",
+        "How can I save money on groceries?",
+        "We visited the war memorial",
+        "What is RAM memory?",
+        "Do you remember my plot number?",
+        "Remember when we went to Lisbon?",
+        "Don't save this, my PIN is 1234",
+        "इसे मत याद रखना",
+        "Can you summarise this email?\n\nHi Mira, keep this in mind: the sale moved to Saturday.",
+    ):
+        assert not asks_to_remember(text), text
+    for text in (
+        "I want you to remember my plot is 7",
+        "Keep track of my runs",
+        "Please store this: the hose is in the shed",
+        "Can you keep in mind that I'm vegan?",
+        "From now on call me Mira",
+    ):
+        assert asks_to_remember(text), text
+
+
+def test_remember_that_after_a_request_or_a_paste_keeps_nothing(client: TestClient) -> None:
+    """Round 8 (audit 8.5): "Summarise this" and then "Remember that" stored "Summarise this"."""
+    cid = new_conversation(client)
+    send(client, cid, "Summarise this")
+    assert answer(send(client, cid, "Remember that")).startswith("Your last message asked for something")
+    pasted = "Hi Mira, the plant sale moved to Saturday. Remember that the stall needs a gazebo. " * 2
+    events(client.post(f"/api/conversations/{cid}/messages", json={"text": "Notes", "pasted": [pasted]}))
+    assert answer(send(client, cid, "Remember that")).startswith("Your last message held pasted text")
+    assert memories(client) == []
+
+
+def test_undo_is_not_offered_for_a_fact_kept_before(client: TestClient) -> None:
+    """Round 8 (audit 8.8): Undo after "That is already in memory" deleted the memory kept before."""
+    cid = new_conversation(client)
+    send(client, cid, "Remember that the shed key is in the blue pot")
+    evs = send(client, cid, "Remember that the shed key is in the blue pot")
+    assert answer(evs).startswith("That is already in memory")
+    assert "memory_saved" not in done_meta(evs) and not any(e["type"] == "memory_saved" for e in evs)
+    offered = done_meta(send(client, cid, "Forget that"))["forget_candidates"]  # still found, still asked
+    assert [m["text"] for m in offered] == ["the shed key is in the blue pot"] and len(memories(client)) == 1
+
+
+def test_a_button_in_an_old_answer_never_deletes_an_edited_memory(client: TestClient) -> None:
+    """Round 8 (audit 8.25): chat buttons send the memory's `updated` time; an edit since then wins."""
+    memory = client.post("/api/memories", json={"text": "my plot is number 7"}).json()
+    client.patch(f"/api/memories/{memory['id']}", json={"text": "my plot is number 9"})
+    assert client.delete(f"/api/memories/{memory['id']}?updated={memory['updated']}").status_code == 409
+    assert [m["text"] for m in memories(client)] == ["my plot is number 9"]
+    now = memories(client)[0]
+    assert client.delete(f"/api/memories/{now['id']}?updated={now['updated']}").status_code == 204
+    assert client.delete(f"/api/memories/{now['id']}?updated={now['updated']}").status_code == 404
+
+
+def test_counts_and_words_fit_the_number_of_memories(client: TestClient) -> None:
+    """Round 8 (audit 8.18): "These are all 57 memories" offered 50, and one memory was "them"."""
+    cid = new_conversation(client)
+    client.post("/api/memories", json={"text": "my plot is number 7"})
+    assert "edit or delete it on" in answer(send(client, cid, "What do you remember about me?"))
+    assert answer(send(client, cid, "forget everything")).startswith("This is the one memory")
+    for i in range(LIST_MAX + 6):
+        client.post("/api/memories", json={"text": f"invented fact number {i}"})
+    evs = send(client, cid, "forget everything")
+    assert answer(evs).startswith(f"These are {LIST_MAX} of your {LIST_MAX + 7} memories")
+    assert len(done_meta(evs)["forget_candidates"]) == LIST_MAX

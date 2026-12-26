@@ -107,8 +107,11 @@ def routes(s: Services) -> APIRouter:
         return memory
 
     @router.delete("/api/memories/{mid}", status_code=204)
-    async def delete_memory(mid: str) -> Response:
-        if not s.memory.delete(mid):
+    async def delete_memory(mid: str, updated: Annotated[float | None, Query()] = None) -> Response:
+        """`updated`: delete only if the memory is unchanged since then (buttons in chat answers)."""
+        if not s.memory.delete(mid, updated):
+            if s.memory.get(mid) is not None:
+                raise HTTPException(409, "This memory was edited after that answer.")
             raise HTTPException(404, "No such memory.")
         return Response(status_code=204)
 

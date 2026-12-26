@@ -11,7 +11,7 @@ A private assistant that runs entirely on one laptop: it answers from your files
 The files it reads are personal. Running locally means no request leaves the machine. A socket guard enforces that in the backend, training and evaluations, and browser tests check it. The cost is a 6 GB GPU budget, which shaped almost every other decision.
 
 **3. How did you choose the model?**
-By measurement, not reputation (decision 31). Five Apache-2.0 candidates went through IFEval, GSM8K, tool calls and three languages on this laptop. Qwen3.5 4B led on instruction following (83%), maths (93%), Hindi (86%) and Hinglish (100%), at 3,265 MiB of VRAM. Gemma 4 E4B called tools slightly better (99% against 96%) but was weaker at maths (83%) and in Hindi (55%).
+By measurement, not reputation (decision 31). Five Apache-2.0 candidates went through IFEval, GSM8K, tool calls and three languages on this laptop. Qwen3.5 4B led on instruction following (83%), maths (93%), Hindi (86%) and Hinglish (100%), at 3,265 MiB of VRAM. Gemma 4 E4B called tools slightly better (99% against 96% in that run; Qwen got 93% when run again) but was weaker at maths (83%) and in Hindi (55%).
 
 **4. How do several models share 6 GB?**
 `assistant/models.py` keeps a VRAM plan under 5.2 GB, using sizes measured one model at a time (`runs/evals/vram.json`). Retrieval mode first measured 5,189 to 5,276 MiB, over the plan. Decision 36 moved question embedding to the CPU, at 0.28 s a question, and loads the GPU embedder only while files are indexed. Retrieval mode is now 4,493 MiB.

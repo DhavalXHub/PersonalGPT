@@ -82,30 +82,34 @@ Order that keeps the peak down: delete FineWeb parquet after tokenizing; delete 
 
 ## GPU hours used
 
-From `runs/gpu_ledger.jsonl` (one line per finished or paused job; GPU seconds counted by the job).
+From `runs/gpu_ledger.jsonl` (one line per finished or paused job; GPU seconds counted by the job), totalled by
+`python -m forge.report ledger` into `runs/gpu_hours.json` on 26 December 2026.
 
-| Job | Stage | GPU hours | Running total, pre-training |
+| Stage | Planned | Used | Notes |
 |---|---|---|---|
-| f1-throughput-test | F1 | 0.006 | 0.006 |
-| f1-shakespeare-char | F1 | 0.146 | 0.152 |
-| f2-throughput-test | F2 | 0.024 | 0.177 |
-| f2-tinystories | F2 | 1.468 | 1.645 |
-| f3-gpt2-s1337 | F3 | 0.128 | 1.773 of 48 |
+| F1 Shakespeare | 0.3 h | 0.152 h | with its throughput test |
+| F2 TinyStories | 1.5 h | 1.492 h | with its throughput test |
+| F3 ablations, 18 runs | 3 h | 2.898 h | |
+| F4 scaling, 5 sizes | 2 h | 1.479 h | |
+| F5 general base | ≤ 16 h | 9.548 h | 9.400 for the run itself, 0.148 for the five throughput probes |
+| **Pre-training total** | **≤ 23 h of 48** | **15.569 h** | |
+| F6 chat tuning | 3 h | 1.447 h | |
+| Evaluations | 9 h | 4.478 h | lower bound, see below |
+| Style tuning proof | in the 4 h above | 0.436 h | |
+| **Fine-tuning, generation, evaluation total** | **≤ 12 h of 20** | **6.361 h** | |
 
-| Evaluation job | GPU hours | Running total, evaluation |
-|---|---|---|
-| Model shortlist, 5 models (`eval-shortlist`) | 3.404 | 3.404 |
-| Tool-call rerun after the unit fix, 4 models (decision 26) | 0.210 | 3.614 of 20 |
+The ledger keeps one total per job name, and a job that is run again (an evaluation repeated by
+`scripts\eval.ps1`) counts once, at its longest run, so the evaluation hours are a lower bound: the
+26 December rerun of every evaluation is mostly not in them. HellaSwag (322 s on the GPU,
+`runs/f5-fineweb-edu/hellaswag.json`) and the whole-file bits-per-byte runs do not write to the ledger.
 
-The shortlist was planned at 5 h and took 3.6 h with the rerun.
-
-## Disk now (measured 25 December 2026, 08:20, `python scripts\disk_report.py`)
+## Disk now (measured 26 December 2026, 10:52, `python scripts\disk_report.py`)
 
 | | Value |
 |---|---|
-| Project folder | 35.7 GB of the 70 GB limit (datasets 9.35, models 11.65, runs 1.74, web 0.27; the rest is the Python environment and caches) |
-| D: free | 81.0 GB (floor: 25 GB) |
-| C: free | 28.8 GB (floor: 20 GB) |
+| Project folder | 44.1 GB of the 70 GB limit (models 11.32, caches 10.29, datasets 9.75, runs 8.57, Python environment 3.87, web 0.34) |
+| D: free | 85.3 GB (floor: 25 GB) |
+| C: free | 33.1 GB (floor: 20 GB) |
 
 The four shortlist losers (gpt-oss 20B, Gemma 4 E4B, Granite 4.2 3B, Ministral 3 3B; 20.4 GB) were deleted after the table went into decision 31. `scripts\setup.ps1 -Shortlist` downloads them again to rerun the comparison.
 

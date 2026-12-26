@@ -30,7 +30,7 @@ IFEval (prompt-level strict), GSM8K, tool calls (right tool and arguments; no-to
 | gpt-oss 20B (experts on the CPU) | 1708 | 19.2 | 0.64 | 5.65 | - | - | - | - | - | - | - | - |
 | Granite 4.2 3B | 2492 | 73.0 | 0.03 | 1.17 | 52% | 50% | 63% | 62% | 100% | 18% | 0% | 33% |
 | Ministral 3 3B | 2662 | 73.1 | 0.02 | 1.11 | 49% | 89% | 93% | 78% | 100% | 73% | 71% | 62% |
-| Qwen3.5 4B | 3265 | 53.8 | 0.07 | 1.17 | 83% | 93% | 96% | 78% | 100% | 86% | 76% | 100% |
+| Qwen3.5 4B | 3265 | 53.8 | 0.07 | 1.17 | 83% | 93% | 93% | 78% | 100% | 86% | 76% | 100% |
 
 Source: `runs/evals/shortlist`.
 
@@ -186,7 +186,7 @@ Source: `runs/f3-table.json`.
 
 Scaling fit (F4): L(N) = E + A * N^(-alpha) over 5 sizes at 20 tokens per parameter: E = 0.365 bits per byte, A = 1,522.7, alpha = 0.591, largest residual 0.0050. Source: `runs/f4-fit.json`.
 
-Chat model (F6) against its base (F5), on 100 held-out questions judged by qwen3.5-4b in both orders: F6 won 16, F5 won 5, 79 ties or split verdicts (0 replies unclear). The judge is a model, and its verdicts are not checked by a person; each is saved with its prompt. Source: `runs/f6-chat/judge.json`.
+Chat model (F6) against its base (F5), on 100 held-out questions judged by qwen3.5-4b in both orders: F6 won 16, F5 won 5, 79 ties or split verdicts (0 replies unclear). The judge picked the answer shown first in 179 of 200 verdicts and the second in 21. The judge is a model, and its verdicts are not checked by a person; each is saved with its prompt. Source: `runs/f6-chat/judge.json`.
 
 Every Forge run, its samples and HellaSwag: `docs/FORGE.md` (`python -m forge.report`).
 
@@ -229,7 +229,10 @@ or decision that shows it.
    ("miles", "degrees Fahrenheit") instead of codes in 18 of 25 conversions, and every such call
    failed in the app: right tool and arguments 78%. The tool now accepts names and plurals and refuses
    the ambiguous "ton"; on the rerun Qwen3.5 4B reached 96% (decision 26,
-   `runs/evals/shortlist/qwen3.5-4b.tools_before.jsonl`).
+   `runs/evals/shortlist/qwen3.5-4b.tools_before.jsonl`). Run again by `scripts\eval.ps1` on 26
+   December it reached 93%: two of 115 cases came out differently, "mi/h" written for "mph" (the tool
+   does not know that spelling) and a list of to-dos asked for before completing one. IFEval and GSM8K
+   gave the same scores both times (`runs/evals/archive/shortlist-20261226/` holds the earlier run).
 2. **Hindi and Gujarati speech input.** Whisper large-v3 turbo's word error rate was 30.9% on recorded
    Hindi clips and 66.5% on Gujarati, against 3.2% in English and a 25% bar set before measuring.
    Speech input stays English only (decision 34, `runs/evals/speech/stt-whisper-large-v3-turbo-gpu.json`).

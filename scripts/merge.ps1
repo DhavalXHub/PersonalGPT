@@ -1,18 +1,25 @@
 # Merge the current branch's pull request into main, once CI is green.
 #
 # main's ruleset takes changes only through a pull request with green CI, so GitHub makes the merge.
-# A squash merge writes a new commit under the account's profile name (and, unless told otherwise, its
-# commit email): that is how commit 2b4d78f carried a personal address, and how the merge of #4 carried
-# the profile name (decision 50, docs/AUDIT.md 8.3). A rebase merge keeps each commit's own author, so
-# the script rebases, then checks the name and address of every commit it added to main.
+# Every merge GitHub makes carries the merging account's profile name: a squash merge as the author
+# (the merge of #4), a rebase merge as the committer (#5), and with the account's commit email unless
+# that is kept private (commit 2b4d78f; decision 50, docs/AUDIT.md 8.3). So the script refuses to merge
+# while the profile name differs from the login, unless -ProfileNameIsFine says that name may appear in
+# main. It rebases, which keeps each commit's own author, and checks every commit it added.
 # -Branch names the pull request's branch when it differs from the local one (see push.ps1).
-param([string]$Remote = 'origin', [string]$Branch = '')
+param([string]$Remote = 'origin', [string]$Branch = '', [switch]$ProfileNameIsFine)
 
 . "$PSScriptRoot\env.ps1" -Online
 Set-Location $script:Root
 $py = Join-Path $script:Root '.venv\Scripts\python.exe'
 $noReply = '207077026+DhavalXHub@users.noreply.github.com'
 $name = 'DhavalXHub'
+
+$profileName = (gh api user --jq '.name // ""').Trim()
+if ($profileName -and $profileName -ne $name -and -not $ProfileNameIsFine) {
+    throw ("GitHub would write your profile name into main as this merge's committer. Change it to $name in " +
+        "GitHub, Settings, Public profile, or run again with -ProfileNameIsFine.")
+}
 
 $branch = if ($Branch) { $Branch } else { (git rev-parse --abbrev-ref HEAD).Trim() }
 if ($branch -eq 'main') { throw 'Run this from the pull request branch, not main.' }
@@ -37,11 +44,14 @@ Invoke-Checked $py @('scripts\privacy_scan.py', '--unpushed')
 $before = (git rev-parse "$Remote/main").Trim()
 Invoke-Checked gh @('pr', 'merge', "$($pr.number)", '--rebase', '--match-head-commit', $head)
 Invoke-Checked git @('fetch', $Remote, 'main:main')
-$authors = @(git log --format='%an <%ae>' "$before..main" | Sort-Object -Unique)
 $expected = "$name <$noReply>"
-$others = @($authors | Where-Object { $_ -ne $expected })
-if ($authors.Count -eq 0 -or $others.Count -gt 0) {
-    throw "main's new commits are not all by $expected. Write it under Needs you; main cannot be rewritten."
+$authors = @(git log --format='%an <%ae>' "$before..main" | Sort-Object -Unique)
+$committers = @(git log --format='%cn <%ce>' "$before..main" | Sort-Object -Unique)
+$allowed = @($expected, 'GitHub <noreply@github.com>')
+if ($ProfileNameIsFine -and $profileName) { $allowed += "$profileName <$noReply>" }
+$wrong = @($authors | Where-Object { $_ -ne $expected }) + @($committers | Where-Object { $allowed -notcontains $_ })
+if ($authors.Count -eq 0 -or $wrong.Count -gt 0) {
+    throw "main's new commits name someone other than $expected. Write it under Needs you; main cannot be rewritten."
 }
 $merged = (git rev-parse --short main).Trim()
 Write-Host "Merged pull request #$($pr.number) into main at $merged. Start the next branch from main."

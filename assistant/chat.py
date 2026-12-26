@@ -53,6 +53,7 @@ BUSY = (
 # A search helper (embedder or reranker) stopped; the next question starts it again.
 SEARCH_FAILED = "Searching your files and memories failed because a helper process stopped. Ask again."
 TOOL_FAILED = "The tool failed because a helper process stopped. Ask again."
+NO_ANSWER = "{label} finished without writing an answer. Ask again."
 RECENT_KEPT = 4  # the newest messages are never summarised
 SUMMARY_PROMPT = (
     "Summarise the conversation below in at most 150 words for the assistant's own reference. "
@@ -360,6 +361,15 @@ class ChatService:
                     halt = halt or outcome.stop_turn
                 if halt:
                     break
+            if not (
+                state.answer.strip()
+                or state.thinking
+                or state.stopped
+                or state.failed
+                or ctx.meta.get("tools")
+            ):
+                # Nothing to show and no reason given: say so rather than leave the question unanswered.
+                yield {"type": "error", "message": NO_ANSWER.format(label=engine.info.label)}
         except (ContextTooLongError, SummaryFailedError) as exc:
             yield {"type": "error", "message": str(exc)}
         except Exception as exc:  # noqa: BLE001  (the model process died or stopped answering)
@@ -578,6 +588,7 @@ class _TurnState:
     answer: str = ""  # every word shown, across tool steps: what is saved is what was seen
     thinking: str = ""
     stopped: bool = False
+    failed: bool = False  # the model reported an error, already shown
     new_step: bool = False  # text after a tool step starts a new paragraph
     stats: dict[str, Any] = field(default_factory=dict[str, Any])
 
@@ -605,6 +616,7 @@ class _TurnState:
                 "finish": ev.finish_reason,
             }
             if ev.finish_reason == "error":
+                self.failed = True
                 return {"type": "error", "message": ev.error or "The model stopped with an error."}
         return None
 

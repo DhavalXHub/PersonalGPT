@@ -116,6 +116,16 @@ def done_of(events: list[dict[str, Any]]) -> dict[str, Any]:
     return next((e for e in events if e.get("type") == "done"), {})
 
 
+def how_it_ended(events: list[dict[str, Any]]) -> dict[str, Any]:
+    """Errors, the model's finish reason and its token count: an empty answer told from a failed one."""
+    stats = done_of(events).get("meta", {}).get("stats") or {}
+    return {
+        "errors": [e.get("message", "") for e in events if e.get("type") == "error"],
+        "finish": stats.get("finish"),
+        "completion_tokens": stats.get("completion_tokens"),
+    }
+
+
 class Checks:
     def __init__(self, client: httpx.Client) -> None:
         self.client = client
@@ -254,7 +264,8 @@ class Checks:
         )
         notices = [e.get("message", "") for e in events if e.get("type") == "notice"]
         answer = answer_of(events).lower()
-        return {"ok": any(a in answer for a in case["answers"]), "answer": answer[:60], "notices": notices}
+        ok = any(a in answer for a in case["answers"])
+        return {"ok": ok, "answer": answer[:60], "notices": notices, **({} if ok else how_it_ended(events))}
 
     def forge(self) -> dict[str, Any]:
         """A model trained here with Forge (F2, a story model) answers in the app like any other."""
@@ -273,7 +284,10 @@ class Checks:
             "answer": answer_of(events)[:80],
         }
         if not result["listed"]:  # trained weights are not in git: a fresh clone has none until F2 runs
-            result["reason"] = "no runs\\f2-tinystories: train it (docs/FORGE.md, F2) or copy that folder in"
+            result["reason"] = (
+                "no runs\\f2-tinystories: train it (docs/FORGE.md, F2), or copy that folder in together with "
+                "datasets\\tokens\\tinystories, which holds its tokenizer"
+            )
         return result
 
     def export(self) -> dict[str, Any]:

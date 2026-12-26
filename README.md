@@ -93,6 +93,8 @@ The model was chosen by measurement from five candidates (decision 31). Qwen3.5 
 
 The full story of the runs, including what went wrong, is in [`docs/FORGE.md`](docs/FORGE.md).
 
+Trained weights are not in the repository, so a fresh setup lists no Forge model. To make F2: `python -m forge.prepare.tinystories`, then `python -m forge.train --config forge/configs/f2_tinystories.json` (1.47 GPU hours on this laptop). Or copy `runs\f2-tinystories` and `datasets\tokens\tinystories`, which holds its tokenizer, from a computer that has them.
+
 ## Privacy
 
 - **The network:**
@@ -138,6 +140,7 @@ This runs ruff, pyright (strict), pytest, vitest, Playwright with axe in both th
 - Browser tests run in Chromium (Edge) only. Firefox and WebKit are untested, and the OWASP ZAP baseline has not run.
 - Style tuning brought answers closer to the invented writer but made them worse at maths, instruction following and other languages, so the adapter turned itself off (`runs/style/invented/result.json`, decision 30).
 - Indexing files during a chat puts the chat model, embedder and reranker on the GPU together: 5,709 MiB, over the 5.2 GB plan while the scan runs (`runs/evals/vram.json`).
+- In a fresh clone, the offline check's picture question came back with no answer in 2 of 6 tries there; it answered in every try in this folder. The cause is not found yet. The app now shows a reason when an answer comes back empty (`docs/PROGRESS.md`).
 - There is no shell or code-execution tool (decision 9).
 - Files that live only in OneDrive's cloud are listed as "online only" and not read, because opening one would download it. To include one, right-click it in File Explorer and choose "Always keep on this device".
 - The find-and-fix loop ran its six allowed rounds without two clean rounds in a row: every round found at least one medium or higher problem, all fixed. More problems are likely; what is left is listed at the end of [`docs/AUDIT.md`](docs/AUDIT.md).

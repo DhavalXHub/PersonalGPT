@@ -9,13 +9,14 @@ import time
 from pathlib import Path
 from unittest import mock
 
+import httpx
 import psutil
 import pytest
 import torch
 
 from assistant.engines.base import Done, Event, GenerationParams, Message, TextDelta, ToolCall, ToolSpec
 from assistant.engines.forge import ForgeEngine, chat_turns
-from assistant.engines.llamacpp import LlamaCppEngine, LlamaServer, ServerSpec
+from assistant.engines.llamacpp import LlamaCppEngine, LlamaServer, ServerSpec, server_error
 from assistant.engines.mock import MockEngine, MockReply
 from forge.chat import chat_ids
 from forge.export import export_gguf
@@ -287,3 +288,33 @@ def test_every_http_client_ignores_proxy_settings() -> None:
                 if not off:
                     missing.append(f"{path.relative_to(root).as_posix()}:{node.lineno}")
     assert missing == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'error: {"code": 500, "message": "failed to process image", "type": "server_error"}',
+        'data: {"error": {"code": 500, "message": "failed to process image", "type": "server_error"}}',
+        'event: error\ndata: {"code": 500, "message": "failed to process image", "type": "server_error"}',
+    ],
+)
+def test_an_error_llama_server_sends_mid_answer_ends_the_turn_with_its_reason(
+    tmp_path: Path, line: str
+) -> None:
+    """llama-server reports a failure after the answer began as an `error:` line, an error chunk or an
+    `event: error`. All were skipped, so the answer ended empty with no reason (Phase 12, the clean clone)."""
+    body = f'data: {{"choices": [{{"delta": {{"role": "assistant"}}}}]}}\n\n{line}\n\n'
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+
+    engine = LlamaCppEngine(LlamaServer(ServerSpec(tmp_path / "s.exe", tmp_path / "m.gguf")), "m", "M")
+    engine._client = httpx.AsyncClient(  # pyright: ignore[reportPrivateUsage]
+        transport=httpx.MockTransport(reply), base_url="http://127.0.0.1:1", trust_env=False
+    )
+    events = asyncio.run(
+        collect(engine.chat([Message("user", "What colour is the shape?")], GenerationParams()))
+    )
+    assert events == [Done("error", error="llama-server: failed to process image")]
+    assert server_error("not json") == "not json"
+    assert server_error('{"error": "plain"}') == "plain"

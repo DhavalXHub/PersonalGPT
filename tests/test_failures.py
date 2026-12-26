@@ -18,9 +18,18 @@ from typing import Any, cast
 import httpx
 import pytest
 
-from assistant.chat import BUSY, MAX_TOOL_STEPS, TurnOptions
+from assistant.chat import BUSY, MAX_TOOL_STEPS, NO_ANSWER, TurnOptions
 from assistant.config import Settings
-from assistant.engines.base import Engine, Event, GenerationParams, Message, TextDelta, ToolCall, ToolSpec
+from assistant.engines.base import (
+    Done,
+    Engine,
+    Event,
+    GenerationParams,
+    Message,
+    TextDelta,
+    ToolCall,
+    ToolSpec,
+)
 from assistant.engines.mock import MockEngine, MockReply
 from assistant.models import ModelManager
 from assistant.services import Services, build_services
@@ -447,6 +456,41 @@ def test_a_failed_summary_keeps_the_healthy_chat_model(settings: Settings) -> No
     errors = [e["message"] for e in events if e["type"] == "error"]
     assert errors and "shortening it failed" in errors[0]
     assert len(chat_engines) == 1 and not chat_engines[0].closed
+
+
+@dataclass
+class ServerErrorEngine(MockEngine):
+    """Sends no words, only the error llama-server reports after the answer began."""
+
+    async def chat(
+        self, messages: Sequence[Message], params: GenerationParams, tools: Sequence[ToolSpec] = ()
+    ) -> AsyncIterator[Event]:
+        yield Done("error", error="llama-server: failed to process image")
+
+
+def test_a_model_that_writes_nothing_gets_a_reason_shown_once(settings: Settings) -> None:
+    """The offline check's picture question in the clean clone came back with nothing at all: no
+    words, no reason, no saved reply (Phase 12). An empty answer now says so, and an error the model
+    reported is shown alone, not followed by a second message."""
+
+    async def empty(model_id: str, device: str) -> Engine:
+        return MockEngine(lambda messages, tools: MockReply(""))
+
+    async def failing(model_id: str, device: str) -> Engine:
+        if model_id == "qwen3.5-0.8b":  # the title
+            return MockEngine(lambda messages, tools: MockReply("Shape colour"))
+        return ServerErrorEngine(lambda messages, tools: MockReply(""))
+
+    for factory, expected in (
+        (empty, "finished without writing an answer"),
+        (failing, "llama-server: failed to process image"),
+    ):
+        s = services_with(settings, factory)
+        cid = s.conversations.create()["id"]
+        events = asyncio.run(collect(s.chat.send(cid, "What colour is the shape?", TurnOptions())))
+        errors = [e["message"] for e in events if e["type"] == "error"]
+        assert len(errors) == 1 and expected in errors[0], errors
+    assert NO_ANSWER.endswith("Ask again.")
 
 
 @dataclass

@@ -162,6 +162,22 @@ class LlamaServer:
         return self.proc is not None and self.proc.poll() is None
 
 
+def server_error(payload: str) -> str:
+    """The message in an error llama-server sent after the answer began (`error: {...}`,
+    `data: {"error": ...}` or `event: error` then `data: {...}`), cut to 300 characters."""
+    try:
+        data: object = json.loads(payload)
+    except json.JSONDecodeError:
+        return payload[:300]
+    if isinstance(data, dict):
+        found: object = data.get("error", data)
+        data = found
+    if isinstance(data, dict):
+        message: object = data.get("message", data)
+        data = message
+    return str(data)[:300]
+
+
 def _wire_message(m: Message) -> dict[str, Any]:
     out: dict[str, Any] = {"role": m.role}
     if m.images:
@@ -270,10 +286,23 @@ class LlamaCppEngine:
                     text = (await r.aread()).decode(errors="replace")[:300]
                     yield Done("error", error=f"llama-server answered {r.status_code}: {text}")
                     return
+                event = ""
                 async for line in r.aiter_lines():
+                    # A failure after the answer began (an image it could not read, the context full)
+                    # comes as an event of its own; skipping it ended the turn with no answer and no reason.
+                    if line.startswith("event: "):
+                        event = line[7:].strip()
+                        continue
+                    if line.startswith("error: "):
+                        yield Done("error", error=f"llama-server: {server_error(line[7:])}")
+                        return
                     if not line.startswith("data: ") or line == "data: [DONE]":
                         continue
                     chunk = json.loads(line[6:])
+                    if "error" in chunk or event == "error":
+                        yield Done("error", error=f"llama-server: {server_error(line[6:])}")
+                        return
+                    event = ""
                     if usage := chunk.get("usage"):
                         prompt_tokens = int(usage.get("prompt_tokens", 0))
                         completion_tokens = int(usage.get("completion_tokens", 0))

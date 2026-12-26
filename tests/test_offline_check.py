@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from scripts.offline_check import Watcher, outside
+from scripts.offline_check import Watcher, how_it_ended, outside
 
 
 @pytest.mark.parametrize(
@@ -48,3 +48,17 @@ def test_the_watcher_sees_a_child_process_connection_and_ignores_loopback() -> N
     finally:
         parent.wait(10)
         server.close()
+
+
+def test_a_failed_turn_reports_its_errors_finish_reason_and_token_count() -> None:
+    events = [
+        {"type": "start", "model": "m"},
+        {"type": "error", "message": "The model stopped with an error."},
+        {"type": "done", "meta": {"stats": {"finish": "error", "completion_tokens": 0}}},
+    ]
+    assert how_it_ended(events) == {
+        "errors": ["The model stopped with an error."],
+        "finish": "error",
+        "completion_tokens": 0,
+    }
+    assert how_it_ended([]) == {"errors": [], "finish": None, "completion_tokens": None}
